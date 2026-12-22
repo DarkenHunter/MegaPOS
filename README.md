@@ -1,79 +1,88 @@
-# MegaPOS
+# MegaPOS 🖥️ 🍛
 
-A fast, offline-first POS + restaurant management system built for a multi-cuisine restaurant.
-**Zero dependencies** — one Node.js file serves everything. Runs on any mini PC and works with no internet.
+A fast, offline-first POS + restaurant management system for multi-cuisine restaurants.
+Two deployment modes, same app:
+
+| Mode | Where | Storage | Needs internet? |
+|---|---|---|---|
+| **Cloud** (Vercel) | `https://your-app.vercel.app` — reachable from anywhere | Vercel Postgres (Neon) | Yes |
+| **Local** (mini PC) | `http://<mini-pc-ip>:3000` on restaurant Wi-Fi | `data/db.json` file | **No** |
 
 ---
 
-## Run it
+## Run it locally (mini PC / offline)
 
 ```bash
-cd pos-app
+npm install        # once (installs the pg driver; not used in local mode)
 npm start          # or: node server.js
 ```
 
-The server listens on **port 3000**. On the same Wi‑Fi network open:
+Server listens on **port 3000**. On the same Wi‑Fi network:
 
-- Waiter tablets / phones → `http://<mini-pc-ip>:3000` (e.g. `http://192.168.0.105:3000`)
-- Admin panel → same address, then **Dashboard** tab (or `#/admin`)
+- Waiter tablets / phones → `http://<mini-pc-ip>:3000`
+- Admin panel → the **POS ⇄ Admin** toggle (top-left, next to the logo) or `#/admin`
 
-Find the mini PC's IP in your router's device list (or run `ip addr`). Give it a **static IP** so tablets always find it.
+Give the mini PC a **static IP** in your router so tablets always find it. Local mode needs **zero configuration** — data is written atomically to `data/db.json`.
+
+## Deploy it online (Vercel)
+
+1. Push this repo to GitHub (already at [DarkenHunter/MegaPOS](https://github.com/DarkenHunter/MegaPOS)).
+2. On [vercel.com](https://vercel.com) → **Add New → Project → Import** the repo → **Deploy** (framework: Other, no build command — it just works).
+3. **Connect the database** (required): Project → **Storage → Create Database → Postgres (Neon)** → Connect. Vercel sets `DATABASE_URL` automatically → **redeploy** once.
+4. **Turn off Deployment Protection** (important): Project → **Settings → Deployment Protection → Vercel Authentication: Disabled**. Otherwise every tablet gets redirected to a Vercel login page instead of the POS.
+5. Open your production domain (shown on the project page) — it seeds demo data on first load. **Settings → Clear all data** when going live.
+
+How it works on Vercel: `public/` is served by the CDN (app shell + assets), and `api/[...path].js` is a catch-all serverless function handling every `/api/*` route. Without a connected database the API returns a clear 503 telling you to connect one (serverless hosting can't store files). Any Postgres works — Neon, Supabase, Railway — just set `DATABASE_URL`.
+
+**Recommended:** set the function region to **Singapore (sin1)** in *Settings → Functions* for the lowest latency from Bangladesh.
+
+Notes: data is stored as a single gzip-compressed JSON blob with row-locked transactions (safe with multiple tablets). Tablets poll every ~6 s on cloud (~2 s local). Paid bills older than 60 days are pruned automatically — export/backup via a Postgres dump if you want history forever.
 
 ## Screens
 
 | Route | What it does |
 |---|---|
-| `#/tables` | Floor-by-floor table cards: free / cooking / ready / bill asked, live totals. Tap a free table → guests → order. **POS ⇄ Admin** toggle button sits on the left, next to the logo (black in POS mode, purple in admin mode). |
-| `#/t/<order>` | Order screen: menu grid with Bangla names + descriptions, category chips (incl. **Turkish, Arabian, Bread, Salad**), quantities, cooking notes, add-ons after sending. Items with choices show an "◦ n options" badge — tapping opens a chooser (e.g. **Turkish rice / Naan / 50-50**) before adding. Chosen options appear as purple chips on the ticket and on the kitchen KOT. |
-| `#/kitchen` | Kitchen board — KOTs appear the instant a waiter sends them (with the chosen options); Mark Ready / Served. Orange bar warns if any table has items not yet sent. |
-| `#/orders`, `#/bills` | All open orders; today's paid bills by method. |
-| `#/admin` | Dashboard: cash drawer, collection split (Cash / bKash·Bangla QR / Nagad / Card), sales by cuisine, top sellers, 30-day sales curve, expense gauge, net profit. |
-| `#/admin/expenses` | Expense register: date, category, paid-by, receipt flag, month paging, profit strip. |
-| `#/admin/menu` | Add/edit dishes (EN+BN names, price, description) and **option groups** — e.g. group "Side" with choices `Turkish Rice (Basmati)`, `Naan`, `50/50 Rice & Naan`; a choice can carry an extra price like `Large | +50`. Availability toggle for 86'd items. |
-| `#/admin/settings` | Restaurant name, **VAT rate** (default 5%), demo-data controls. |
+| `#/tables` | Floor-by-floor table cards: free / cooking / ready / bill asked, live totals. Tap a free table → guests → order. **POS ⇄ Admin** toggle (top-left). |
+| `#/t/<order>` | Menu grid with Bangla names + descriptions, category chips (**Turkish, Arabian, Bread, Salad**, …), quantities, cooking notes, add-ons after sending. Items with choices show "◦ n options" — a chooser (e.g. **Turkish rice / Naan / 50-50**) opens before adding. Choices appear as chips on the ticket and kitchen KOT. |
+| `#/kitchen` | Kitchen board — KOTs the instant a waiter sends them; Mark Ready / Served. Orange bar if any table has items not yet sent. |
+| `#/orders`, `#/bills` | Open orders; today's paid bills by method. |
+| `#/admin` | Dashboard: cash drawer, Cash / bKash·Bangla QR / Nagad / Card split, sales by cuisine, top sellers, 30-day sales curve, expense gauge, net profit. |
+| `#/admin/expenses` | Expense register: categories (food stock, salary, rent, electricity, gas, operations…), receipt flag, month paging, profit strip. |
+| `#/admin/menu` | Dishes (EN+BN, price, description) + **option groups** with optional price deltas (`Large | +50`). Availability toggle. |
+| `#/admin/settings` | Restaurant name, **VAT rate** (default 5%), demo-data controls, storage badge. |
 
 ## Dish options (choices per dish)
 
-Dishes can require the customer to pick an option before adding: the POS opens a chooser
-(the **Add** button stays disabled until every group has a pick). Options can add to the
-price (`Less Ice | +10` → billed ৳70 instead of ৳60). The server re-validates every choice
-against the menu — wrong labels and forged price deltas are rejected. Seeded examples:
-all platters ask **Side: Turkish Rice (Basmati) / Naan / 50/50 Rice & Naan**, and Regular
-Naan asks **Plain / Butter**.
+Dishes can require a choice before adding — the **Add** button stays disabled until every
+group has a pick. Options can add to the price (`Less Ice | +10` → billed ৳70 not ৳60).
+The server re-validates every choice — wrong labels and forged deltas are rejected.
+Seeded examples: platters ask **Side: Turkish Rice (Basmati) / Naan / 50/50 Rice & Naan**;
+Regular Naan asks **Plain / Butter**.
 
 ## Data & backup
 
-- Everything lives in **`data/db.json`** (single file, atomic writes, Asia/Dhaka day boundaries).
-- Back it up regularly: copy `data/db.json` to a USB drive or a second folder. The demo includes ~30 days of generated sales so the dashboard looks alive — when going live, open **Settings → Clear all data** (keeps menu & tables, wipes sample bills/expenses).
-- Restore = stop server, put the backup file back, start server.
+- **Local mode:** everything in `data/db.json` — copy that file to a USB drive to back up; put it back to restore.
+- **Cloud mode:** everything in your Postgres database — survives redeploys. Back up with any Postgres tool.
+- Demo data (~30 days of sales) is generated on first run so the dashboard looks alive. Going live: **Settings → Clear all data** (menu & tables stay, bills/expenses reset).
 
 ## Payments & VAT (Bangladesh)
 
-- Bill shows **VAT 5%** by default (restaurant rate) — change the rate in Settings; 15% applies inside 3‑star+ hotels / with a licensed bar.
-- Payment buttons are Cash / bKash / Nagad / Card. **Bangla QR** (one QR for all MFS + banks) can be printed and shown at the counter — it's scanned by the customer's app, so no POS integration is strictly required; mark the sale by method.
-- **NBR EFD/SDC**: when you enlist with NBR (Genex installs the device free in Dhaka/Chattogram), the SDC connects to a POS like this one — the software provider cooperates in hooking up the print/API step. The bill structure here (serial no., date/time, items, subtotal, VAT rate & amount, total) is kept compatible with Mushak 6.3 expectations.
+- Bill shows **VAT 5%** by default (restaurant rate) — change in Settings; 15% inside 3‑star+ hotels / with a licensed bar.
+- Cash / bKash / Nagad / Card buttons at payment. **Bangla QR** (one QR for all MFS + banks, mandatory since Jul 2026) can be printed for the counter — customers scan it, no integration needed; mark the sale by method.
+- **NBR EFD/SDC**: when you enlist with NBR, the SDC connects to a POS like this one. The bill structure (serial, date/time, items, subtotal, VAT rate & amount, total) is kept Mushak 6.3-friendly.
 
-## Recommended hardware (Dec 2026 prices, startech/binary logic)
+## Hardware (Dec 2026 prices)
 
 | Item | Pick | Price |
 |---|---|---|
-| Server (mini PC) | Intel N100, 16 GB RAM, 256–512 GB SSD | ৳25,000–30,500 |
-| Wi‑Fi router | TP-Link Archer AX12 (Wi‑Fi 6) | ৳4,490 |
-| Receipt/KOT printers ×2 | Rongta RP335 80 mm LAN thermal | ৳5,700–6,500 each |
+| Mini PC (local mode server) | Intel N100, 16 GB RAM | ৳25,000–30,500 |
+| Wi‑Fi 6 router | TP-Link Archer AX12 | ৳4,490 |
+| Receipt/KOT printers ×2 | Rongta RP335 80 mm LAN | ৳5,700–6,500 each |
 | Cash drawer | Rongta RT-335 (RJ11) | ৳3,900 |
-| Waiter tablets ×3 | Galaxy Tab A11 8.7″ / Teclast P30T | ৳17,000–18,000 each |
-| Power backup | 650VA UPS (server+router) + mini-UPS (router) | ৳3,650–7,200 |
+| Waiter tablets ×3 | Galaxy Tab A11 / Teclast P30T | ৳17,000–18,000 each |
+| UPS | 650VA for server+router | ৳3,650–7,200 |
 
-**≈ ৳82,000–95,000** for a 1-floor setup with 2–3 waiter tablets. Printer paper ~৳300–400/carton.
-
-## Going live checklist
-
-1. Mini PC + router on a UPS; printer and drawer to the counter PC.
-2. `node server.js` on the mini PC; set its IP static.
-3. Tablets: add the POS page to home screen (works like an app).
-4. Settings → Clear all data → verify menu & prices → set VAT rate.
-5. Print Bangla QR for the counter. Train: **send = kitchen starts cooking**.
-6. Next steps (pluggable): ESC/POS receipt printing (Bangla via 1‑bit raster), KDS screens per station, Cloudflare Tunnel for remote dashboard access (free, needs a domain), EFD/SDC hookup.
+Cloud mode skips the mini PC entirely — any browser/tablet with internet works.
 
 ## License
 
@@ -81,5 +90,6 @@ Naan asks **Plain / Butter**.
 
 ## Tech notes
 
-- Node.js ≥ 18, no npm packages, no build step. Frontend is vanilla JS/CSS (Inter + Noto Sans Bengali).
-- Polling keeps every tablet in sync (~3 s); order edits are optimistic and guarded server-side (sent items are immutable, busy tables reject double-booking).
+- Node.js ≥ 18. One runtime dependency (`pg`, used only in cloud mode). No build step; frontend is vanilla JS/CSS (Inter + Noto Sans Bengali).
+- Same API handler for local and serverless: `api.js` → `store.js` picks file or Postgres storage automatically (`DATABASE_URL`).
+- Sent items are immutable, busy tables reject double-booking, and every mutation runs in a transaction (row-locked on Postgres, serialized on file).
