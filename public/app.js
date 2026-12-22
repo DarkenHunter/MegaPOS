@@ -544,10 +544,16 @@ const pollDelay = () => (ST && ST.meta && ST.meta.cloud) ? 6000 : 2000;
 (function pollLoop() { setTimeout(async () => { if (!document.hidden) await poll(); pollLoop(); }, pollDelay()); })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ST && !MODAL_OPEN) poll(); });
 
-(async function init() {
-  try {
-    ST = await api('/api/state');
-    $('#offline').hidden = true;
-  } catch { $('#app').innerHTML = '<div class="boot">⚠ Cannot reach the POS server. It may be restarting — retrying in a moment…</div>'; return; }
-  await route();
+(async function boot() {
+  for (let i = 0; i < 40; i++) {
+    try {
+      ST = await api('/api/state');
+      $('#offline').hidden = true;
+      return route();
+    } catch (e) {
+      $('#app').innerHTML = `<div class="boot">⚠ ${esc(e.message || 'Cannot reach the MegaPOS server.')}<br><span class="muted">Retrying… (${i + 1})</span></div>`;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  $('#app').innerHTML = '<div class="boot">⚠ MegaPOS server is not responding. Check the deployment on Vercel (Settings → Runtime Logs) and reload this page.</div>';
 })();
