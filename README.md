@@ -1,4 +1,4 @@
-# Spice Route POS 🍛
+# MegaPOS
 
 A fast, offline-first POS + restaurant management system built for a multi-cuisine restaurant.
 **Zero dependencies** — one Node.js file serves everything. Runs on any mini PC and works with no internet.
