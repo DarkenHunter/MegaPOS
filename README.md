@@ -75,6 +75,10 @@ Naan asks **Plain / Butter**.
 5. Print Bangla QR for the counter. Train: **send = kitchen starts cooking**.
 6. Next steps (pluggable): ESC/POS receipt printing (Bangla via 1‑bit raster), KDS screens per station, Cloudflare Tunnel for remote dashboard access (free, needs a domain), EFD/SDC hookup.
 
+## License
+
+**All rights reserved.** Free for personal, educational and non-commercial use — **commercial use (running your business with it, hosting/reselling it) requires written permission** from the author. See [LICENSE](LICENSE). Commercial licensing: contact [DarkenHunter](https://github.com/DarkenHunter).
+
 ## Tech notes
 
 - Node.js ≥ 18, no npm packages, no build step. Frontend is vanilla JS/CSS (Inter + Noto Sans Bengali).
