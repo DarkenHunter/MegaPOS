@@ -1,0 +1,13 @@
+{
+  "name": "spice-route-pos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first restaurant POS + management system (zero dependencies, Node.js)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,550 @@
+/* Spice Route POS — frontend (vanilla JS, no build step) */
+let ST = null, SUM = null, EXP = null;
+let VIEW = { name: 'tables' }, CAT = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false;
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = n => '৳' + Math.round(n || 0).toLocaleString('en-IN');
+const fmtD = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
+const minsAgo = ts => Math.max(1, Math.round((Date.now() - ts) / 60000));
+const catColor = c => (ST.cats.find(x => x[0] === c) || ['', '#999'])[1];
+const expColor = c => (ST.expCats.find(x => x[0] === c) || ['', '#999'])[1];
+
+async function api(p, opts = {}) {
+  const r = await fetch(p, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw new Error(e.error || ('HTTP ' + r.status)); }
+  return r.json();
+}
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
+function modal(html) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl" onclick="if(event.target===this)A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); }
+function closeModalFn() { MODAL_OPEN = false; const r = $('#modal-root'); r.classList.remove('open'); r.innerHTML = ''; }
+function confirmModal(msg, fn, yes = 'Yes, do it') { CONFIRM = fn; modal(`<h3>Are you sure?</h3><p style="font-size:12.5px;color:var(--muted);line-height:18px">${msg}</p><div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.confirmYes()">${yes}</button></div>`); }
+
+/* ---------- shapes ---------- */
+const LOGO = '<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="6" fill="none" stroke="#03060E" stroke-width="3"/><circle cx="15.5" cy="12" r="6" fill="none" stroke="#744CFF" stroke-width="3"/></svg>';
+const STC = { open: ['New order', '#8A8D96'], cooking: ['Cooking', '#744CFF'], ready: ['Food ready', '#12B76A'], bill: ['Bill asked', '#FF4B24'] };
+const USERS = '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 5a3.5 3.5 0 0 1 0 6M18 14.5a6 6 0 0 1 3.5 5.5"/></svg>';
+const CLOCK = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const chip = (label, color, inv) => `<span class="st" ${inv ? 'style="background:rgba(255,255,255,.18)"' : ''}><b style="background:${inv ? '#fff' : color}"></b>${label}</span>`;
+
+function shell(active, tabs, body, admin) {
+  const gear = admin ? `<button class="circ" title="Settings" onclick="A.go('/admin/settings')"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>` : '';
+  const mode = `<button class="modetoggle ${admin ? 'on' : ''}" onclick="A.go('${admin ? '/tables' : '/admin'}')" title="Toggle POS / Admin"><i></i><span class="mo">POS</span><span class="ma">Admin</span></button>`;
+  return `<div class="frame">
+  <div class="nav">
+    <div class="navl"><button class="logo" title="Home" onclick="A.go('${admin ? '/admin' : '/tables'}')">${LOGO}</button>${mode}</div>
+    <div class="tabs">${tabs.map(t => `<button class="tab ${t[0] === active ? 'on' : ''}" onclick="A.go('${t[1]}')">${t[0]}</button>`).join('')}</div>
+    <div class="icons">${gear}<span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg><span class="dot"></span></span><span class="ava">${admin ? 'AD' : esc((ST.settings.staff[0] || 'S')[0])}</span></div>
+  </div>${body}</div>`;
+}
+
+/* ---------- views ---------- */
+function vTables() {
+  const floors = [...new Set(ST.tables.map(t => t.floor))];
+  if (!floors.includes(FLOOR)) FLOOR = floors[0];
+  const cnt = { free: 0, cooking: 0, ready: 0, bill: 0 };
+  ST.tables.filter(t => t.floor === FLOOR).forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
+  const legend = [['Free', cnt.free || 0, 'transparent', true], ['Cooking', cnt.cooking || 0, '#744CFF'], ['Ready', cnt.ready || 0, '#12B76A'], ['Bill asked', cnt.bill || 0, '#FF4B24']];
+  const cards = ST.tables.filter(t => t.floor === FLOOR).map(t => {
+    if (t.status === 'free') return `<button class="tc free" onclick="A.startOrder('${t.id}')">
+      <div class="top"><span class="tname">${t.name}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>
+      <div class="plus"><i>+</i>Tap to start order</div></button>`;
+    const [lb, col] = STC[t.status];
+    return `<button class="tc" onclick="A.go('/t/${t.orderId}')"><span class="bar" style="background:${col}"></span>
+      <div class="top"><span class="tname">${t.name}</span>${chip(lb, col)}</div>
+      <div class="meta"><span>${USERS}${t.guests} guests</span><span>${CLOCK}${t.mins} min</span></div>
+      <div class="lines">${t.items.map(esc).join('<br>') || '—'}${t.more ? `<br><span class="more">+ ${t.more} more item${t.more > 1 ? 's' : ''}</span>` : ''}</div>
+      <div class="tot"><span class="amt"><span class="cur">৳</span>${Math.round(t.total).toLocaleString('en-IN')}</span><span class="mini">Open ›</span></div></button>`;
+  }).join('');
+  return shell('Tables', POS_TABS, `
+  <div class="head"><h1>Choose a table</h1><button class="btn" onclick="A.takeaway()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Takeaway order</button></div>
+  <div class="floors">
+    <div class="fl">${floors.map(f => `<button class="pill ${f === FLOOR ? 'on' : ''}" onclick="A.floor('${f}')">${f}</button>`).join('')}</div>
+    <div class="legend">${legend.map(([n, v, c, dash]) => `<span style="display:inline-flex;gap:5px;align-items:center"><b style="background:${c};${dash ? 'border:1.5px dashed #a3a3ab;width:8px;height:8px' : ''}"></b>${n} ${v}</span>`).join('')}</div>
+  </div>
+  <div class="tgrid">${cards}</div>`);
+}
+
+function vOrder() {
+  const o = ST.orders.find(x => x.id === VIEW.id);
+  if (!o) return shell('Tables', POS_TABS, `<div class="head"><h1>Order closed</h1></div><p class="muted" style="margin-top:16px;font-size:13px">This order was paid or removed.</p><div style="margin-top:14px"><button class="btn" onclick="A.go('/tables')">← All tables</button></div>`);
+  const tname = o.takeaway ? 'Takeaway' : ('Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name);
+  const title = tname + ' <span class="st" style="vertical-align:3px">' + (o.status === 'open' ? 'New order' : chip('', '').replace('', '')) + '</span>';
+  const [lb, col] = o.status === 'open' ? ['New', '#8A8D96'] : STC[o.status];
+  const sent = o.items.filter(i => i.sentAt), pend = o.items.filter(i => !i.sentAt);
+  const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0), vat = Math.round(sub * ST.settings.vatRate / 100);
+  const cats = ['All', ...ST.cats.map(c => c[0])];
+  const items = ST.menu.filter(m => m.available !== false && (CAT === 'All' || m.cat === CAT));
+  const inOrder = {}; o.items.forEach(i => inOrder[i.menuId] = (inOrder[i.menuId] || 0) + i.qty);
+  return shell('Tables', POS_TABS, `
+  <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">Order #${o.no} · ${o.guests} guests · Waiter: ${esc(o.waiter)} · ${o.takeaway ? 'placed' : 'seated'} ${minsAgo(o.createdAt)} min</span>
+    ${!o.takeaway ? `<span class="stepper" style="margin-left:14px">${USERS}<button onclick="A.guests('${o.id}',-1)">−</button><b>${o.guests}</b><button onclick="A.guests('${o.id}',1)">+</button></span>` : ''}</div>
+    <div class="fl">${chip(lb, col)}<button class="btn light" onclick="A.go('/tables')">← All tables</button></div></div>
+  <div class="ogrid">
+    <div data-sc>
+      <div class="cats">${cats.map(c => `<button class="pill ${c === CAT ? 'on' : ''}" onclick="A.cat('${c}')">${c}</button>`).join('')}</div>
+      <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" onclick="A.addItem('${o.id}','${m.id}')">
+        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
+        <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
+        <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
+    </div>
+    <div class="card ticket" data-sc>
+      <div class="ch"><span>Order #${o.no}</span>${chip(lb, col)}</div>
+      ${sent.length ? `<div class="sec"><span>Sent to kitchen${o.sentAt ? ' · ' + new Date(o.sentAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span>🔒</span></div>
+      ${sent.map(i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty}</span></div>`).join('')}` : ''}
+      <div class="sec" style="color:var(--purple)"><span>${sent.length ? 'Add-on · not sent yet' : 'New items'}</span><span>${pend.length} item${pend.length !== 1 ? 's' : ''}</span></div>
+      ${pend.length ? `<div class="new">${pend.map(i => `<div class="row">
+        <span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : `<button class="nchip" onclick="A.noteModal('${o.id}','${i.id}')">＋ note</button>`}</span>
+        <span class="stepper"><button onclick="A.qty('${o.id}','${i.id}',${i.qty - 1})">−</button><b>${i.qty}</b><button onclick="A.qty('${o.id}','${i.id}',${i.qty + 1})">+</button></span>
+        <span style="text-align:right"><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty} <button class="del" title="Remove" onclick="A.rmItem('${o.id}','${i.id}')">✕</button></span></div>`).join('')}</div>`
+      : `<div class="empty">Tap menu items on the left to add them. Sent items are locked — add-ons go in this section.</div>`}
+      <div class="sum">
+        <div><span>Subtotal</span><span>${fmt(sub)}</span></div>
+        <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(vat)}</span></div>
+        <div class="g"><span>Total</span><span><span class="cur">৳</span>${(sub + vat).toLocaleString('en-IN')}</span></div>
+      </div>
+      <div class="acts"><button class="btn" ${pend.length ? '' : 'disabled'} onclick="A.send('${o.id}')">Send to kitchen${pend.length ? ' (' + pend.length + ')' : ''}</button>
+        <button class="btn light" ${sent.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
+        <button class="circ" onclick="A.orderMenu('${o.id}')" style="width:40px;height:36px;border-radius:18px">⋯</button></div>
+    </div>
+  </div>`);
+}
+
+let KT_SEEN = null;
+function vKitchen() {
+  const act = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt));
+  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready');
+  const unsent = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => !i.sentAt));
+  const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
+  const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${o.served ? 'served' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar"></span>
+    <div class="kh"><span>${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name} · #${o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
+    <div class="ki">${o.items.filter(i => i.sentAt).map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
+    ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.served ? `<button class="btn light kbtn" disabled>✓ Served</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ Served</button>`}</div>`;
+  return shell('Kitchen', POS_TABS, `
+  <div class="head"><h1>Kitchen board</h1><span class="sub">KOTs appear here the moment a waiter sends them</span></div>
+  ${unsent.length ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
+  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block"></b>Ready · ${ready.filter(o => !o.served).length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
+  KT_SEEN = act.map(o => o.id);
+}
+
+function vOrders() {
+  const act = ST.orders.filter(o => o.status !== 'paid').sort((a, b) => b.createdAt - a.createdAt);
+  return shell('Orders', POS_TABS, `
+  <div class="head"><h1>Open orders</h1><span class="sub">${act.length} active</span></div>
+  <div class="list">${act.map(o => {
+    const [lb, col] = o.status === 'open' ? ['New', '#8A8D96'] : STC[o.status];
+    return `<button class="lrow" onclick="A.go('/t/${o.id}')"><div><div class="t1">${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name} · #${o.no}</div>
+    <div class="t2">${o.items.length} items · ${fmt(o.total)} · ${minsAgo(o.createdAt)} min</div></div>${chip(lb, col)}</button>`;
+  }).join('') || '<div class="empty">No open orders.</div>'}</div>`);
+}
+
+function vBills() {
+  const rows = ST.todayPaid.map(b => `<div class="lrow"><div><div class="t1">Bill #${b.no} · ${b.table}</div>
+    <div class="t2">${new Date(b.paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
+    <span class="cp"><b style="background:${{ Cash: '#12B76A', bKash: '#E2136E', Nagad: '#F6921E', Card: '#2E90FA' }[b.method]}"></b>${b.method}</span>
+    <div class="t1">${fmt(b.total)}</div></div>`).join('');
+  return shell('Bills', POS_TABS, `
+  <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}</span></div>
+  <div class="list">${rows || '<div class="empty">No bills yet today.</div>'}</div>`);
+}
+
+/* ---------- admin ---------- */
+function vDash() {
+  if (!SUM) return shell('Dashboard', ADMIN_TABS, `<div class="head"><h1>Good day, Admin!</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  const s = SUM;
+  const drawer = (s.byMethod.Cash || 0) - s.cashExpToday;
+  const dayLbl = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
+  const h = +new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Asia/Dhaka' }).format(new Date());
+  const greet = h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
+  const ents = Object.entries(s.cuisine).sort((a, b) => b[1] - a[1]);
+  const top3 = ents.slice(0, 3);
+  const max = top3.length ? top3[0][1] : 1;
+  const yEnts = Object.entries(s.yCuisine || {});
+  let bub = null;
+  top3.forEach(([c, v], idx) => { const yv = (yEnts.find(x => x[0] === c) || [0, 0])[1]; if (yv > 0) { const d = Math.round((v - yv) / yv * 100); if (d > 0 && (!bub || d > bub.d)) bub = { d, idx }; } });
+  const heights = [76, 59, 50];
+  const mk = s.month.key, mkLbl = new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'Asia/Dhaka' });
+  const b = s.month.buckets, bt = s.month.expTotal || 1;
+  const shares = [b.food / bt, b.salary / bt, b.rest / bt];
+  const arc = (a1, a2, col) => { const cx = 151, cy = 128, r = 92, P = (a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)]; const [x1, y1] = P(a1), [x2, y2] = P(a2); return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="13" stroke-linecap="round"/>`; };
+  let a = -220, gap = 9; const arcsSvg = shares.map((sh, i) => { const a2 = a + sh * (260 - gap * 2); const sgm = arc(a, a2, ['#FF4B24', '#FFC53D', '#744CFF'][i]); a = a2 + gap; return sgm; }).join('');
+  const pts = s.sales30.map((d, i) => [i / 29 * 288 + 8, 70 - (d.total - Math.min(...s.sales30.map(x => x.total))) / ((Math.max(...s.sales30.map(x => x.total)) - Math.min(...s.sales30.map(x => x.total))) || 1) * 62]);
+  const smooth = p => { let d = `M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`; for (let i = 0; i < p.length - 1; i++) { const p0 = p[Math.max(0, i - 1)], p1 = p[i], p2 = p[i + 1], p3 = p[Math.min(p.length - 1, i + 2)]; d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)} ${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)} ${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`; } return d; };
+  const last = pts[pts.length - 1];
+  const diff = s.yTotal ? Math.round((s.collected - s.yTotal) / s.yTotal * 100) : null;
+  const spark = col => `<svg viewBox="0 0 304 80" preserveAspectRatio="none" style="position:absolute;right:0;bottom:64px;width:100%;height:86px">
+    <path d="${smooth(pts)}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+    <line x1="${last[0].toFixed(1)}" y1="0" x2="${last[0].toFixed(1)}" y2="80" stroke="${col}" opacity=".35" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
+    <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="${col}" stroke="#fff" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>
+    <span class="tip" style="right:6px;bottom:118px">${fmtD(s.day)}</span>`;
+  return shell('Dashboard', ADMIN_TABS, `
+  <div class="head"><h1>Good ${greet}, Admin!</h1><button class="btn" onclick="A.expModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add expense</button></div>
+  <div class="floors"><div class="fl"><span class="pill">${dayLbl} · today</span></div><div class="legend" style="color:var(--muted)">${esc(ST.settings.name)}</div></div>
+  <div class="dgrid">
+    <div class="card" style="grid-row:span 2">
+      <div class="ch"><span>Cash &amp; payments</span><button class="mini" onclick="A.go('/bills')">Bills ›</button></div>
+      <div class="paycard"><div class="p"><span style="position:absolute;left:11px;top:14px;width:22px;height:13px;border-radius:7px;background:rgba(255,255,255,.45)"></span><span style="position:absolute;left:11px;top:14px;width:13px;height:13px;border-radius:50%;background:#fff"></span><span style="position:absolute;left:10px;bottom:9px">${s.bills} bills</span></div>
+        <div class="g"><div class="muted" style="font-weight:600;font-size:10.5px;letter-spacing:.5px">CASH IN DRAWER</div>
+        <div class="big" style="margin-top:16px"><span class="cur">৳</span>${Math.max(0, drawer).toLocaleString('en-IN')}</div>
+        <div class="muted" style="font-size:10.5px;margin-top:2px">cash sales − cash expenses</div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;margin-top:13px" class="muted"><span>Avg bill ${fmt(s.avgBill)}</span><span>${esc(ST.settings.staff[0])}</span></div></div></div>
+      <div class="kv total"><span>Collected today</span><span>${fmt(s.collected)}</span></div>
+      <div class="kv"><span>▾ Cash</span><span>${fmt(s.byMethod.Cash || 0)}</span></div>
+      <div class="kv"><span>▾ bKash / Bangla QR</span><span>${fmt((s.byMethod.bKash || 0) + (s.byMethod.Nagad || 0))}</span></div>
+      <div class="kv s"><span>bKash</span><span>${fmt(s.byMethod.bKash || 0)}</span></div>
+      <div class="kv s"><span>Nagad</span><span>${fmt(s.byMethod.Nagad || 0)}</span></div>
+      <div class="kv"><span>▾ Card</span><span>${fmt(s.byMethod.Card || 0)}</span></div>
+      <div class="kv b"><span class="muted">Top sellers today</span><span class="muted">Sold</span></div>
+      ${s.top.map((t, i) => `<div class="kv"><span>${i + 1}. ${esc(t.name)}</span><span>${t.qty}</span></div>`).join('') || '<div class="kv s"><span>No sales yet today</span></div>'}
+    </div>
+    <div class="card">
+      <div class="ch"><span>Sales by cuisine</span><button class="mini mini-b" onclick="A.go('/bills')">View details ›</button></div>
+      <div class="inner">
+        <div style="display:flex;align-items:center;gap:9px"><div class="big"><span class="cur">৳</span>${Math.round(s.collected / 1000)}k</div><div class="muted" style="font-size:10px;line-height:13px">Sales<br>today</div></div>
+        <div class="cols">${top3.map(([c, v], i) => `<div class="col">৳${Math.round(v).toLocaleString('en-IN')}<small>${c}</small>
+          <div class="b" style="height:${heights[i]}px;background:${i === 0 ? '#080808' : i === 1 ? 'var(--purple)' : 'repeating-linear-gradient(135deg,#fff 0 4px,#ECEEF2 4px 6px)'}"></div>
+          ${bub && bub.idx === i ? `<span style="position:absolute;left:50%;bottom:${heights[i] - 12}px;transform:translateX(-50%);width:30px;height:30px;border-radius:50%;background:var(--purple);border:2px solid #fff;color:#fff;font-size:8.5px;display:grid;place-items:center">+${bub.d}%</span>` : ''}</div>`).join('')}</div>
+      </div>
+      <div class="muted" style="font-size:9.5px;margin-top:7px;text-align:center">${ents.slice(3).map(([c, v]) => `${c} ৳${Math.round(v).toLocaleString('en-IN')}`).join(' · ') || '—'}</div>
+    </div>
+    <div class="card gwrap">
+      <svg viewBox="0 0 302 262" style="position:absolute;inset:0;width:100%;height:100%">${arcsSvg}
+        <text x="151" y="123" text-anchor="middle" font-size="28" font-weight="350" letter-spacing="-1" fill="#03060E" font-family="inherit"><tspan fill="#A9ACB4">৳</tspan>${s.month.expTotal.toLocaleString('en-IN')}</text>
+        <text x="151" y="147" text-anchor="middle" font-size="11" fill="#8A8D96">Spent in ${mkLbl}</text></svg>
+      <div class="glegend"><span><b style="background:#FF4B24"></b>Food stock</span><span><b style="background:#FFC53D"></b>Salary</span><span><b style="background:#744CFF"></b>Rent &amp; bills</span></div>
+    </div>
+    <div class="card" style="position:relative;padding-bottom:0;height:250px">
+      <div class="ch"><span>Sales today</span><span class="muted" style="font-size:10.5px;font-weight:400">Past 30 days</span></div>
+      ${spark('var(--purple)')}
+      <div style="position:absolute;left:16px;bottom:52px" class="big"><span class="cur" style="color:var(--ink)">৳</span>${s.collected.toLocaleString('en-IN')}</div>
+      <div style="position:absolute;left:16px;bottom:24px" class="up ${diff !== null && diff < 0 ? 'dn' : ''}"><i>${diff !== null && diff < 0 ? '↓' : '↑'}</i><span style="color:${diff !== null && diff < 0 ? 'var(--red)' : 'var(--green)'}">${diff === null ? '—' : Math.abs(diff) + '%'}</span><span class="muted">vs yesterday</span></div>
+    </div>
+    <div class="card purple" style="position:relative;padding-bottom:0;height:250px">
+      <div class="ch"><span>Net profit</span><span style="font-size:10.5px;font-weight:400;opacity:.85">${mkLbl}</span></div>
+      ${spark('#fff')}
+      <div style="position:absolute;left:16px;bottom:52px" class="big">${fmt(s.month.profit)}</div>
+      <div style="position:absolute;left:16px;bottom:24px;font-size:11px;opacity:.9">Sales ${fmt(s.month.salesNet)} − costs ${fmt(s.month.expTotal)}</div>
+    </div>
+  </div>`, true);
+}
+
+function vExpenses() {
+  if (!EXP) return shell('Expenses', ADMIN_TABS, `<div class="head"><h1>Expenses</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  const mkLbl = new Date(EXP.month + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  const mkShort = new Date(EXP.month + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  const bars = Object.entries(EXP.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const mx = bars.length ? bars[0][1] : 1;
+  const rows = EXP.rows.map(e => `<tr><td class="muted">${fmtD(e.date)}</td>
+    <td><span class="cp"><b style="background:${expColor(e.cat)}"></b>${e.cat}</span></td>
+    <td style="white-space:normal">${esc(e.details)} ${e.receipt ? '📎' : ''}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}${e.recurring ? `<small>Repeats monthly ↻</small>` : ''}</td>
+    <td>${e.paidBy}</td><td style="text-align:right;font-weight:500">${fmt(e.amount)}</td>
+    <td style="width:26px"><button class="del" title="Delete" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
+  return shell('Expenses', ADMIN_TABS, `
+  <div class="head"><h1>Expenses</h1><button class="btn" onclick="A.expModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add expense</button></div>
+  <div class="floors"><div class="fl">
+    <span class="pill" style="cursor:pointer" onclick="A.expMonth(-1)">‹</span><span class="pill">${mkLbl}</span><span class="pill" style="cursor:pointer" onclick="A.expMonth(1)">›</span></div>
+    <div class="legend" style="color:var(--muted)">📎 = photo of receipt attached</div></div>
+  <div class="egrid">
+    <div class="card ecard">
+      <div class="ch"><span>${mkShort}</span><button class="mini" onclick="A.expModal()">＋ Add</button></div>
+      <div class="big" style="margin-top:12px"><span class="cur">৳</span>${EXP.total.toLocaleString('en-IN')}</div>
+      <div class="muted" style="font-size:10.5px">${EXP.rows.length} entries</div>
+      ${bars.map(([c, v]) => `<div class="cat"><div class="l"><span>${c}</span><span>${fmt(v)}</span></div><div class="track"><i style="width:${Math.max(3, v / mx * 100)}%;background:${expColor(c)}"></i></div></div>`).join('')}
+      <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:9px;font-size:11px;line-height:19px">
+        <div class="muted">Coming up (repeating)</div>
+        ${EXP.comingUp.map(r => `<div style="display:flex;justify-content:space-between"><span>${r.label} · ${fmtD(r.due)}</span><span>${fmt(r.amount)}</span></div>`).join('')}
+      </div>
+    </div>
+    <div class="card" style="padding:15px 10px 12px">
+      <table><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th style="text-align:right">Amount</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="muted" style="padding:14px 8px">No expenses this month.</td></tr>'}</tbody></table>
+      <div class="strip"><div><small>Sales (without VAT)</small><span>${fmt(EXP.salesNet)}</span></div><em>−</em>
+        <div><small>Expenses</small><span>${fmt(EXP.total)}</span></div><em>=</em>
+        <div><small>Profit so far</small><span style="font-weight:600">${fmt(EXP.salesNet - EXP.total)}</span></div></div>
+    </div>
+  </div>`, true);
+}
+
+function vMenuAdmin() {
+  const rows = ST.menu.map(m => `<div class="mrow">
+    <span class="cp" style="min-width:104px"><b style="background:${catColor(m.cat)}"></b>${m.cat}</span>
+    <span class="mn">${esc(m.name)}</span><span class="mb">${esc(m.bn)}</span>
+    <span style="min-width:70px;text-align:right"><span class="cur">৳</span>${m.price}</span>
+    <button class="sw ${m.available !== false ? 'on' : ''}" title="Available" onclick="A.toggleItem('${m.id}',${m.available !== false ? 'false' : 'true'})"><i></i></button>
+    <button class="mini" onclick="A.itemModal('${m.id}')">Edit</button></div>`).join('');
+  return shell('Menu', ADMIN_TABS, `
+  <div class="head"><h1>Menu</h1><button class="btn" onclick="A.itemModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></div>
+  <div class="card" style="margin-top:14px;padding:6px 12px">${rows}</div>
+  <p class="muted" style="font-size:11px;margin-top:10px">Toggle availability when a dish runs out — waiters can't order it and the kitchen doesn't see it.</p>`, true);
+}
+
+function vSettings() {
+  return shell('Settings', ADMIN_TABS, `
+  <div class="head"><h1>Settings</h1></div>
+  <div class="dgrid" style="grid-template-columns:1fr 1fr">
+    <div class="card" style="padding:16px">
+      <div class="ch">Restaurant</div>
+      <div class="field" style="margin-top:14px"><label>Restaurant name</label><input id="s-name" value="${esc(ST.settings.name)}"></div>
+      <div class="field"><label>VAT rate (%) — default 5% for restaurants</label><input id="s-vat" type="number" min="0" max="99" step="0.5" value="${ST.settings.vatRate}"></div>
+      <div class="muted" style="font-size:11px;line-height:16px">The VAT rate applies to new bills. An NBR EFD/SDC fiscal device can print the Mushak 6.3 receipt on top of these bills — that step plugs in later.</div>
+      <div style="margin-top:14px"><button class="btn" onclick="A.saveSettings()">Save settings</button></div>
+    </div>
+    <div class="card" style="padding:16px">
+      <div class="ch">Data</div>
+      <div class="muted" style="font-size:11.5px;line-height:18px;margin-top:12px">This demo currently contains generated sample sales &amp; expenses so the dashboard looks alive. When you go live, clear it — orders start from zero.</div>
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn light" onclick="A.demo('seed')">Reload demo data</button>
+        <button class="btn light" style="color:var(--red)" onclick="A.demo('clear')">Clear all data</button></div>
+      <div class="muted" style="font-size:11px;line-height:16px;margin-top:14px">Data lives in <b>pos-app/data/db.json</b> on the server. Back that file up (or copy it) to keep history safe.</div>
+    </div>
+  </div>`, true);
+}
+
+const POS_TABS = [['Tables', '/tables'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Bills', '/bills']];
+const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Settings', '/admin/settings']];
+
+/* ---------- modals ---------- */
+A_modals = {
+  startOrder(tid) {
+    const t = ST.tables.find(x => x.id === tid);
+    modal(`<h3>Start order · ${t.name}</h3>
+    <div class="field"><label>Guests</label>
+      <div class="stepper" style="width:110px;justify-content:space-between;padding:8px 12px"><button onclick="A.gstep(-1)">−</button><b id="gval">2</b><button onclick="A.gstep(1)">+</button></div></div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.createOrder('${tid}')">Open table →</button></div>`);
+  },
+  takeaway() { modal(`<h3>New takeaway order</h3><div class="macts" style="margin-top:20px"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.createOrder(null)">Create →</button></div>`); },
+  pay(o) {
+    const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0), vat = Math.round(sub * ST.settings.vatRate / 100);
+    modal(`<h3>Bill #${o.no} · ${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name}</h3>
+    <div class="sum" style="border:0;padding:0"><div><span>Subtotal</span><span>${fmt(sub)}</span></div><div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(vat)}</span></div>
+    <div class="g"><span>Total due</span><span><span class="cur">৳</span>${(sub + vat).toLocaleString('en-IN')}</span></div></div>
+    <div class="pm">
+      <button onclick="A.pay('${o.id}','Cash')">💵 Cash</button>
+      <button onclick="A.pay('${o.id}','bKash')">📱 bKash · Bangla QR</button>
+      <button onclick="A.pay('${o.id}','Nagad')">🧾 Nagad</button>
+      <button onclick="A.pay('${o.id}','Card')">💳 Card</button>
+    </div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Close</button></div>`);
+  },
+  note(oid, iid) {
+    const o = ST.orders.find(x => x.id === oid), it = o.items.find(i => i.id === iid);
+    modal(`<h3>Note · ${esc(it.name)}</h3><div class="field"><textarea id="note-input" rows="2" placeholder="e.g. less spicy, no onion">${esc(it.note || '')}</textarea></div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveNote('${oid}','${iid}')">Save note</button></div>`);
+  },
+  choose(oid, m, groups) {
+    modal(`<h3>${esc(m.name)}</h3><div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:14px">Choose option${groups.length > 1 ? 's' : ''} before adding</div>
+    ${groups.map(g => `<div class="optg" data-g="${esc(g.g)}"><div class="optgt">${esc(g.g)}</div>
+      ${g.c.map(c => `<button class="optc" data-l="${esc(c.l)}" onclick="A.pickOpt('${esc(g.g)}','${esc(c.l)}',this)">${esc(c.l)}${c.d ? ` <b style="color:var(--purple)">+${fmt(c.d)}</b>` : ''}</button>`).join('')}</div>`).join('')}
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" id="opt-add" disabled onclick="A.chooseAdd('${oid}','${m.id}')">Add to order →</button></div>`);
+  },
+  orderMenu(oid) {
+    const o = ST.orders.find(x => x.id === oid);
+    const canCancel = !o.items.some(i => i.sentAt);
+    modal(`<h3>Order #${o.no}</h3><div class="macts" style="justify-content:flex-start">
+    ${canCancel ? `<button class="btn light" style="color:var(--red)" onclick="A.cancelOrder('${oid}')">Cancel whole order</button>` : `<div class="muted" style="font-size:12px">Items already sent — ask the kitchen to void them manually.</div>`}</div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Close</button></div>`);
+  },
+  exp() {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+    modal(`<h3>Add expense</h3>
+    <div class="field"><label>Date</label><input id="e-date" type="date" value="${today}"></div>
+    <div class="field"><label>Category</label><select id="e-cat">${ST.expCats.map(([c]) => `<option>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>Details</label><input id="e-det" placeholder="e.g. Gas cylinder refill"></div>
+    <div class="field"><label>Place / note (optional)</label><input id="e-sub" placeholder="e.g. Reazuddin Bazar"></div>
+    <div class="field"><label>Paid by</label><select id="e-pay"><option>Cash</option><option>Bank</option><option>bKash</option><option>Nagad</option><option>Card</option></select></div>
+    <div class="field"><label>Amount (৳)</label><input id="e-amt" type="number" min="1" placeholder="0"></div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveExpense()">Save expense</button></div>`);
+  },
+  item(editId) {
+    const m = editId ? ST.menu.find(x => x.id === editId) : null;
+    OPTEDIT = JSON.parse(JSON.stringify(m ? (m.opts || []) : []));
+    modal(`<h3>${m ? 'Edit' : 'Add'} menu item</h3>
+    <div class="field"><label>Category</label><select id="m-cat">${ST.cats.map(([c]) => `<option ${m && m.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>Name (English)</label><input id="m-name" value="${m ? esc(m.name) : ''}"></div>
+    <div class="field"><label>Name (Bangla)</label><input id="m-bn" value="${m ? esc(m.bn) : ''}"></div>
+    <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
+    <div class="field"><label>Description — what's included (optional)</label><textarea id="m-desc" rows="2">${m ? esc(m.desc || '') : ''}</textarea></div>
+    <div class="field"><label>Options — customer picks one per group before adding (e.g. Side: Turkish Rice (Basmati) / Naan / 50/50 Rice &amp; Naan). One choice per line; extra price: "Large | +50"</label>
+      <div id="optedit">${optEditHTML()}</div>
+      <button class="mini" onclick="A.optAdd()">＋ Add options</button></div>
+    <div class="macts">${m ? `<button class="btn light" style="color:var(--red);margin-right:auto" onclick="A.delItem('${m.id}')">Delete</button>` : ''}
+    <button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveItem(${m ? `'${m.id}'` : 'null'})">Save</button></div>`);
+  },
+};
+
+function selChips(i) { return (i.sel || []).length ? `<span class="selwrap">${i.sel.map(x => `<span class="selchip">${esc(x.l)}</span>`).join('')}</span>` : ''; }
+
+/* ---------- actions ---------- */
+let OPTEDIT = [];
+function optEditHTML() {
+  return OPTEDIT.map((g, i) => `<div class="optedit"><input id="og-${i}" value="${esc(g.g)}" placeholder="Group name (e.g. Side)">
+    <textarea id="oc-${i}" rows="2" placeholder="Turkish Rice (Basmati)&#10;Naan&#10;50/50 Rice &amp; Naan">${esc(g.c ? g.c.map(c => c.l + (c.d ? ` | +${c.d}` : '')).join('\n') : (g.raw || ''))}</textarea>
+    <button class="del" onclick="A.optRm(${i})">✕ Remove group</button></div>`).join('');
+}
+function optSync() {
+  document.querySelectorAll('#optedit .optedit').forEach((el, i) => {
+    if (!OPTEDIT[i]) return;
+    const gn = el.querySelector('input'), gt = el.querySelector('textarea');
+    if (gn) OPTEDIT[i].g = gn.value;
+    if (gt) OPTEDIT[i].raw = gt.value;
+  });
+}
+function parseOpts() {
+  return OPTEDIT.map(g => ({ g: (g.g || '').trim(), c: (g.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const mm = l.match(/^(.*?)\s*\|\s*\+(\d+)\s*$/);
+    return mm ? { l: mm[1].trim(), d: +mm[2] } : { l: l, d: 0 };
+  }) })).filter(g => g.g && g.c.length);
+}
+
+const A = {
+  go(h) { location.hash = '#/' + String(h).replace(/^\/+/, ''); },
+  close() { closeModalFn(); },
+  confirmYes() { const f = CONFIRM; CONFIRM = null; closeModalFn(); f && f(); },
+  /* tables */
+  floor(f) { FLOOR = f; render(); },
+  gstep(d) { const el = $('#gval'); el.textContent = Math.max(1, Math.min(20, +el.textContent + d)); },
+  async startOrder(tid) { A_modals.startOrder(tid); },
+  async createOrder(tid) {
+    const guests = tid ? +($('#gval') || {}).textContent || 2 : 1;
+    try { const o = await api('/api/orders', { method: 'POST', body: JSON.stringify({ tableId: tid, guests }) }); closeModalFn(); await refresh(); toast(`${tid ? 'Table ' + tid : 'Takeaway'} opened · order #${o.no}`); location.hash = '#/t/' + o.id; }
+    catch (e) { toast('⚠ ' + e.message); }
+  },
+  /* order view */
+  cat(c) { CAT = c; render(); },
+  async addItem(oid, mid) {
+    const m = ST.menu.find(x => x.id === mid);
+    const groups = (m.opts || []).filter(g => g.c.length > 1);
+    if (groups.length) return A_modals.choose(oid, m, groups);
+    A._addItem(oid, mid, []);
+  },
+  async _addItem(oid, mid, sel) { try { await api(`/api/orders/${oid}/items`, { method: 'POST', body: JSON.stringify({ menuId: mid, qty: 1, sel }) }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
+  pickOpt(g, l, btn) {
+    const w = btn.closest('.optg');
+    w.querySelectorAll('.optc').forEach(b => b.classList.remove('sel'));
+    btn.classList.add('sel');
+    const all = [...document.querySelectorAll('#modal-root .optg')].every(x => x.querySelector('.optc.sel'));
+    const add = document.querySelector('#opt-add');
+    if (add) add.disabled = !all;
+  },
+  async chooseAdd(oid, mid) {
+    const sel = [...document.querySelectorAll('#modal-root .optg')].map(w => ({ g: w.dataset.g, l: w.querySelector('.optc.sel').dataset.l }));
+    closeModalFn(); A._addItem(oid, mid, sel);
+  },
+  async qty(oid, iid, q) { try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ qty: q }) }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
+  async rmItem(oid, iid) { try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
+  noteModal(oid, iid) { A_modals.note(oid, iid); },
+  async saveNote(oid, iid) { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ note: $('#note-input').value }) }); closeModalFn(); await refresh(); toast('Note saved'); },
+  async guests(oid, d) { const o = ST.orders.find(x => x.id === oid); await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ guests: o.guests + d }) }); await refresh(); },
+  async send(oid) { try { await api(`/api/orders/${oid}/send`, { method: 'POST' }); await refresh(); toast('Sent to kitchen 🔥'); } catch (e) { toast('⚠ ' + e.message); } },
+  async ready(oid) { await api(`/api/orders/${oid}/ready`, { method: 'POST' }); await refresh(); toast('Marked ready ✓'); },
+  async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
+  orderMenu(oid) { A_modals.orderMenu(oid); },
+  async cancelOrder(oid) { confirmModal('This removes the order and frees the table. Nothing has been sent to kitchen yet.', async () => { await api(`/api/orders/${oid}`, { method: 'DELETE' }); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); }, 'Cancel order'); },
+  async billModal(oid) { try { await api(`/api/orders/${oid}/bill`, { method: 'POST' }); await refresh(); const o = ST.orders.find(x => x.id === oid); A_modals.pay(o); } catch (e) { toast('⚠ ' + e.message); } },
+  async pay(oid, method) { try { const o = await api(`/api/orders/${oid}/pay`, { method: 'POST', body: JSON.stringify({ method }) }); closeModalFn(); await refresh(); location.hash = '#/tables'; toast(`Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`); } catch (e) { toast('⚠ ' + e.message); } },
+  /* expenses */
+  expModal() { A_modals.exp(); },
+  async saveExpense() {
+    const body = { date: $('#e-date').value, cat: $('#e-cat').value, details: $('#e-det').value, sub: $('#e-sub').value, paidBy: $('#e-pay').value, amount: +$('#e-amt').value };
+    if (!body.amount) return toast('⚠ Enter an amount');
+    await api('/api/expenses', { method: 'POST', body: JSON.stringify(body) }); closeModalFn(); toast('Expense saved');
+    await loadExpenses(); await refresh();
+  },
+  async delExpense(id) { confirmModal('Delete this expense entry permanently?', async () => { await api(`/api/expenses/${id}`, { method: 'DELETE' }); await loadExpenses(); await refresh(); toast('Expense deleted'); }, 'Delete'); },
+  async expMonth(d) {
+    const [y, m] = (EXP ? EXP.month : new Date().toISOString().slice(0, 7)).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1 + d, 1));
+    EMO = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+    await loadExpenses(); render();
+  },
+  /* menu admin */
+  itemModal(id) { A_modals.item(id); },
+  optAdd() { optSync(); OPTEDIT.push({ g: '', raw: '' }); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
+  optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
+  async saveItem(id) {
+    optSync();
+    const body = { cat: $('#m-cat').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, opts: parseOpts() };
+    if (!body.name || !body.price) return toast('⚠ Name and price required');
+    if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+    else await api('/api/menu', { method: 'POST', body: JSON.stringify(body) });
+    closeModalFn(); await refresh(); toast('Menu saved');
+  },
+  async toggleItem(id, av) { await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify({ available: av }) }); await refresh(); },
+  async delItem(id) { confirmModal('Delete this item from the menu? Past bills keep their records.', async () => { await api(`/api/menu/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Item deleted'); }, 'Delete'); },
+  /* settings */
+  async saveSettings() { await api('/api/settings', { method: 'POST', body: JSON.stringify({ name: $('#s-name').value, vatRate: +$('#s-vat').value }) }); await refresh(); toast('Settings saved ✓'); },
+  demo(op) {
+    if (op === 'clear') confirmModal('All orders, bills and expenses will be erased. Tables and menu stay. Use this when going live.', doDemo, 'Clear everything');
+    else confirmModal('Regenerate the sample sales, live tables and expenses?', doDemo, 'Reload demo');
+    async function doDemo() { await api('/api/demo', { method: 'POST', body: JSON.stringify({ op }) }); location.hash = '#/tables'; location.reload(); }
+  },
+};
+window.A = A; window.A_modals = A_modals;
+
+/* ---------- routing & polling ---------- */
+function viewHTML() {
+  switch (VIEW.name) {
+    case 'tables': return vTables();
+    case 'order': return vOrder();
+    case 'kitchen': return vKitchen();
+    case 'orders': return vOrders();
+    case 'bills': return vBills();
+    case 'dash': return vDash();
+    case 'expenses': return vExpenses();
+    case 'menu': return vMenuAdmin();
+    case 'settings': return vSettings();
+    default: return vTables();
+  }
+}
+function render() {
+  if (!ST) return;
+  const sc = $$('[data-sc]').map(el => el.scrollTop);
+  $('#app').innerHTML = viewHTML();
+  $$('[data-sc]').forEach((el, i) => { if (sc[i] != null) el.scrollTop = sc[i]; });
+}
+async function refresh() { ST = await api('/api/state'); if (!MODAL_OPEN) render(); }
+async function loadExpenses() { EXP = await api('/api/expenses' + (EMO ? '?month=' + EMO : '')); EMO = EXP.month; }
+async function loadSummary() { SUM = await api('/api/summary'); }
+
+async function route() {
+  const h = (location.hash || '#/tables').slice(2);
+  const seg = h.split('/').filter(Boolean);
+  VIEW = { name: seg[0] || 'tables' };
+  if (seg[0] === 't') { VIEW = { name: 'order', id: seg[1] }; }
+  else if (seg[0] === 'admin') { VIEW = { name: seg[1] || 'dash' }; if (VIEW.name === 'dash') await loadSummary(); if (VIEW.name === 'expenses' && !EMO) EMO = null; if (VIEW.name === 'expenses') await loadExpenses(); }
+  else if (!['tables', 'orders', 'kitchen', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
+  render();
+}
+window.addEventListener('hashchange', route);
+
+let prevKOT = null;
+async function poll() {
+  if (document.hidden || MODAL_OPEN || !ST) return;
+  try {
+    if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    const kotIds = VIEW.name === 'kitchen' ? () => ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt)).map(o => o.id) : null;
+    const before = kotIds ? kotIds() : null;
+    ST = await api('/api/state');
+    if (VIEW.name === 'dash') await loadSummary();
+    if (VIEW.name === 'expenses') await loadExpenses();
+    render();
+    if (kotIds) {
+      const after = kotIds();
+      const fresh = after.filter(id => !before.includes(id));
+      if (prevKOT && fresh.length) toast('🔔 New KOT: ' + fresh.map(id => { const o = ST.orders.find(x => x.id === id); return o ? (o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name) : ''; }).join(', '));
+      prevKOT = after;
+    }
+    $('#offline').hidden = true;
+  } catch { $('#offline').hidden = false; }
+}
+setInterval(poll, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ST && !MODAL_OPEN) poll(); });
+
+(async function init() {
+  try {
+    ST = await api('/api/state');
+    $('#offline').hidden = true;
+  } catch { $('#app').innerHTML = '<div class="boot">⚠ Cannot reach the POS server. It may be restarting — retrying in a moment…</div>'; return; }
+  await route();
+})();
