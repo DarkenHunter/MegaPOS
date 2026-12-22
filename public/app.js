@@ -22,7 +22,7 @@ function confirmModal(msg, fn, yes = 'Yes, do it') { CONFIRM = fn; modal(`<h3>Ar
 
 /* ---------- shapes ---------- */
 const LOGO = '<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="6" fill="none" stroke="#03060E" stroke-width="3"/><circle cx="15.5" cy="12" r="6" fill="none" stroke="#744CFF" stroke-width="3"/></svg>';
-const STC = { open: ['New order', '#8A8D96'], cooking: ['Cooking', '#744CFF'], ready: ['Food ready', '#12B76A'], served: ['Food served', '#0CA678'], bill: ['Bill asked', '#FF4B24'] };
+const STC = { open: ['New order', '#8A8D96'], cooking: ['Cooking', '#744CFF'], ready: ['Food ready', '#F5B301'], served: ['Food served', '#12B76A'], bill: ['Bill asked', '#FF4B24'] };
 const USERS = '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 5a3.5 3.5 0 0 1 0 6M18 14.5a6 6 0 0 1 3.5 5.5"/></svg>';
 const CLOCK = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 const chip = (label, color, inv) => `<span class="st" ${inv ? 'style="background:rgba(255,255,255,.18)"' : ''}><b style="background:${inv ? '#fff' : color}"></b>${label}</span>`;
@@ -44,14 +44,15 @@ function vTables() {
   if (!floors.includes(FLOOR)) FLOOR = floors[0];
   const cnt = { free: 0, cooking: 0, ready: 0, served: 0, bill: 0 };
   ST.tables.filter(t => t.floor === FLOOR).forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
-  const legend = [['Free', cnt.free || 0, 'transparent', true], ['Cooking', cnt.cooking || 0, '#744CFF'], ['Ready', cnt.ready || 0, '#12B76A'], ['Served', cnt.served || 0, '#0CA678'], ['Bill asked', cnt.bill || 0, '#FF4B24']];
+  const legend = [['Free', cnt.free || 0, 'transparent', true], ['Cooking', cnt.cooking || 0, '#744CFF'], ['Ready', cnt.ready || 0, '#F5B301'], ['Served', cnt.served || 0, '#12B76A'], ['Bill asked', cnt.bill || 0, '#FF4B24']];
   const cards = ST.tables.filter(t => t.floor === FLOOR).map(t => {
     if (t.status === 'free') return `<button class="tc free" onclick="A.startOrder('${t.id}')">
       <div class="top"><span class="tname">${t.name}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>
       <div class="plus"><i>+</i>Tap to start order</div></button>`;
     const [lb, col] = STC[t.status];
-    return `<button class="tc" onclick="A.go('/t/${t.orderId}')"><span class="bar" style="background:${col}"></span>
-      <div class="top"><span class="tname">${t.name}</span>${chip(lb, col)}</div>
+    const full = t.status === 'served';
+    return `<button class="tc ${full ? 'servedfull' : ''}" onclick="A.go('/t/${t.orderId}')">${full ? '' : `<span class="bar" style="background:${col}"></span>`}
+      <div class="top"><span class="tname">${t.name}</span>${chip(lb, col, full)}</div>
       <div class="meta"><span>${USERS}${t.guests} guests</span><span>${CLOCK}${t.mins} min</span></div>
       <div class="lines">${t.items.map(esc).join('<br>') || '—'}${t.more ? `<br><span class="more">+ ${t.more} more item${t.more > 1 ? 's' : ''}</span>` : ''}</div>
       <div class="tot"><span class="amt"><span class="cur">৳</span>${Math.round(t.total).toLocaleString('en-IN')}</span><span class="mini">Open ›</span></div></button>`;
@@ -128,7 +129,7 @@ function vKitchen() {
   <div class="head"><h1>Kitchen board</h1><span class="sub">KOTs appear here the moment a waiter sends them</span></div>
   ${unsent.length ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
-  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#F5B301;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
   KT_SEEN = act.map(o => o.id);
 }
 
