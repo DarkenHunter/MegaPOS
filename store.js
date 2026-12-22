@@ -29,9 +29,14 @@ async function read() {
     try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { return initLocal(); }
   }
   const p = getPool();
-  const r = await p.query('SELECT data FROM megapos_state WHERE id = 1');
-  if (!r.rows.length) { await mutate(() => null); return read(); }
-  return JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8'));
+  try {
+    const r = await p.query('SELECT data FROM megapos_state WHERE id = 1');
+    if (!r.rows.length) { await mutate(() => null); return read(); }
+    return JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8'));
+  } catch (e) {
+    if (String(e.code) === '42P01') { await mutate(() => null); return read(); } // table missing yet
+    throw e;
+  }
 }
 async function initLocal() {
   await mutate(() => null);
