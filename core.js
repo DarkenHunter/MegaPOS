@@ -181,7 +181,8 @@ function seed() {
   }
 
   const live = [
-    ['T2', 'ready', 31, [['Grilled Chicken Steak', 1], ['Fresh Lime Soda', 2]], [], 'Sohel', 2],
+    ['T2', 'served', 31, [['Grilled Chicken Steak', 1], ['Fresh Lime Soda', 2]], [], 'Sohel', 2],
+    ['T6', 'ready', 8, [['Borhani', 2], ['Firni', 1]], [], 'Ripa', 3],
     ['T3', 'cooking', 12, [['Chicken Biryani', 4], ['Turkish Grilled Platter (1:4)', 1, [{ g: 'Side', l: 'Naan', d: 0 }]], ['Borhani', 1]], [], 'Karim', 6],
     ['T7', 'bill', 52, [['Tom Yum Soup', 1], ['Chicken Chowmein', 2], ['Crispy Chili Beef', 1], ['Thai Fried Rice', 1]], [], 'Ripa', 3],
     ['T9', 'cooking', 6, [['Chicken Biryani', 2], ['Borhani', 2]], [], 'Sohel', 2],
@@ -196,6 +197,7 @@ function seed() {
     const o = mkOrder(no++, tid, false, guests, waiter, items, st, mins, rate);
     if (st !== 'cooking') o.sentAt = o.createdAt + 60000;
     if (st === 'ready') o.readyAt = Date.now() - 4 * 60000;
+    if (st === 'served') { o.readyAt = Date.now() - 6 * 60000; o.served = true; o.servedAt = Date.now() - 2 * 60000; }
     orders.push(o);
   }
   settings.seq = Math.max(...orders.map(o => o.no)) + 1;

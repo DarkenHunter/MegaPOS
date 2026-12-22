@@ -136,7 +136,7 @@ svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .sum div{display:flex;justify-content:space-between;line-height:19px;color:var(--muted)}
 .sum .g{color:var(--ink);font-size:13px;align-items:flex-end;line-height:30px}
 .sum .g span:last-child{font-size:25px;letter-spacing:-.6px}
-.acts{display:grid;grid-template-columns:1fr 96px 64px;gap:7px;margin-top:10px}
+.acts{display:grid;grid-template-columns:1fr 84px 64px;gap:7px;margin-top:10px}
 .acts .btn{justify-content:center;padding:0;height:42px;font-size:13.5px;border-radius:21px;font-weight:500}
 .acts .btn.print{display:grid;place-items:center}
 .acts .btn.print svg{width:19px;height:19px}

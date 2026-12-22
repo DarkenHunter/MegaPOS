@@ -153,14 +153,14 @@ async function handle(req, res) {
           const pend = o.items.filter(i => !i.sentAt);
           if (!pend.length) return { code: 400, body: { error: 'Nothing new to send' } };
           const t = Date.now(); pend.forEach(i => i.sentAt = t); o.sentAt = t;
-          if (o.status === 'open' || o.status === 'bill') o.status = 'cooking';
+          if (o.status !== 'paid') o.status = 'cooking';
         } else if (act === 'ready') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'ready'; o.readyAt = Date.now();
         } else if (act === 'bill') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'bill';
-        } else if (act === 'served') o.served = true;
+        } else if (act === 'served') { o.status = 'served'; o.served = true; o.servedAt = Date.now(); }
         else if (act === 'pay') {
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
