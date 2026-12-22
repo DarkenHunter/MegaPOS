@@ -52,7 +52,7 @@ async function handle(req, res) {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
     }
     if (p === '/api/menu' && m === 'POST') {
-      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true };
+      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true };
       return run(db => { db.menu.push(mi); return { code: 200, body: mi }; });
     }
     if ((mt = p.match(/^\/api\/menu\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
@@ -62,6 +62,7 @@ async function handle(req, res) {
         if (m === 'DELETE') { db.menu = db.menu.filter(x => x.id !== mt[1]); return { code: 200, body: { ok: 1 } }; }
         ['name', 'bn', 'price', 'cat', 'available'].forEach(k => { if (k in body) mi[k] = k === 'price' ? Math.round(+body[k] || 0) : body[k]; });
         if ('desc' in body) mi.desc = String(body.desc || '');
+        if ('sub' in body) mi.sub = String(body.sub || '').trim().slice(0, 60);
         if ('opts' in body) mi.opts = core.saneOpts(body.opts);
         return { code: 200, body: mi };
       });
@@ -97,7 +98,8 @@ async function handle(req, res) {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
         if (m === 'PATCH') { if ('guests' in body) o.guests = Math.max(1, Math.min(20, +body.guests || 1)); return { code: 200, body: o }; }
-        if (o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Items already sent to kitchen' } };
+        if (o.items.some(i => i.sentAt) && url.searchParams.get('force') !== '1')
+          return { code: 400, body: { error: 'Items already sent to kitchen' } };
         db.orders = db.orders.filter(x => x.id !== o.id);
         return { code: 200, body: { ok: 1 } };
       });
@@ -123,13 +125,14 @@ async function handle(req, res) {
         const o = db.orders.find(x => x.id === mt[1]);
         const it = o && o.items.find(i => i.id === mt[2]);
         if (!it) return { code: 404, body: { error: 'No item' } };
-        if (it.sentAt) return { code: 400, body: { error: 'Item already sent to kitchen' } };
+        if (it.sentAt && o.status !== 'bill') return { code: 400, body: { error: 'Item already sent — void it from the bill review' } };
         if (m === 'PATCH') {
           if ('qty' in body) { const q = +body.qty; if (q <= 0) o.items = o.items.filter(i => i.id !== it.id); else it.qty = q; }
           if ('note' in body) it.note = body.note || null;
           if ('sel' in body) { const mi = db.menu.find(x => x.id === it.menuId); const sel = core.validateSel(mi || {}, body.sel); if (sel) it.sel = sel; }
         } else if (m === 'DELETE') o.items = o.items.filter(i => i.id !== it.id);
         if (!o.items.length && o.status === 'open') { db.orders = db.orders.filter(x => x.id !== o.id); return { code: 200, body: { removed: 1 } }; }
+        Object.assign(o, core.totals(o, db.settings.vatRate));
         Object.assign(o, core.totals(o, db.settings.vatRate));
         return { code: 200, body: o };
       });

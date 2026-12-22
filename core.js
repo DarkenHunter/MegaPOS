@@ -21,55 +21,77 @@ const EXP_CATS = [['Food stock', '#FF4B24'], ['Salary', '#FFC53D'], ['Rent', '#7
 const SIDE2 = [{ g: 'Side', c: [{ l: 'Turkish Rice (Basmati)', d: 0 }, { l: 'Naan', d: 0 }] }];
 const SIDE3 = [{ g: 'Side', c: [{ l: 'Turkish Rice (Basmati)', d: 0 }, { l: 'Naan', d: 0 }, { l: '50/50 Rice & Naan', d: 0 }] }];
 const MENU_T = [
-  ['Turkish', 'Charcoal Grilled Beef Adana (1:1)', 'চারকোল গ্রিলড বিফ আদানা', 870, 'With Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
-  ['Turkish', 'Charcoal Grilled Chicken Adana (1:1)', 'চারকোল গ্রিলড চিকেন আদানা', 670, 'Charcoal-grilled minced chicken Adana kebab'],
-  ['Turkish', 'Charcoal Grilled Beef Shish Tawuk (1:1)', 'চারকোল গ্রিলড বিফ শিশ তাউক', 1000, 'Charcoal-grilled beef skewers'],
-  ['Turkish', 'Charcoal Grilled Chicken Shish Tawuk (1:1)', 'চারকোল গ্রিলড চিকেন শিশ তাউক', 680, 'Charcoal-grilled chicken skewers'],
-  ['Turkish', 'Charcoal Grilled Chicken Wings (6 pcs)', 'চারকোল গ্রিলড চিকেন উইংস ৬ পিস', 599, 'Charcoal-grilled chicken wings, 6 pieces'],
-  ['Turkish', 'Charcoal Grilled King Prawn (1:1)', 'চারকোল গ্রিলড কিং প্রন', 1399, 'Charcoal-grilled king prawns'],
-  ['Turkish', 'Charcoal Grilled Boneless Chicken (1:1)', 'চারকোল গ্রিলড বোনলেস চিকেন', 820, 'With Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
-  ['Turkish', 'Charcoal Grilled Chicken Half (1:2)', 'চারকোল গ্রিলড হাফ চিকেন', 1030, 'Half chicken — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
-  ['Turkish', 'Charcoal Grilled Full Chicken (1:4)', 'চারকোল গ্রিলড ফুল চিকেন', 2060, 'Whole chicken — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
-  ['Turkish', 'Turkish Grilled Platter (1:4)', 'তুর্কি গ্রিলড প্ল্যাটার', 5330, 'Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana, Beef Adana, Grilled Prawn 4 pcs, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
-  ['Turkish', 'Turkish Ottoman Platter (1:4)', 'তুর্কি অটোমান প্ল্যাটার', 9690, 'Lamb Shank, Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana 4 pcs, Beef Adana 4 pcs, Grilled Prawn 4 pcs, Hummus, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
-  ['Turkish', 'CELESTE Special Platter (1:4)', 'সেলেস্তে স্পেশাল প্ল্যাটার', 8160, 'Lamb Chops, Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana 4 pcs, Beef Adana 4 pcs, Grilled Prawn 4 pcs, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
-  ['Turkish', 'Turkish Grilled Fish (1:1) — Koral', 'তুর্কি গ্রিলড ফিশ (কোরাল)', 1799, 'Grilled Koral fish — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
-  ['Bread', 'Turkish Special Bread', 'তুর্কি স্পেশাল ব্রেড', 140, 'Freshly baked Turkish special bread'],
-  ['Bread', 'Turkish Pita Bread', 'তুর্কি পিটা ব্রেড', 140, ''],
-  ['Bread', 'Turkish Khubz', 'তুর্কি খুবজ', 120, ''],
-  ['Bread', 'Regular Naan (Plain / Butter)', 'রেগুলার নান (প্লেইন / বাটার)', 115, '', [{ g: 'Variant', c: [{ l: 'Plain', d: 0 }, { l: 'Butter', d: 0 }] }]],
-  ['Bread', 'Turkish Garlic Naan', 'তুর্কি গার্লিক নান', 120, ''],
-  ['Salad', 'Turkish Green Salad', 'তুর্কি গ্রিন সালাদ', 330, ''],
-  ['Salad', 'Hummus', 'হামাস', 520, 'Chickpea & tahini dip'],
-  ['Salad', 'Baba Ganoush', 'বাবা গানুশ', 499, 'Smoked aubergine dip'],
-  ['Salad', 'Mutabbal', 'মুতাব্বাল', 280, 'Yogurt & aubergine dip'],
-  ['Arabian', 'Arabian Chicken Mandi Platter (1:4)', 'আরবিয়ান চিকেন মান্দি প্ল্যাটার', 4580, 'Whole chicken, Chicken Adana 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
-  ['Arabian', 'Arabian Lamb Mandi Platter (1:4)', 'আরবিয়ান ল্যাম্ব মান্দি প্ল্যাটার', 7299, 'Whole lamb leg (1–1.2 kg), Beef Kebab 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
-  ['Arabian', 'Arabian Rice Platter (1:4)', 'আরবিয়ান রাইস প্ল্যাটার', 4880, 'Mandi Rice, Arabian Grilled Chicken 4 pcs, Chicken Kebab 4 pcs, Boiled Egg 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
-  ['Dessert', 'Baklava', 'বাকলাওয়া', 199, ''],
-  ['Dessert', 'Tulumba', 'তুলুম্বা', 130, ''],
-  ['Dessert', 'Kunafa', 'কুনাফা', 290, ''],
+  ['Turkish', 'Grill', 'Charcoal Grilled Beef Adana (1:1)', 'চারকোল গ্রিলড বিফ আদানা', 870, 'With Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
+  ['Turkish', 'Grill', 'Charcoal Grilled Chicken Adana (1:1)', 'চারকোল গ্রিলড চিকেন আদানা', 670, 'Charcoal-grilled minced chicken Adana kebab'],
+  ['Turkish', 'Grill', 'Charcoal Grilled Beef Shish Tawuk (1:1)', 'চারকোল গ্রিলড বিফ শিশ তাউক', 1000, 'Charcoal-grilled beef skewers'],
+  ['Turkish', 'Grill', 'Charcoal Grilled Chicken Shish Tawuk (1:1)', 'চারকোল গ্রিলড চিকেন শিশ তাউক', 680, 'Charcoal-grilled chicken skewers'],
+  ['Turkish', 'Grill', 'Charcoal Grilled Chicken Wings (6 pcs)', 'চারকোল গ্রিলড চিকেন উইংস ৬ পিস', 599, 'Charcoal-grilled chicken wings, 6 pieces'],
+  ['Turkish', 'Grill', 'Charcoal Grilled King Prawn (1:1)', 'চারকোল গ্রিলড কিং প্রন', 1399, 'Charcoal-grilled king prawns'],
+  ['Turkish', 'Grill', 'Charcoal Grilled Boneless Chicken (1:1)', 'চারকোল গ্রিলড বোনলেস চিকেন', 820, 'With Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
+  ['Turkish', 'Grill', 'Charcoal Grilled Chicken Half (1:2)', 'চারকোল গ্রিলড হাফ চিকেন', 1030, 'Half chicken — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
+  ['Turkish', 'Grill', 'Charcoal Grilled Full Chicken (1:4)', 'চারকোল গ্রিলড ফুল চিকেন', 2060, 'Whole chicken — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
+  ['Turkish', 'Platter', 'Turkish Grilled Platter (1:4)', 'তুর্কি গ্রিলড প্ল্যাটার', 5330, 'Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana, Beef Adana, Grilled Prawn 4 pcs, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
+  ['Turkish', 'Platter', 'Turkish Ottoman Platter (1:4)', 'তুর্কি অটোমান প্ল্যাটার', 9690, 'Lamb Shank, Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana 4 pcs, Beef Adana 4 pcs, Grilled Prawn 4 pcs, Hummus, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
+  ['Turkish', 'Platter', 'CELESTE Special Platter (1:4)', 'সেলেস্তে স্পেশাল প্ল্যাটার', 8160, 'Lamb Chops, Chicken Shish Tawuk 6 pcs, Chicken Wings 6 pcs, Chicken Adana 4 pcs, Beef Adana 4 pcs, Grilled Prawn 4 pcs, French Fries, Onion Salad, Grilled Vegetable, Garlic & Hot Sauce', SIDE3],
+  ['Turkish', 'Fish', 'Turkish Grilled Fish (1:1) — Koral', 'তুর্কি গ্রিলড ফিশ (কোরাল)', 1799, 'Grilled Koral fish — with Turkish rice (Basmati)/Naan, French Fries, Onion Salad, Grilled Vegetable, Garlic Sauce', SIDE2],
+  ['Bread', 'Turkish Bread', 'Turkish Special Bread', 'তুর্কি স্পেশাল ব্রেড', 140, 'Freshly baked Turkish special bread'],
+  ['Bread', 'Turkish Bread', 'Turkish Pita Bread', 'তুর্কি পিটা ব্রেড', 140, ''],
+  ['Bread', 'Turkish Bread', 'Turkish Khubz', 'তুর্কি খুবজ', 120, ''],
+  ['Bread', 'Naan', 'Regular Naan (Plain / Butter)', 'রেগুলার নান (প্লেইন / বাটার)', 115, '', [{ g: 'Variant', c: [{ l: 'Plain', d: 0 }, { l: 'Butter', d: 0 }] }]],
+  ['Bread', 'Naan', 'Turkish Garlic Naan', 'তুর্কি গার্লিক নান', 120, ''],
+  ['Salad', 'Fresh', 'Turkish Green Salad', 'তুর্কি গ্রিন সালাদ', 330, ''],
+  ['Salad', 'Dips', 'Hummus', 'হামাস', 520, 'Chickpea & tahini dip'],
+  ['Salad', 'Dips', 'Baba Ganoush', 'বাবা গানুশ', 499, 'Smoked aubergine dip'],
+  ['Salad', 'Dips', 'Mutabbal', 'মুতাব্বাল', 280, 'Yogurt & aubergine dip'],
+  ['Arabian', 'Mandi', 'Arabian Chicken Mandi Platter (1:4)', 'আরবিয়ান চিকেন মান্দি প্ল্যাটার', 4580, 'Whole chicken, Chicken Adana 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
+  ['Arabian', 'Mandi', 'Arabian Lamb Mandi Platter (1:4)', 'আরবিয়ান ল্যাম্ব মান্দি প্ল্যাটার', 7299, 'Whole lamb leg (1–1.2 kg), Beef Kebab 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
+  ['Arabian', 'Mandi', 'Arabian Rice Platter (1:4)', 'আরবিয়ান রাইস প্ল্যাটার', 4880, 'Mandi Rice, Arabian Grilled Chicken 4 pcs, Chicken Kebab 4 pcs, Boiled Egg 4 pcs, Green Salad, Yogurt Salad, Spicy Sauce'],
+  ['Dessert', 'Turkish', 'Baklava', 'বাকলাওয়া', 199, ''],
+  ['Dessert', 'Turkish', 'Tulumba', 'তুলুম্বা', 130, ''],
+  ['Dessert', 'Turkish', 'Kunafa', 'কুনাফা', 290, ''],
 ];
+
 const MENU = [
-  ['Bangla', 'Mutton Kacchi', 'কাচ্চি বিরিয়ানি', 420], ['Bangla', 'Chicken Biryani', 'চিকেন বিরিয়ানি', 280],
-  ['Bangla', 'Beef Bhuna', 'বিফ ভুনা', 380], ['Bangla', 'Beef Kala Bhuna', 'বিফ কালা ভুনা', 420],
-  ['Bangla', 'Ilish Bhapa', 'ইলিশ ভাপা', 550], ['Bangla', 'Plain Rice', 'প্লেইন রাইজ', 30],
-  ['Indian', 'Chicken Tikka Masala', 'চিকেন টিক্কা মাসালা', 390], ['Indian', 'Butter Naan', 'বাটার নান', 70],
-  ['Indian', 'Garlic Naan', 'গার্লিক নান', 90], ['Indian', 'Paneer Butter Masala', 'পনির বাটার মাসালা', 360],
-  ['Indian', 'Mutton Rogan Josh', 'মাটন রোগান জোশ', 480], ['Indian', 'Tandoori Chicken', 'তন্দুরি চিকেন', 420],
-  ['Chinese', 'Chicken Chowmein', 'চিকেন চাওমিন', 290], ['Chinese', 'Crispy Chili Beef', 'ক্রিস্পি চিলি বিফ', 450],
-  ['Chinese', 'Prawn Fried Rice', 'প্রন ফ্রাইড রাইজ', 380], ['Chinese', 'Sweet & Sour Chicken', 'সুইট অ্যান্ড সাওয়ার চিকেন', 350],
-  ['Chinese', 'Chicken Manchurian', 'চিকেন মানচুরিয়ান', 320], ['Chinese', 'Egg Fried Rice', 'এগ ফ্রাইড রাইজ', 180],
-  ['Thai', 'Tom Yum Soup', 'টম ইয়াম স্যুপ', 320], ['Thai', 'Thai Fried Rice', 'থাই ফ্রাইড রাইজ', 340],
-  ['Thai', 'Green Curry Chicken', 'গ্রিন কারি চিকেন', 420], ['Thai', 'Thai Spring Rolls', 'থাই স্প্রিং রোলস', 240],
-  ['Continental', 'Grilled Chicken Steak', 'গ্রিলড চিকেন স্টেক', 520], ['Continental', 'Beef Steak', 'বিফ স্টেক', 680],
-  ['Continental', 'Chicken Alfredo Pasta', 'চিকেন আলফ্রেডো পাস্তা', 460], ['Continental', 'Fish & Chips', 'ফিশ অ্যান্ড চিপস', 520],
-  ['Continental', 'Garden Salad', 'গার্ডেন সালাদ', 160],
-  ['Drinks', 'Borhani', 'বোরহানি', 90], ['Drinks', 'Fresh Lime Soda', 'ফ্রেশ লাইম সোডা', 60],
-  ['Drinks', 'Mango Lassi', 'মানগো লাচ্ছি', 140], ['Drinks', 'Lemon Mint Cooler', 'লেবু পুদিনা কুলার', 90],
-  ['Drinks', 'Mineral Water', 'মিনারেল ওয়াটার', 20],
-  ['Dessert', 'Firni', 'ফিরনি', 110], ['Dessert', 'Roshmalai', 'রসমালাই', 120],
-  ['Dessert', 'Caramel Custard', 'ক্যারামেল কাস্টার্ড', 140], ['Dessert', 'Ice Cream Scoop', 'আইস ক্রিম স্কুপ', 80],
+  ['Bangla', 'Biryani', 'Mutton Kacchi', 'কাচ্চি বিরিয়ানি', 420],
+  ['Bangla', 'Biryani', 'Chicken Biryani', 'চিকেন বিরিয়ানি', 280],
+  ['Bangla', 'Biryani', 'Beef Tehari', 'বিফ তেহারি', 260, 'Bangla-style spiced tehari rice'],
+  ['Bangla', 'Curry', 'Beef Bhuna', 'বিফ ভুনা', 380],
+  ['Bangla', 'Curry', 'Beef Kala Bhuna', 'বিফ কালা ভুনা', 420],
+  ['Bangla', 'Curry', 'Ilish Bhapa', 'ইলিশ ভাপা', 550],
+  ['Bangla', 'Rice', 'Plain Rice', 'প্লেইন রাইজ', 30],
+  ['Indian', 'Biryani', 'Hyderabadi Chicken Biryani', 'হায়দ্রাবাদি চিকেন বিরিয়ানি', 380, 'Dum-cooked with saffron & mint'],
+  ['Indian', 'Biryani', 'Awadhi Mutton Biryani', 'অবধি মাটন বিরিয়ানি', 540, 'Slow-cooked Lucknowi style'],
+  ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
+  ['Indian', 'Curry', 'Chicken Tikka Masala', 'চিকেন টিক্কা মাসালা', 390],
+  ['Indian', 'Curry', 'Paneer Butter Masala', 'পনির বাটার মাসালা', 360],
+  ['Indian', 'Curry', 'Mutton Rogan Josh', 'মাটন রোগান জোশ', 480],
+  ['Indian', 'Curry', 'Tandoori Chicken', 'তন্দুরি চিকেন', 420],
+  ['Indian', 'Bread', 'Butter Naan', 'বাটার নান', 70],
+  ['Indian', 'Bread', 'Garlic Naan', 'গার্লিক নান', 90],
+  ['Chinese', 'Noodles', 'Chicken Chowmein', 'চিকেন চাওমিন', 290],
+  ['Chinese', 'Wok', 'Crispy Chili Beef', 'ক্রিস্পি চিলি বিফ', 450],
+  ['Chinese', 'Wok', 'Sweet & Sour Chicken', 'সুইট অ্যান্ড সাওয়ার চিকেন', 350],
+  ['Chinese', 'Wok', 'Chicken Manchurian', 'চিকেন মানচুরিয়ান', 320],
+  ['Chinese', 'Fried Rice', 'Prawn Fried Rice', 'প্রন ফ্রাইড রাইজ', 380],
+  ['Chinese', 'Fried Rice', 'Egg Fried Rice', 'এগ ফ্রাইড রাইজ', 180],
+  ['Thai', 'Soup', 'Tom Yum Soup', 'টম ইয়াম স্যুপ', 320],
+  ['Thai', 'Curry', 'Green Curry Chicken', 'গ্রিন কারি চিকেন', 420],
+  ['Thai', 'Rice', 'Thai Fried Rice', 'থাই ফ্রাইড রাইজ', 340],
+  ['Thai', 'Starters', 'Thai Spring Rolls', 'থাই স্প্রিং রোলস', 240],
+  ['Continental', 'Mains', 'Grilled Chicken Steak', 'গ্রিলড চিকেন স্টেক', 520],
+  ['Continental', 'Mains', 'Beef Steak', 'বিফ স্টেক', 680],
+  ['Continental', 'Mains', 'Chicken Alfredo Pasta', 'চিকেন আলফ্রেডো পাস্তা', 460],
+  ['Continental', 'Mains', 'Fish & Chips', 'ফিশ অ্যান্ড চিপস', 520],
+  ['Continental', 'Salad', 'Garden Salad', 'গার্ডেন সালাদ', 160],
+  ['Drinks', 'Traditional', 'Borhani', 'বোরহানি', 90],
+  ['Drinks', 'Coolers', 'Fresh Lime Soda', 'ফ্রেশ লাইম সোডা', 60],
+  ['Drinks', 'Coolers', 'Lemon Mint Cooler', 'লেবু পুদিনা কুলার', 90],
+  ['Drinks', 'Lassi', 'Mango Lassi', 'মানগো লাচ্ছি', 140],
+  ['Drinks', 'Water', 'Mineral Water', 'মিনারেল ওয়াটার', 20],
+  ['Dessert', 'Traditional', 'Firni', 'ফিরনি', 110],
+  ['Dessert', 'Traditional', 'Roshmalai', 'রসমালাই', 120],
+  ['Dessert', 'Western', 'Caramel Custard', 'ক্যারামেল কাস্টার্ড', 140],
+  ['Dessert', 'Western', 'Ice Cream Scoop', 'আইস ক্রিম স্কুপ', 80],
 ];
 
 /* ---------- order helpers ---------- */
@@ -113,7 +135,7 @@ function validateSel(m, sel) {
 
 /* ---------- seed ---------- */
 function seed() {
-  const menu = [...MENU, ...MENU_T].map(([cat, name, bn, price, desc, opts]) => ({ id: uid('m_'), cat, name, bn, price, desc: desc || '', opts: opts || [], available: true }));
+  const menu = [...MENU, ...MENU_T].map(([cat, sub, name, bn, price, desc, opts]) => ({ id: uid('m_'), cat, sub: sub || '', name, bn, price, desc: desc || '', opts: opts || [], available: true }));
   const M = Object.fromEntries(menu.map(m => [m.name, m]));
   const menuPool = menu.flatMap(m => m.price > 3000 ? [m] : m.price > 1000 ? [m, m, m] : [m, m, m, m, m, m, m, m, m, m]);
   const tables = [];
@@ -205,7 +227,7 @@ function seed() {
   E(1, 'Operations', 'Water cans & small repairs', '', 'Cash', 11500, 0);
   E(1, 'Food stock', 'Fish & packing', '', 'Cash', 24800, 0);
 
-  return { settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
+  return { menuVer: 2, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
     recurring: [{ label: 'Rent', dom: 5, amount: 180000 }, { label: 'Salary', dom: 10, amount: 420000 }, { label: 'PDB bill', dom: 20, amount: 68400 }] };
 }
 
@@ -261,6 +283,23 @@ function state(db) {
     orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length };
 }
 
+/* ---------- migration (v2: subcategories) ---------- */
+const SUBS = Object.fromEntries([...MENU, ...MENU_T].map(([cat, sub, name]) => [name, sub]));
+const NEW_V2 = [
+  ['Bangla', 'Biryani', 'Beef Tehari', 'বিফ তেহারি', 260, 'Bangla-style spiced tehari rice'],
+  ['Indian', 'Biryani', 'Hyderabadi Chicken Biryani', 'হায়দ্রাবাদি চিকেন বিরিয়ানি', 380, 'Dum-cooked with saffron & mint'],
+  ['Indian', 'Biryani', 'Awadhi Mutton Biryani', 'অবধি মাটন বিরিয়ানি', 540, 'Slow-cooked Lucknowi style'],
+  ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
+];
+function migrateMenu(db) {
+  if (db.menuVer === 2) return;
+  db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
+  NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
+    if (!db.menu.find(m => m.name === name)) db.menu.push({ id: uid('m_'), cat, sub, name, bn, price, desc: desc || '', opts: [], available: true });
+  });
+  db.menuVer = 2;
+}
+
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
 function prune(db) {
   const cutoff = Date.now() - 60 * 86400000;
@@ -268,4 +307,4 @@ function prune(db) {
 }
 
 module.exports = { TZ, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS,
-  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune };
+  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu };

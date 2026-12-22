@@ -43,12 +43,12 @@ Notes: data is stored as a single gzip-compressed JSON blob with row-locked tran
 | Route | What it does |
 |---|---|
 | `#/tables` | Floor-by-floor table cards: free / cooking / ready / bill asked, live totals. Tap a free table → guests → order. **POS ⇄ Admin** toggle (top-left). |
-| `#/t/<order>` | Menu grid with Bangla names + descriptions, category chips (**Turkish, Arabian, Bread, Salad**, …), quantities, cooking notes, add-ons after sending. Items with choices show "◦ n options" — a chooser (e.g. **Turkish rice / Naan / 50-50**) opens before adding. Choices appear as chips on the ticket and kitchen KOT. |
+| `#/t/<order>` | Menu grid with **category › subcategory** filtering (Bangla › Biryani, Turkish › Grill, …), Bangla names + descriptions, quantities, cooking notes, add-ons after sending. Items with choices show "◦ n options" — a chooser (e.g. **Turkish rice / Naan / 50-50**) opens before adding. Choices appear as chips on the ticket and kitchen KOT. Bottom row: **Send to kitchen · Bill · Print**. Bill opens a **review popup** where any item can be removed before payment (even already-sent ones); Print emits a clean 80 mm-style receipt (pre-bill or paid). |
 | `#/kitchen` | Kitchen board — KOTs the instant a waiter sends them; Mark Ready / Served. Orange bar if any table has items not yet sent. |
 | `#/orders`, `#/bills` | Open orders; today's paid bills by method. |
 | `#/admin` | Dashboard: cash drawer, Cash / bKash·Bangla QR / Nagad / Card split, sales by cuisine, top sellers, 30-day sales curve, expense gauge, net profit. |
 | `#/admin/expenses` | Expense register: categories (food stock, salary, rent, electricity, gas, operations…), receipt flag, month paging, profit strip. |
-| `#/admin/menu` | Dishes (EN+BN, price, description) + **option groups** with optional price deltas (`Large | +50`). Availability toggle. |
+| `#/admin/menu` | Dishes (EN+BN, price, description, **subcategory** with autocomplete) + **option groups** with optional price deltas (`Large | +50`). Availability toggle. |
 | `#/admin/settings` | Restaurant name, **VAT rate** (default 5%), demo-data controls, storage badge. |
 
 ## Dish options (choices per dish)

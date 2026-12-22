@@ -1,6 +1,6 @@
 /* Spice Route POS — frontend (vanilla JS, no build step) */
 let ST = null, SUM = null, EXP = null;
-let VIEW = { name: 'tables' }, CAT = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false;
+let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false;
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -74,7 +74,9 @@ function vOrder() {
   const sent = o.items.filter(i => i.sentAt), pend = o.items.filter(i => !i.sentAt);
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0), vat = Math.round(sub * ST.settings.vatRate / 100);
   const cats = ['All', ...ST.cats.map(c => c[0])];
-  const items = ST.menu.filter(m => m.available !== false && (CAT === 'All' || m.cat === CAT));
+  const catItems = ST.menu.filter(m => m.available !== false && (CAT === 'All' || m.cat === CAT));
+  const subs = CAT === 'All' ? [] : [...new Set(catItems.map(m => m.sub || 'Other'))];
+  const items = catItems.filter(m => SUB === 'All' || (SUB === 'Other' ? !m.sub : m.sub === SUB));
   const inOrder = {}; o.items.forEach(i => inOrder[i.menuId] = (inOrder[i.menuId] || 0) + i.qty);
   return shell('Tables', POS_TABS, `
   <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">Order #${o.no} · ${o.guests} guests · Waiter: ${esc(o.waiter)} · ${o.takeaway ? 'placed' : 'seated'} ${minsAgo(o.createdAt)} min</span>
@@ -83,8 +85,10 @@ function vOrder() {
   <div class="ogrid">
     <div data-sc>
       <div class="cats">${cats.map(c => `<button class="pill ${c === CAT ? 'on' : ''}" onclick="A.cat('${c}')">${c}</button>`).join('')}</div>
+      ${subs.length ? `<div class="subcats"><button class="pill ${SUB === 'All' ? 'on' : ''}" onclick="A.sub('All')">All ${esc(CAT)}</button>
+      ${subs.map(sc => `<button class="pill ${SUB === sc ? 'on' : ''}" onclick="A.sub('${esc(sc)}')">${esc(sc)}</button>`).join('')}</div>` : ''}
       <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" onclick="A.addItem('${o.id}','${m.id}')">
-        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
+        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
     </div>
@@ -104,8 +108,8 @@ function vOrder() {
         <div class="g"><span>Total</span><span><span class="cur">৳</span>${(sub + vat).toLocaleString('en-IN')}</span></div>
       </div>
       <div class="acts"><button class="btn" ${pend.length ? '' : 'disabled'} onclick="A.send('${o.id}')">Send to kitchen${pend.length ? ' (' + pend.length + ')' : ''}</button>
-        <button class="btn light" ${sent.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
-        <button class="circ" onclick="A.orderMenu('${o.id}')" style="width:40px;height:36px;border-radius:18px">⋯</button></div>
+        <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
+        <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.printBill('${o.id}')">Print</button></div>
     </div>
   </div>`);
 }
@@ -268,7 +272,7 @@ function vExpenses() {
 
 function vMenuAdmin() {
   const rows = ST.menu.map(m => `<div class="mrow">
-    <span class="cp" style="min-width:104px"><b style="background:${catColor(m.cat)}"></b>${m.cat}</span>
+    <span class="cp" style="min-width:104px"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}</span>
     <span class="mn">${esc(m.name)}</span><span class="mb">${esc(m.bn)}</span>
     <span style="min-width:70px;text-align:right"><span class="cur">৳</span>${m.price}</span>
     <button class="sw ${m.available !== false ? 'on' : ''}" title="Available" onclick="A.toggleItem('${m.id}',${m.available !== false ? 'false' : 'true'})"><i></i></button>
@@ -334,6 +338,22 @@ A_modals = {
     modal(`<h3>Note · ${esc(it.name)}</h3><div class="field"><textarea id="note-input" rows="2" placeholder="e.g. less spicy, no onion">${esc(it.note || '')}</textarea></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveNote('${oid}','${iid}')">Save note</button></div>`);
   },
+  billReview(oid) {
+    const o = ST.orders.find(x => x.id === oid);
+    if (!o) return;
+    const row = i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}<button class="del" title="Remove from bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button></span></div>`;
+    modal(`<h3>Bill review · #${o.no}</h3>
+    <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live.</div>
+    ${o.items.map(row).join('') || '<div class="empty">Every item was removed.</div>'}
+    <div class="sum" style="margin-top:12px">
+      <div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
+      <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
+      <div class="g"><span>Total</span><span><span class="cur">৳</span>${o.total.toLocaleString('en-IN')}</span></div></div>
+    <div class="macts" style="justify-content:space-between">
+      <button class="btn light" style="color:var(--red)" onclick="A.voidOrder('${o.id}')">Void bill</button>
+      <div style="display:flex;gap:8px"><button class="btn light" onclick="A.close()">Keep editing</button>
+      <button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.close();A_modals.pay(ST.orders.find(x=>x.id==='${o.id}'))">Take payment →</button></div></div>`);
+  },
   choose(oid, m, groups) {
     modal(`<h3>${esc(m.name)}</h3><div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:14px">Choose option${groups.length > 1 ? 's' : ''} before adding</div>
     ${groups.map(g => `<div class="optg" data-g="${esc(g.g)}"><div class="optgt">${esc(g.g)}</div>
@@ -361,8 +381,12 @@ A_modals = {
   item(editId) {
     const m = editId ? ST.menu.find(x => x.id === editId) : null;
     OPTEDIT = JSON.parse(JSON.stringify(m ? (m.opts || []) : []));
+    const allSubs = [...new Set(ST.menu.map(x => x.sub).filter(Boolean))];
     modal(`<h3>${m ? 'Edit' : 'Add'} menu item</h3>
     <div class="field"><label>Category</label><select id="m-cat">${ST.cats.map(([c]) => `<option ${m && m.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>Subcategory (optional) — e.g. Biryani, Grill, Curry</label>
+      <input id="m-sub" list="sub-list" value="${m ? esc(m.sub || '') : ''}" placeholder="e.g. Biryani">
+      <datalist id="sub-list">${allSubs.map(sc => `<option value="${esc(sc)}">`).join('')}</datalist></div>
     <div class="field"><label>Name (English)</label><input id="m-name" value="${m ? esc(m.name) : ''}"></div>
     <div class="field"><label>Name (Bangla)</label><input id="m-bn" value="${m ? esc(m.bn) : ''}"></div>
     <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
@@ -413,7 +437,8 @@ const A = {
     catch (e) { toast('⚠ ' + e.message); }
   },
   /* order view */
-  cat(c) { CAT = c; render(); },
+  cat(c) { CAT = c; SUB = 'All'; render(); },
+  sub(sc) { SUB = sc; render(); },
   async addItem(oid, mid) {
     const m = ST.menu.find(x => x.id === mid);
     const groups = (m.opts || []).filter(g => g.c.length > 1);
@@ -443,7 +468,48 @@ const A = {
   async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
   orderMenu(oid) { A_modals.orderMenu(oid); },
   async cancelOrder(oid) { confirmModal('This removes the order and frees the table. Nothing has been sent to kitchen yet.', async () => { await api(`/api/orders/${oid}`, { method: 'DELETE' }); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); }, 'Cancel order'); },
-  async billModal(oid) { try { await api(`/api/orders/${oid}/bill`, { method: 'POST' }); await refresh(); const o = ST.orders.find(x => x.id === oid); A_modals.pay(o); } catch (e) { toast('⚠ ' + e.message); } },
+  async billModal(oid) {
+    try {
+      await api(`/api/orders/${oid}/bill`, { method: 'POST' });
+      await refresh();
+      A_modals.billReview(oid);
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async rmBillItem(oid, iid) {
+    try {
+      await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' });
+      await refresh();
+      closeModalFn();
+      const o = ST.orders.find(x => x.id === oid);
+      if (o && o.status === 'bill') A_modals.billReview(oid);
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async voidOrder(oid) {
+    confirmModal('Void the whole bill? All items are removed and the table is freed without payment. Use only for cancelled orders or mistakes.', async () => {
+      await api(`/api/orders/${oid}?force=1`, { method: 'DELETE' });
+      await refresh(); location.hash = '#/tables'; toast('Bill voided');
+    }, 'Void bill');
+  },
+  printBill(oid) {
+    const o = ST.orders.find(x => x.id === oid);
+    if (!o) return;
+    const paid = o.status === 'paid';
+    const tname = o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name;
+    const when = new Date(o.paidAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
+    const rows = o.items.map(i => `<tr><td class="q">${i.qty}×</td><td>${esc(i.name)}${(i.sel || []).map(x => `<div class="rc-sel">${esc(x.l)}</div>`).join('')}${i.note ? `<div class="rc-note">Note: ${esc(i.note)}</div>` : ''}</td><td class="a">৳${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}</td></tr>`).join('');
+    document.getElementById('print-root').innerHTML = `<div class="rcpt">
+      <div class="rc-name">${esc(ST.settings.name)}</div>
+      <div class="rc-sub">${paid ? 'PAID BILL' : 'PRE-BILL'} · #${o.no} · ${esc(tname)}</div>
+      <div class="rc-sub">${when} · ${o.guests} guests · Waiter: ${esc(o.waiter)}</div>
+      <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
+      <div class="rc-t"><span>Subtotal</span><span>৳${o.sub.toLocaleString('en-IN')}</span></div>
+      <div class="rc-t"><span>VAT ${ST.settings.vatRate}%</span><span>৳${o.vat.toLocaleString('en-IN')}</span></div>
+      <div class="rc-t rc-g"><span>TOTAL</span><span>৳${o.total.toLocaleString('en-IN')}</span></div>
+      ${paid ? `<div class="rc-sub">Paid via ${esc(o.method || '')} ✓</div>` : `<div class="rc-sub">Not paid yet</div>`}
+      <div class="rc-thanks">Thank you — please visit again!</div>
+      <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
+    window.print();
+  },
   async pay(oid, method) { try { const o = await api(`/api/orders/${oid}/pay`, { method: 'POST', body: JSON.stringify({ method }) }); closeModalFn(); await refresh(); location.hash = '#/tables'; toast(`Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`); } catch (e) { toast('⚠ ' + e.message); } },
   /* expenses */
   expModal() { A_modals.exp(); },
@@ -466,7 +532,7 @@ const A = {
   optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   async saveItem(id) {
     optSync();
-    const body = { cat: $('#m-cat').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, opts: parseOpts() };
+    const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, opts: parseOpts() };
     if (!body.name || !body.price) return toast('⚠ Name and price required');
     if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
     else await api('/api/menu', { method: 'POST', body: JSON.stringify(body) });
