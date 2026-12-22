@@ -35,7 +35,7 @@ async function handle(req, res) {
       const paid = db.orders.filter(o => o.status === 'paid' && core.dayKey(o.paidAt).startsWith(mk));
       const todayDom = +core.dayKey().slice(8);
       const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : core.nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
-      return json(res, 200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + o.sub, 0), comingUp });
+      return json(res, 200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0), 0), comingUp });
     }
 
     /* ---------- mutating endpoints (atomic) ---------- */
@@ -88,6 +88,83 @@ async function handle(req, res) {
         return { code: 400, body: { error: 'Unknown op' } };
       });
     }
+    /* ---------- staff ---------- */
+    if (p === '/api/staff' && m === 'POST') {
+      return run(db => {
+        if (!db.staff) core.migrateMenu(db);
+        const st = { id: core.uid('s_'), name: String(body.name || '').trim().slice(0, 60), role: String(body.role || '').trim().slice(0, 40),
+          phone: String(body.phone || '').trim().slice(0, 20), salary: Math.max(0, Math.round(+body.salary || 0)),
+          join: body.join || core.dayKey() };
+        if (!st.name) return { code: 400, body: { error: 'Name required' } };
+        db.staff.push(st);
+        db.schedule[st.id] = Array(7).fill('Off');
+        return { code: 200, body: st };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
+      return run(db => {
+        const st = (db.staff || []).find(x => x.id === mt[1]);
+        if (!st) return { code: 404, body: { error: 'No staff' } };
+        if (m === 'PATCH') {
+          ['name', 'role', 'phone'].forEach(k => { if (k in body) st[k] = String(body[k]).trim().slice(0, 60); });
+          if ('salary' in body) st.salary = Math.max(0, Math.round(+body.salary || 0));
+          if ('join' in body) st.join = body.join || st.join;
+          return { code: 200, body: st };
+        }
+        db.staff = db.staff.filter(x => x.id !== st.id);
+        db.staffLogs = (db.staffLogs || []).filter(l => l.staffId !== st.id);
+        db.salaries = (db.salaries || []).filter(x => x.staffId !== st.id);
+        delete db.schedule[st.id];
+        return { code: 200, body: { ok: 1 } };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/attend$/)) && m === 'POST') {
+      return run(db => {
+        const st = (db.staff || []).find(x => x.id === mt[1]);
+        if (!st) return { code: 404, body: { error: 'No staff' } };
+        const date = String(body.date || core.dayKey());
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { code: 400, body: { error: 'Bad date' } };
+        if (!db.staffLogs) db.staffLogs = [];
+        db.staffLogs = db.staffLogs.filter(l => !(l.staffId === st.id && l.date === date));
+        if (body.type && body.type !== 'clear') {
+          if (!['present', 'paidleave', 'leave', 'early', 'absent'].includes(body.type)) return { code: 400, body: { error: 'Bad type' } };
+          db.staffLogs.push({ id: core.uid('l_'), staffId: st.id, date, type: body.type });
+        }
+        return { code: 200, body: { ok: 1 } };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/schedule$/)) && m === 'PATCH') {
+      return run(db => {
+        const st = (db.staff || []).find(x => x.id === mt[1]);
+        if (!st) return { code: 404, body: { error: 'No staff' } };
+        if (!Array.isArray(body.week) || body.week.length !== 7) return { code: 400, body: { error: 'Need 7 days' } };
+        (db.schedule = db.schedule || {})[st.id] = body.week.map(v => String(v).trim().slice(0, 20) || 'Off');
+        return { code: 200, body: { ok: 1 } };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/pay$/)) && m === 'POST') {
+      return run(db => {
+        const st = (db.staff || []).find(x => x.id === mt[1]);
+        if (!st) return { code: 404, body: { error: 'No staff' } };
+        const month = /^\d{4}-\d{2}$/.test(body.month || '') ? body.month : core.monthKey();
+        if (!db.salaries) db.salaries = [];
+        db.salaries = db.salaries.filter(x => !(x.staffId === st.id && x.month === month));
+        const base = body.base === '' || body.base == null ? st.salary : Math.max(0, Math.round(+body.base || 0));
+        const bonus = Math.max(0, Math.round(+body.bonus || 0));
+        const penalty = Math.max(0, Math.round(+body.penalty || 0));
+        const rec = { id: core.uid('p_'), staffId: st.id, month, base, bonus, penalty,
+          total: Math.max(0, base + bonus - penalty), note: String(body.note || '').slice(0, 120), paidAt: Date.now() };
+        db.salaries.push(rec);
+        return { code: 200, body: rec };
+      });
+    }
+    if ((mt = p.match(/^\/api\/salaries\/([\w-]+)$/)) && m === 'DELETE') {
+      return run(db => {
+        db.salaries = (db.salaries || []).filter(x => x.id !== mt[1]);
+        return { code: 200, body: { ok: 1 } };
+      });
+    }
+
     if (p === '/api/orders' && m === 'POST') {
       const guests = Math.max(1, Math.min(20, +body.guests || 2));
       let tableId = body.tableId || null;
@@ -104,7 +181,14 @@ async function handle(req, res) {
       return run(db => {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
-        if (m === 'PATCH') { if ('guests' in body) o.guests = Math.max(1, Math.min(20, +body.guests || 1)); return { code: 200, body: o }; }
+        if (m === 'PATCH') {
+          if ('guests' in body) o.guests = Math.max(1, Math.min(20, +body.guests || 1));
+          if ('discType' in body) o.discType = ['pct', 'amt'].includes(body.discType) ? body.discType : null;
+          if ('discVal' in body) o.discVal = Math.max(0, Math.round(+body.discVal || 0));
+          if (o.discType == null) o.discVal = 0;
+          Object.assign(o, core.totals(o, db.settings.vatRate));
+          return { code: 200, body: o };
+        }
         if (o.items.some(i => i.sentAt) && url.searchParams.get('force') !== '1')
           return { code: 400, body: { error: 'Items already sent to kitchen' } };
         db.orders = db.orders.filter(x => x.id !== o.id);
@@ -166,6 +250,8 @@ async function handle(req, res) {
           o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
           o.items.forEach(i => { if (!i.sentAt) i.sentAt = o.sentAt || o.paidAt; });
           Object.assign(o, core.totals(o, db.settings.vatRate));
+          o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
+          o.change = Math.max(0, o.paidAmt - o.total);
         }
         Object.assign(o, core.totals(o, db.settings.vatRate));
         return { code: 200, body: o };

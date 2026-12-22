@@ -103,8 +103,11 @@ function mkItem(m, qty, note, sentAt, sel) {
 }
 function totals(o, rate) {
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
-  const vat = Math.round(sub * rate / 100);
-  return { sub, vat, total: sub + vat };
+  let disc = 0;
+  if (o.discType === 'pct') disc = Math.round(sub * Math.min(100, Math.max(0, +o.discVal || 0)) / 100);
+  else if (o.discType === 'amt') disc = Math.min(sub, Math.max(0, Math.round(+o.discVal || 0)));
+  const vat = Math.round((sub - disc) * rate / 100);
+  return { sub, disc, vat, total: sub - disc + vat };
 }
 function mkOrder(no, tableId, takeaway, guests, waiter, items, status, minsAgo, rate, extras = {}) {
   const o = { id: uid('o_'), no, tableId, takeaway: !!takeaway, guests, waiter, items,
@@ -229,7 +232,19 @@ function seed() {
   E(1, 'Operations', 'Water cans & small repairs', '', 'Cash', 11500, 0);
   E(1, 'Food stock', 'Fish & packing', '', 'Cash', 24800, 0);
 
-  return { menuVer: 2, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
+  /* staff + this month's attendance */
+  const staff = STAFF_T.map(([name, role, phone, salary, join]) => ({ id: uid('s_'), name, role, phone, salary, join }));
+  const schedule = {};
+  staff.forEach((st, i) => { schedule[st.id] = ['10-18', '10-18', '10-18', '10-18', '10-18', '12-20', i % 2 ? 'Off' : '10-16']; });
+  const smk = monthKey();
+  const staffLogs = [];
+  const ATTW = ['present', 'present', 'present', 'present', 'present', 'early', 'present', 'paidleave', 'present', 'leave', 'present', 'absent'];
+  const todayDom = +dayKey().slice(8);
+  staff.forEach(st => { for (let d = 1; d < todayDom; d++) staffLogs.push({ id: uid('l_'), staffId: st.id, date: `${smk}-${String(d).padStart(2, '0')}`, type: ATTW[rnd(ATTW.length)] }); });
+  const salaries = [{ id: uid('p_'), staffId: staff[4].id, month: smk, base: 9000, bonus: 0, penalty: 0, total: 9000, note: '', paidAt: Date.now() - 5 * 86400000 }];
+
+  return { menuVer: 3, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
+    staff, schedule, staffLogs, salaries,
     recurring: [{ label: 'Rent', dom: 5, amount: 180000 }, { label: 'Salary', dom: 10, amount: 420000 }, { label: 'PDB bill', dom: 20, amount: 68400 }] };
 }
 
@@ -281,11 +296,35 @@ function state(db) {
     .sort((a, b) => b.paidAt - a.paidAt).slice(0, 80)
     .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : o.tableId, method: o.method, total: o.total, paidAt: o.paidAt }));
   const todayAll = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day);
+  const mk = monthKey();
+  const staff = (db.staff || []).map(s => {
+    const logs = (db.staffLogs || []).filter(l => l.staffId === s.id && l.date.startsWith(mk));
+    const att = {}; logs.forEach(l => att[l.type] = (att[l.type] || 0) + 1);
+    return { ...s, att, paid: (db.salaries || []).find(x => x.staffId === s.id && x.month === mk) || null,
+      sched: (db.schedule || {})[s.id] || Array(7).fill('Off') };
+  });
   return { settings: db.settings, cats: db.cats, expCats: db.expCats, menu: db.menu, tables,
-    orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length };
+    orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length,
+    staff, staffLogs: (db.staffLogs || []).filter(l => l.date.startsWith(mk)), staffMonth: mk };
 }
 
-/* ---------- migration (v2: subcategories) ---------- */
+/* ---------- staff (v3) ---------- */
+const STAFF_T = [
+  ['Rahim Uddin', 'Head Chef', '01711-223344', 22000, '2024-03-01'],
+  ['Karim Hossain', 'Waiter', '01822-334455', 12000, '2024-06-15'],
+  ['Sohel Ahmed', 'Waiter', '01933-445566', 12000, '2025-01-10'],
+  ['Ripa Akter', 'Cashier', '01644-556677', 15000, '2024-09-20'],
+  ['Mina Begum', 'Cleaner', '01555-667788', 9000, '2025-04-05'],
+];
+function staffDefaults(db) {
+  db.staff = STAFF_T.map(([name, role, phone, salary, join]) => ({ id: uid('s_'), name, role, phone, salary, join }));
+  db.schedule = {};
+  db.staff.forEach((s, i) => { db.schedule[s.id] = ['10-18', '10-18', '10-18', '10-18', '10-18', '12-20', i % 2 ? 'Off' : '10-16']; });
+  db.staffLogs = [];
+  db.salaries = [];
+}
+
+/* ---------- migration (v2: subcategories / v3: staff) ---------- */
 const SUBS = Object.fromEntries([...MENU, ...MENU_T].map(([cat, sub, name]) => [name, sub]));
 const NEW_V2 = [
   ['Bangla', 'Biryani', 'Beef Tehari', 'বিফ তেহারি', 260, 'Bangla-style spiced tehari rice'],
@@ -294,12 +333,18 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 2) return;
-  db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
-  NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
-    if (!db.menu.find(m => m.name === name)) db.menu.push({ id: uid('m_'), cat, sub, name, bn, price, desc: desc || '', opts: [], available: true });
-  });
-  db.menuVer = 2;
+  if (db.menuVer === 3) return;
+  if (db.menuVer == null || db.menuVer < 2) {
+    db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
+    NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
+      if (!db.menu.find(m => m.name === name)) db.menu.push({ id: uid('m_'), cat, sub, name, bn, price, desc: desc || '', opts: [], available: true });
+    });
+  }
+  if (!db.staff) staffDefaults(db);
+  if (!db.staffLogs) db.staffLogs = [];
+  if (!db.salaries) db.salaries = [];
+  if (!db.schedule) db.schedule = {};
+  db.menuVer = 3;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

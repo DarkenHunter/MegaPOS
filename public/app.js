@@ -284,6 +284,40 @@ function vMenuAdmin() {
   <p class="muted" style="font-size:11px;margin-top:10px">Toggle availability when a dish runs out — waiters can't order it and the kitchen doesn't see it.</p>`, true);
 }
 
+/* ---------- staff view ---------- */
+const ATT_C = { present: '#12B76A', paidleave: '#2E90FA', early: '#E39B00', leave: '#F6921E', absent: '#FF4B24' };
+function dhakaToday() { return new Date().toLocaleString('en-CA', { timeZone: 'Asia/Dhaka' }).slice(0, 10); }
+function monthDays(mk) { const [y, m] = mk.split('-').map(Number); const n = new Date(y, m, 0).getDate(); return Array.from({ length: n }, (_, i) => `${mk}-${String(i + 1).padStart(2, '0')}`); }
+function mLabel(mk) { const [y, m] = mk.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' }); }
+function attChips(a) {
+  return [['present', 'Present'], ['paidleave', 'Paid leave'], ['early', 'Early'], ['leave', 'Leave'], ['absent', 'Absent']]
+    .map(([k, l]) => `<span class="st"><b style="background:${ATT_C[k]}"></b>${l} ${a[k] || 0}</span>`).join('');
+}
+function vStaff() {
+  const days = monthDays(ST.staffMonth), today = dhakaToday();
+  const dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const cards = (ST.staff || []).map(st => {
+    const log = d => (ST.staffLogs || []).find(l => l.staffId === st.id && l.date === d);
+    const schedHtml = st.sched.map((v, i) => `<span class="sch ${String(v).toLowerCase() === 'off' ? 'off' : ''}">${dn[i]} ${esc(v)}</span>`).join('');
+    return `<div class="card scard">
+      <div class="schd"><div><div class="t1">${esc(st.name)} <span class="srole">${esc(st.role || '')}</span></div>
+      <div class="t2">${esc(st.phone || '—')} · Salary ${fmt(st.salary)} · Joined ${esc(st.join || '')}</div></div>
+      <div style="display:flex;gap:6px;flex:none"><button class="mini b" onclick="A.schedEdit('${st.id}')">Schedule</button>
+      <button class="mini b" onclick="A.staffEdit('${st.id}')">Edit</button>
+      ${st.paid ? '' : `<button class="mini" style="background:var(--green);color:#fff;border:0" onclick="A.salary('${st.id}')">Pay salary</button>`}</div></div>
+      <div class="attsum">${attChips(st.att || {})}</div>
+      <div class="att">${days.map(d => { const l = log(d);
+        return `<button class="att-d ${l ? 't-' + l.type : ''} ${d === today ? 'today' : ''}" title="${d}${l ? ' · ' + l.type : ''}" onclick="A.attCycle('${st.id}','${d}')"></button>`; }).join('')}</div>
+      <div class="attlg"><span><b style="background:${ATT_C.present}"></b>Present</span><span><b style="background:${ATT_C.paidleave}"></b>Paid leave</span><span><b style="background:${ATT_C.early}"></b>Early</span><span><b style="background:${ATT_C.leave}"></b>Leave</span><span><b style="background:${ATT_C.absent}"></b>Absent</span><span class="hint">tap a day to cycle</span></div>
+      <div class="schedrow">${schedHtml}</div>
+      <div class="payrow">${st.paid ? `<span class="paidok">✓ Paid ${fmt(st.paid.total)}${st.paid.bonus || st.paid.penalty ? ` (base ${fmt(st.paid.base)}${st.paid.bonus ? ` + bonus ${fmt(st.paid.bonus)}` : ''}${st.paid.penalty ? ` − penalty ${fmt(st.paid.penalty)}` : ''})` : ''}</span><button class="mini b" onclick="A.undoSalary('${st.paid.id}')">Undo</button>` : '<span class="muted" style="font-size:11px">Salary not paid for this month</span>'}</div>
+    </div>`;
+  }).join('');
+  return shell('Staff', ADMIN_TABS, `
+  <div class="head"><h1>Staff management</h1><span class="sub">${(ST.staff || []).length} staff · ${mLabel(ST.staffMonth)}</span><button class="btn" style="margin-left:auto" onclick="A.staffEdit()">+ Add staff</button></div>
+  <div class="sgrid">${cards || '<div class="empty">No staff yet. Add your first staff member.</div>'}</div>`, true);
+}
+
 function vSettings() {
   return shell('Settings', ADMIN_TABS, `
   <div class="head"><h1>Settings</h1></div>
@@ -309,7 +343,7 @@ function vSettings() {
 }
 
 const POS_TABS = [['Tables', '/tables'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Bills', '/bills']];
-const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Settings', '/admin/settings']];
+const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Staff', '/admin/staff'], ['Settings', '/admin/settings']];
 
 /* ---------- modals ---------- */
 A_modals = {
@@ -322,22 +356,136 @@ A_modals = {
   },
   takeaway() { modal(`<h3>New takeaway order</h3><div class="macts" style="margin-top:20px"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.createOrder(null)">Create →</button></div>`); },
   pay(o) {
-    const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0), vat = Math.round(sub * ST.settings.vatRate / 100);
+    if (typeof o === 'string') o = ST.orders.find(x => x.id === o);
+    if (!o) return;
     modal(`<h3>Bill #${o.no} · ${o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name}</h3>
-    <div class="sum" style="border:0;padding:0"><div><span>Subtotal</span><span>${fmt(sub)}</span></div><div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(vat)}</span></div>
-    <div class="g"><span>Total due</span><span><span class="cur">৳</span>${(sub + vat).toLocaleString('en-IN')}</span></div></div>
+    <div class="sum" style="border:0;padding:0"><div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
+    ${o.disc ? `<div><span style="color:var(--red)">Discount</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
+    <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
+    <div class="g"><span>Total due</span><span><span class="cur">৳</span>${(o.total || 0).toLocaleString('en-IN')}</span></div></div>
     <div class="pm">
-      <button onclick="A.pay('${o.id}','Cash')">💵 Cash</button>
-      <button onclick="A.pay('${o.id}','bKash')">📱 bKash · Bangla QR</button>
-      <button onclick="A.pay('${o.id}','Nagad')">🧾 Nagad</button>
-      <button onclick="A.pay('${o.id}','Card')">💳 Card</button>
+      <button onclick="A.pmethod('${o.id}','Cash')">💵 Cash</button>
+      <button onclick="A.pmethod('${o.id}','bKash')">📱 bKash · Bangla QR</button>
+      <button onclick="A.pmethod('${o.id}','Nagad')">🧾 Nagad</button>
+      <button onclick="A.pmethod('${o.id}','Card')">💳 Card</button>
     </div>
     <div class="macts"><button class="btn light" onclick="A.printBill('${o.id}')">Print pre-bill</button><button class="btn light" onclick="A.close()">Close</button></div>`);
+  },
+  pmethod(oid, method) {
+    if (method === 'Cash') { const o = ST.orders.find(x => x.id === oid); A.cash(oid, o ? o.total : 0); }
+    else A.pay(oid, method);
+  },
+  cash(oid, total) {
+    const o = ST.orders.find(x => x.id === oid);
+    modal(`<h3>Cash payment · Bill #${o ? o.no : ''}</h3>
+    <div class="muted" style="font-size:11px;margin-top:-8px">Amount due: <b>${fmt(total)}</b></div>
+    <div class="field"><label>Customer paid (৳)</label><input id="cash-amt" type="number" min="0" inputmode="numeric" placeholder="e.g. 2000" oninput="A.cashCalc(${total})"></div>
+    <div class="qcash"><button onclick="A.cashFill(1000,${total})">৳1,000</button><button onclick="A.cashFill(2000,${total})">৳2,000</button><button onclick="A.cashFill(5000,${total})">৳5,000</button><button onclick="A.cashFill(${total},${total})">Exact</button></div>
+    <div class="cashret" id="cash-ret"></div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" id="cash-ok" disabled onclick="A.pay('${oid}','Cash',+document.getElementById('cash-amt').value)">Confirm &amp; print →</button></div>`);
+  },
+  cashCalc(total) {
+    const v = +document.getElementById('cash-amt').value || 0, el = document.getElementById('cash-ret'), ok = document.getElementById('cash-ok');
+    el.style.fontSize = '15px';
+    if (!v) { el.textContent = 'Enter the amount the customer handed over'; el.style.color = 'var(--muted)'; ok.disabled = true; return; }
+    if (v >= total) { el.textContent = `Return ৳${(v - total).toLocaleString('en-IN')}`; el.style.color = 'var(--green)'; ok.disabled = false; }
+    else { el.textContent = `Due ৳${(total - v).toLocaleString('en-IN')} — not enough`; el.style.color = 'var(--red)'; ok.disabled = true; }
+  },
+  cashFill(v, total) { document.getElementById('cash-amt').value = v; A.cashCalc(total); },
+  async discType(oid, t) {
+    try {
+      await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ discType: t || null }) });
+      await refresh(); closeModalFn();
+      if (ST.orders.find(x => x.id === oid)) A.billReview(oid);
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async discApply(oid) {
+    try {
+      const v = +document.getElementById('disc-val').value || 0;
+      const o = ST.orders.find(x => x.id === oid);
+      if (o && o.discType === 'pct' && v > 100) return toast('⚠ Max 100%');
+      await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ discVal: v }) });
+      await refresh(); closeModalFn();
+      if (ST.orders.find(x => x.id === oid)) A.billReview(oid);
+      toast('Discount applied ✓');
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async attCycle(sid, date) {
+    const log = (ST.staffLogs || []).find(l => l.staffId === sid && l.date === date);
+    const order = ['present', 'paidleave', 'early', 'leave', 'absent'];
+    const next = !log ? 'present' : order[order.indexOf(log.type) + 1] || 'clear';
+    await api(`/api/staff/${sid}/attend`, { method: 'POST', body: JSON.stringify({ date, type: next }) });
+    await refresh();
+  },
+  async saveStaff(id) {
+    const body = { name: $('#sf-name').value, role: $('#sf-role').value, phone: $('#sf-phone').value, salary: +$('#sf-salary').value || 0, join: $('#sf-join').value };
+    if (!body.name.trim()) return toast('⚠ Enter a name');
+    await api(id ? `/api/staff/${id}` : '/api/staff', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+    closeModalFn(); await refresh(); toast(id ? 'Staff updated ✓' : 'Staff added ✓');
+  },
+  async delStaff(id) {
+    const st = (ST.staff || []).find(x => x.id === id);
+    confirmModal(`Remove ${st ? st.name : 'this staff member'} and all their attendance & salary records?`, async () => {
+      await api(`/api/staff/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Removed');
+    }, 'Remove');
+  },
+  async saveSched(id) {
+    const week = [0, 1, 2, 3, 4, 5, 6].map(i => document.getElementById(`sw-${i}`).value.trim() || 'Off');
+    await api(`/api/staff/${id}/schedule`, { method: 'PATCH', body: JSON.stringify({ week }) });
+    closeModalFn(); await refresh(); toast('Schedule saved ✓');
+  },
+  salCalc() {
+    const base = +document.getElementById('sl-base').value || 0, bonus = +document.getElementById('sl-bonus').value || 0, pen = +document.getElementById('sl-penalty').value || 0;
+    document.getElementById('sl-total').textContent = Math.max(0, base + bonus - pen).toLocaleString('en-IN');
+  },
+  async saveSalary(id) {
+    const body = { month: ST.staffMonth, base: document.getElementById('sl-base').value, bonus: +document.getElementById('sl-bonus').value || 0, penalty: +document.getElementById('sl-penalty').value || 0, note: document.getElementById('sl-note').value };
+    await api(`/api/staff/${id}/pay`, { method: 'POST', body: JSON.stringify(body) });
+    closeModalFn(); await refresh(); toast('Salary marked paid ✓');
+  },
+  async undoSalary(pid) {
+    confirmModal('Undo this salary payment? The record will be removed and the staff shown as unpaid.', async () => {
+      await api(`/api/salaries/${pid}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Payment undone');
+    }, 'Undo');
   },
   note(oid, iid) {
     const o = ST.orders.find(x => x.id === oid), it = o.items.find(i => i.id === iid);
     modal(`<h3>Note · ${esc(it.name)}</h3><div class="field"><textarea id="note-input" rows="2" placeholder="e.g. less spicy, no onion">${esc(it.note || '')}</textarea></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveNote('${oid}','${iid}')">Save note</button></div>`);
+  },
+  staffEdit(id) {
+    const st = id ? (ST.staff || []).find(x => x.id === id) : null;
+    modal(`<h3>${st ? 'Edit' : 'Add'} staff</h3>
+    <div class="field"><label>Full name</label><input id="sf-name" value="${st ? esc(st.name) : ''}" placeholder="e.g. Karim Hossain"></div>
+    <div class="field"><label>Role</label><input id="sf-role" value="${st ? esc(st.role || '') : ''}" placeholder="Waiter / Chef / Cashier"></div>
+    <div class="field"><label>Phone</label><input id="sf-phone" value="${st ? esc(st.phone || '') : ''}" placeholder="01XXX-XXXXXX"></div>
+    <div class="field"><label>Monthly salary (৳)</label><input id="sf-salary" type="number" min="0" value="${st ? st.salary : ''}" placeholder="12000"></div>
+    <div class="field"><label>Joining date</label><input id="sf-join" type="date" value="${st ? st.join : ''}"></div>
+    <div class="macts">${st ? `<button class="btn light" style="color:var(--red)" onclick="A.delStaff('${st.id}')">Remove</button>` : ''}
+    <button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveStaff('${st ? st.id : ''}')">${st ? 'Save' : 'Add'} →</button></div>`);
+  },
+  schedEdit(id) {
+    const st = (ST.staff || []).find(x => x.id === id);
+    if (!st) return;
+    const dn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    modal(`<h3>Weekly schedule · ${esc(st.name)}</h3>
+    <div class="muted" style="font-size:11px;margin-top:-8px">Shift like 10-18, or Off</div>
+    ${dn.map((d, i) => `<div class="field"><label>${d}</label><input id="sw-${i}" value="${esc(st.sched[i] || 'Off')}" placeholder="10-18 or Off"></div>`).join('')}
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveSched('${id}')">Save →</button></div>`);
+  },
+  salary(id) {
+    const st = (ST.staff || []).find(x => x.id === id);
+    if (!st) return;
+    const a = st.att || {};
+    modal(`<h3>Pay salary · ${esc(st.name)}</h3>
+    <div class="sum" style="border:0;padding:0"><div><span>Month</span><span>${mLabel(ST.staffMonth)}</span></div>
+    <div><span>Attendance</span><span>${a.present || 0} present · ${(a.absent || 0) + (a.leave || 0)} off · ${(a.early || 0)} early</span></div></div>
+    <div class="field"><label>Base paid (৳)</label><input id="sl-base" type="number" min="0" value="${st.salary}" oninput="A.salCalc()"></div>
+    <div class="field"><label>Bonus (৳)</label><input id="sl-bonus" type="number" min="0" value="0" oninput="A.salCalc()"></div>
+    <div class="field"><label>Penalty / deduction (৳)</label><input id="sl-penalty" type="number" min="0" value="0" oninput="A.salCalc()"></div>
+    <div class="field"><label>Note</label><input id="sl-note" placeholder="e.g. Eid bonus, 2 days absent"></div>
+    <div class="sum" style="border:0;padding:0"><div class="g"><span>Payable</span><span><span class="cur">৳</span><b id="sl-total">${st.salary.toLocaleString('en-IN')}</b></span></div></div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveSalary('${id}')">Mark paid →</button></div>`);
   },
   billReview(oid) {
     const o = ST.orders.find(x => x.id === oid);
@@ -346,8 +494,15 @@ A_modals = {
     modal(`<h3>Bill review · #${o.no}</h3>
     <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live.</div>
     ${o.items.map(row).join('') || '<div class="empty">Every item was removed.</div>'}
+    <div class="discrow"><span class="dlab">Discount</span>
+      <div class="dtyp">
+        <button class="${o.discType === 'pct' ? 'on' : ''}" onclick="A.discType('${o.id}','pct')">%</button>
+        <button class="${o.discType === 'amt' ? 'on' : ''}" onclick="A.discType('${o.id}','amt')">৳</button>
+        <button class="${!o.discType ? 'on' : ''}" onclick="A.discType('${o.id}','')">None</button></div>
+      ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" placeholder="${o.discType === 'pct' ? '10' : '200'}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}</div>
     <div class="sum" style="margin-top:12px">
       <div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
+      ${o.disc ? `<div><span style="color:var(--red)">Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
       <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
       <div class="g"><span>Total</span><span><span class="cur">৳</span>${o.total.toLocaleString('en-IN')}</span></div></div>
     <div class="macts" style="justify-content:space-between">
@@ -425,6 +580,24 @@ function parseOpts() {
 }
 
 const A = {
+  /* delegates to A_modals (modals + shared actions) */
+  pmethod(oid, m) { A_modals.pmethod(oid, m); },
+  cash(oid, total) { A_modals.cash(oid, total); },
+  cashCalc(total) { A_modals.cashCalc(total); },
+  cashFill(v, total) { A_modals.cashFill(v, total); },
+  discType(oid, t) { A_modals.discType(oid, t); },
+  discApply(oid) { A_modals.discApply(oid); },
+  attCycle(sid, date) { A_modals.attCycle(sid, date); },
+  staffEdit(id) { A_modals.staffEdit(id); },
+  schedEdit(id) { A_modals.schedEdit(id); },
+  salary(id) { A_modals.salary(id); },
+  saveStaff(id) { A_modals.saveStaff(id); },
+  delStaff(id) { A_modals.delStaff(id); },
+  saveSched(id) { A_modals.saveSched(id); },
+  salCalc() { A_modals.salCalc(); },
+  saveSalary(id) { A_modals.saveSalary(id); },
+  undoSalary(pid) { A_modals.undoSalary(pid); },
+  billReview(oid) { A_modals.billReview(oid); },
   go(h) { location.hash = '#/' + String(h).replace(/^\/+/, ''); },
   close() { closeModalFn(); },
   confirmYes() { const f = CONFIRM; CONFIRM = null; closeModalFn(); f && f(); },
@@ -491,8 +664,8 @@ const A = {
       await refresh(); location.hash = '#/tables'; toast('Bill voided');
     }, 'Void bill');
   },
-  async printBill(oid) {
-    const o = ST.orders.find(x => x.id === oid) || await api(`/api/orders/${oid}`).catch(() => null);
+  async printBill(ref) {
+    const o = typeof ref === 'object' ? ref : (ST.orders.find(x => x.id === ref) || await api(`/api/orders/${ref}`).catch(() => null));
     if (!o) { toast('⚠ Order not found'); return; }
     const paid = o.status === 'paid';
     const tname = o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name;
@@ -503,15 +676,25 @@ const A = {
       <div class="rc-sub">${paid ? 'PAID BILL' : 'PRE-BILL'} · #${o.no} · ${esc(tname)}</div>
       <div class="rc-sub">${when} · ${o.guests} guests · Waiter: ${esc(o.waiter)}</div>
       <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
-      <div class="rc-t"><span>Subtotal</span><span>৳${o.sub.toLocaleString('en-IN')}</span></div>
-      <div class="rc-t"><span>VAT ${ST.settings.vatRate}%</span><span>৳${o.vat.toLocaleString('en-IN')}</span></div>
-      <div class="rc-t rc-g"><span>TOTAL</span><span>৳${o.total.toLocaleString('en-IN')}</span></div>
-      ${paid ? `<div class="rc-sub">Paid via ${esc(o.method || '')} ✓</div>` : `<div class="rc-sub">Not paid yet</div>`}
+      <div class="rc-t"><span>Subtotal</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
+      ${o.disc ? `<div class="rc-t"><span>Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span>&minus;৳${o.disc.toLocaleString('en-IN')}</span></div>` : ''}
+      <div class="rc-t"><span>VAT ${ST.settings.vatRate}%</span><span>৳${(o.vat || 0).toLocaleString('en-IN')}</span></div>
+      <div class="rc-t rc-g"><span>TOTAL</span><span>৳${(o.total || 0).toLocaleString('en-IN')}</span></div>
+      ${o.paidAmt ? `<div class="rc-t"><span>Customer paid (${esc(o.method || 'Cash')})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
+      ${o.change ? `<div class="rc-t"><span>Returned</span><span>৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
+      ${paid ? '' : '<div class="rc-sub">Not paid yet</div>'}
       <div class="rc-thanks">Thank you — please visit again!</div>
       <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
     window.print();
   },
-  async pay(oid, method) { try { const o = await api(`/api/orders/${oid}/pay`, { method: 'POST', body: JSON.stringify({ method }) }); closeModalFn(); await refresh(); location.hash = '#/tables'; toast(`Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`); } catch (e) { toast('⚠ ' + e.message); } },
+  async pay(oid, method, paid) {
+    try {
+      const o = await api(`/api/orders/${oid}/pay`, { method: 'POST', body: JSON.stringify(paid != null ? { method, paid } : { method }) });
+      closeModalFn(); await refresh();
+      toast(`Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`);
+      A.printBill(o);
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
   /* expenses */
   expModal() { A_modals.exp(); },
   async saveExpense() {
@@ -562,6 +745,7 @@ function viewHTML() {
     case 'dash': return vDash();
     case 'expenses': return vExpenses();
     case 'menu': return vMenuAdmin();
+    case 'staff': return vStaff();
     case 'settings': return vSettings();
     default: return vTables();
   }

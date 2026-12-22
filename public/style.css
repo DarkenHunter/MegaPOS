@@ -249,6 +249,36 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .br-amt{display:inline-flex;align-items:center;gap:6px}
 .rcpt{display:none}
 #print-root{display:none}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;margin-top:14px}
+.scard{padding:14px}
+.schd{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.srole{font-size:10px;background:var(--soft);border-radius:9px;padding:2px 8px;vertical-align:2px;margin-left:4px}
+.attsum{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.attsum .st{height:20px}
+.att{display:grid;grid-template-columns:repeat(31,1fr);gap:2px;margin-top:10px}
+.att-d{height:13px;border-radius:3px;border:0;background:#E7E8EC;cursor:pointer;padding:0}
+.att-d.t-present{background:#12B76A}.att-d.t-paidleave{background:#2E90FA}.att-d.t-early{background:#E39B00}
+.att-d.t-leave{background:#F6921E}.att-d.t-absent{background:#FF4B24}
+.att-d.today{outline:2px solid var(--ink);outline-offset:1px}
+.attlg{display:flex;gap:9px;font-size:9.5px;color:var(--muted);margin-top:7px;flex-wrap:wrap;align-items:center}
+.attlg b{width:7px;height:7px;border-radius:2px;display:inline-block;margin-right:3px}
+.attlg .hint{margin-left:auto}
+.schedrow{display:flex;gap:4px;flex-wrap:wrap;margin-top:9px}
+.sch{font-size:9.5px;background:var(--soft);border-radius:8px;padding:3px 7px}
+.sch.off{color:var(--muted)}
+.payrow{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;border-top:1px dashed var(--line);padding-top:9px}
+.paidok{color:var(--green);font-size:11.5px;font-weight:500}
+.qcash{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.qcash button{height:30px;border-radius:15px;border:1px solid var(--line);background:#fff;font-size:11.5px;padding:0 13px;cursor:pointer}
+.cashret{min-height:30px;display:flex;align-items:center;font-size:15px;font-weight:600;margin-top:10px}
+.discrow{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.discrow .dlab{font-size:11.5px;color:var(--muted);min-width:52px}
+.dtyp{display:flex;gap:4px}
+.dtyp button{height:26px;min-width:30px;border-radius:13px;border:1px solid var(--line);background:#fff;font-size:11px;padding:0 8px;cursor:pointer}
+.dtyp button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.din{width:80px;height:30px;border-radius:8px;border:1px solid var(--line);padding:0 8px;font-size:12.5px}
+.mini2{height:30px;font-size:11.5px;padding:0 13px}
+@media(max-width:700px){.att{grid-template-columns:repeat(16,1fr)}}
 @media print{
   #app,#modal-root,#toast,#offline{display:none!important}
   body{background:#fff}
