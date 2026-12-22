@@ -277,7 +277,7 @@ function state(db) {
   const day = dayKey();
   const todayPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day)
     .sort((a, b) => b.paidAt - a.paidAt).slice(0, 80)
-    .map(o => ({ no: o.no, table: o.takeaway ? 'Takeaway' : o.tableId, method: o.method, total: o.total, paidAt: o.paidAt }));
+    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : o.tableId, method: o.method, total: o.total, paidAt: o.paidAt }));
   const todayAll = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day);
   return { settings: db.settings, cats: db.cats, expCats: db.expCats, menu: db.menu, tables,
     orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length };

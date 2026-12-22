@@ -42,6 +42,13 @@ async function handle(req, res) {
     let mt;
     const run = fn => store.mutate(fn).then(({ result }) => json(res, result.code, result.body));
 
+    if ((mt = p.match(/^\/api\/orders\/([\w-]+)$/)) && m === 'GET') {
+      const db = await store.read();
+      const o = db.orders.find(x => x.id === mt[1]);
+      if (!o) return json(res, 404, { error: 'No order' });
+      return json(res, 200, o);
+    }
+
     if (p === '/api/expenses' && m === 'POST') {
       const e = { id: core.uid('e_'), date: body.date || core.dayKey(), cat: body.cat || 'Other', details: body.details || '',
         sub: body.sub || '', paidBy: body.paidBy || 'Cash', amount: Math.round(+body.amount || 0), receipt: !!body.receipt, recurring: null };

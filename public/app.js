@@ -109,7 +109,7 @@ function vOrder() {
       </div>
       <div class="acts"><button class="btn" ${pend.length ? '' : 'disabled'} onclick="A.send('${o.id}')">Send to kitchen${pend.length ? ' (' + pend.length + ')' : ''}</button>
         <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
-        <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.printBill('${o.id}')">Print</button></div>
+        <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
     </div>
   </div>`);
 }
@@ -147,7 +147,8 @@ function vBills() {
   const rows = ST.todayPaid.map(b => `<div class="lrow"><div><div class="t1">Bill #${b.no} · ${b.table}</div>
     <div class="t2">${new Date(b.paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
     <span class="cp"><b style="background:${{ Cash: '#12B76A', bKash: '#E2136E', Nagad: '#F6921E', Card: '#2E90FA' }[b.method]}"></b>${b.method}</span>
-    <div class="t1">${fmt(b.total)}</div></div>`).join('');
+    <div class="t1">${fmt(b.total)}</div>
+    <button class="pmini" title="Print receipt (58 mm)" onclick="A.printBill('${b.id}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>`).join('');
   return shell('Bills', POS_TABS, `
   <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}</span></div>
   <div class="list">${rows || '<div class="empty">No bills yet today.</div>'}</div>`);
@@ -331,7 +332,7 @@ A_modals = {
       <button onclick="A.pay('${o.id}','Nagad')">🧾 Nagad</button>
       <button onclick="A.pay('${o.id}','Card')">💳 Card</button>
     </div>
-    <div class="macts"><button class="btn light" onclick="A.close()">Close</button></div>`);
+    <div class="macts"><button class="btn light" onclick="A.printBill('${o.id}')">Print pre-bill</button><button class="btn light" onclick="A.close()">Close</button></div>`);
   },
   note(oid, iid) {
     const o = ST.orders.find(x => x.id === oid), it = o.items.find(i => i.id === iid);
@@ -490,9 +491,9 @@ const A = {
       await refresh(); location.hash = '#/tables'; toast('Bill voided');
     }, 'Void bill');
   },
-  printBill(oid) {
-    const o = ST.orders.find(x => x.id === oid);
-    if (!o) return;
+  async printBill(oid) {
+    const o = ST.orders.find(x => x.id === oid) || await api(`/api/orders/${oid}`).catch(() => null);
+    if (!o) { toast('⚠ Order not found'); return; }
     const paid = o.status === 'paid';
     const tname = o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name;
     const when = new Date(o.paidAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
