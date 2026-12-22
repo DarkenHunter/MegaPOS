@@ -291,8 +291,10 @@ function vSettings() {
       <div style="margin-top:14px"><button class="btn" onclick="A.saveSettings()">Save settings</button></div>
     </div>
     <div class="card" style="padding:16px">
-      <div class="ch">Data</div>
-      <div class="muted" style="font-size:11.5px;line-height:18px;margin-top:12px">This demo currently contains generated sample sales &amp; expenses so the dashboard looks alive. When you go live, clear it — orders start from zero.</div>
+      <div class="ch">Data ${ST.meta && ST.meta.cloud ? '<span class="cp" style="background:#F5F2FF;color:#744CFF"><b style="background:#744CFF"></b>Cloud · Postgres</span>' : '<span class="cp"><b style="background:#12B76A"></b>Local · db.json</span>'}</div>
+      <div class="muted" style="font-size:11.5px;line-height:18px;margin-top:12px">${ST.meta && ST.meta.cloud
+        ? 'This POS is hosted online — data lives in your Postgres database (survives redeploys, reachable from anywhere).'
+        : 'Data lives in <b>pos-app/data/db.json</b> on this machine. Back that file up to keep history safe. On Vercel, data lives in Postgres instead.'}<br><br>This demo contains generated sample sales &amp; expenses so the dashboard looks alive. When you go live, clear it — orders start from zero.</div>
       <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
         <button class="btn light" onclick="A.demo('seed')">Reload demo data</button>
         <button class="btn light" style="color:var(--red)" onclick="A.demo('clear')">Clear all data</button></div>
@@ -536,9 +538,10 @@ async function poll() {
       prevKOT = after;
     }
     $('#offline').hidden = true;
-  } catch { $('#offline').hidden = false; }
+  } catch (e) { const el = $('#offline'); el.textContent = '⚠ ' + (e.message || 'Server unreachable, retrying…'); el.hidden = false; }
 }
-setInterval(poll, 2000);
+const pollDelay = () => (ST && ST.meta && ST.meta.cloud) ? 6000 : 2000;
+(function pollLoop() { setTimeout(async () => { if (!document.hidden) await poll(); pollLoop(); }, pollDelay()); })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ST && !MODAL_OPEN) poll(); });
 
 (async function init() {

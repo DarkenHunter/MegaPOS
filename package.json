@@ -1,13 +1,16 @@
 {
-  "name": "spice-route-pos",
-  "version": "1.0.0",
+  "name": "megapos",
+  "version": "2.0.0",
   "private": true,
-  "description": "Offline-first restaurant POS + management system (zero dependencies, Node.js)",
+  "description": "MegaPOS — offline-first restaurant POS + management system. Runs on a mini PC (file storage) or Vercel + Postgres (cloud).",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }
