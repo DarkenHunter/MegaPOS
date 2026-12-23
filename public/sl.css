@@ -50,7 +50,9 @@
 .sl-search::placeholder{color:var(--ssubtle)}
 .sl-search:focus{border-color:var(--spurple);box-shadow:0 0 0 3px rgba(109,74,255,.2)}
 /* generic pills */
-.sl-pill{border-radius:9999px;cursor:pointer;transition:all .18s ease;border:0;font-family:inherit}
+.sl-pill{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex-wrap:nowrap;border-radius:9999px;cursor:pointer;transition:all .18s ease;border:0;font-family:inherit}
+.sl-pill svg{width:14px;height:14px;flex:none}
+.sl-pill.sl-circ{width:32px;height:32px;min-width:32px;padding:0}
 .sl-g{background:#F3F4F6;color:#111827;font-size:12px;font-weight:500;padding:8px 14px}
 .sl-g:hover{background:#E5E7EB}
 .sl-xs{background:#F3F4F6;color:#374151;font-size:11px;font-weight:500;padding:5px 11px}

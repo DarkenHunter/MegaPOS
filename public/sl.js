@@ -310,9 +310,9 @@ function slViewSchedule() {
   <div class="sl-bento sl-p5">
     <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:16px;align-items:flex-start;justify-content:space-between" class="lgrow">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <button class="sl-pill sl-g" style="display:inline-flex;align-items:center;gap:4px" onclick="A.slWeek(-1)">${ICO.chevL} Prev</button>
+        <button class="sl-pill sl-g" onclick="A.slWeek(-1)">${ICO.chevL} Prev</button>
         <div class="sl-weekpill tnum">${slRange(SLW)}</div>
-        <button class="sl-pill sl-g" style="display:inline-flex;align-items:center;gap:4px" onclick="A.slWeek(1)">Next ${ICO.chevR}</button>
+        <button class="sl-pill sl-g" onclick="A.slWeek(1)">Next ${ICO.chevR}</button>
         ${isCurrent ? '<span class="sl-curpill">Current</span>' : `<button class="sl-pill sl-lav" style="font-weight:600" onclick="A.slThisWeek()">This week</button>`}
       </div>
       <div class="sl-legendrow">
@@ -353,9 +353,9 @@ function slViewAttendance() {
       <div><h2>Daily Attendance Log — ${longDate}</h2>
       <p style="font-size:12px;color:#6B7280;margin:2px 0 0">Grace period: ${R.graceMinutes} min · Late penalty: ৳${slF(R.latePenaltyAmount)} · Early exit penalty: ৳${slF(R.earlyPenaltyAmount)}</p></div>
       <div style="display:flex;align-items:center;gap:8px">
-        <button class="sl-pill sl-g" onclick="A.slDay(-1)">${ICO.chevL}</button>
+        <button class="sl-pill sl-g sl-circ" title="Previous day" onclick="A.slDay(-1)">${ICO.chevL}</button>
         <input type="date" value="${A2.date}" onchange="A.slSetDate(this.value)" style="border:1px solid var(--sborder);border-radius:9999px;padding:7px 13px;font-size:12.5px;color:#111827;background:#fff;font-family:inherit">
-        <button class="sl-pill sl-g" onclick="A.slDay(1)">${ICO.chevR}</button>
+        <button class="sl-pill sl-g sl-circ" title="Next day" onclick="A.slDay(1)">${ICO.chevR}</button>
         <button class="sl-pill sl-blk" onclick="A.slPunchChooser()">+ Edit / Fix punch</button></div>
     </div>
     <div class="sl-twrap"><table class="sl-table" style="min-width:780px"><thead><tr>
@@ -446,9 +446,9 @@ function slViewPayroll() {
       <button class="sl-pill sl-blk" onclick="A.slBatchPay()">Mark all Paid</button>
     </div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-      <button class="sl-pill sl-g" onclick="A.slPeriod(1)">${ICO.chevL}</button>
+      <button class="sl-pill sl-g sl-circ" title="Previous month" onclick="A.slPeriod(1)">${ICO.chevL}</button>
       <div class="sl-weekpill">${slMonthLbl(P.period)}</div>
-      <button class="sl-pill sl-g" onclick="A.slPeriod(-1)">Next ${ICO.chevR}</button>
+      <button class="sl-pill sl-g sl-circ" title="Next month" onclick="A.slPeriod(-1)">${ICO.chevR}</button>
       <span style="flex:1"></span>
       <button class="sl-pill sl-g" onclick="A.slCSV()">${ICO.down} Export CSV</button>
     </div>
