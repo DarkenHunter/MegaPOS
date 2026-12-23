@@ -158,7 +158,7 @@ async function handle(req, res) {
         const week = body.weekStart;
         const d0 = new Date(week + 'T12:00:00Z'); const dow = (d0.getUTCDay() + 6) % 7;
         const mon = new Date(d0.getTime() - dow * 86400000);
-        const prev = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() - 86400000 + i * 86400000).toISOString().slice(0, 10));
+        const prev = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() - (7 - i) * 86400000).toISOString().slice(0, 10));
         const days = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() + i * 86400000).toISOString().slice(0, 10));
         const src = db.slShifts.filter(x => prev.includes(x.date));
         db.slShifts = db.slShifts.filter(x => !days.includes(x.date));

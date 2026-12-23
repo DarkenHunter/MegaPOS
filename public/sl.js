@@ -88,23 +88,26 @@ const ICO = {
   wifi: '<svg class="wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 15.5a6 6 0 0 1 7 0M12 18.7h.01"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg>',
   reset: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>',
-  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M20 18h0"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>',
 };
 
 /* ---------- data loading ---------- */
+const SLSEQ = {};
 async function loadSL() {
   if (!ST || !ST.sl) return;
   if (!SLP) SLP = slToday().slice(0, 7);
   if (!SLDASH) SLDASH = slToday().slice(0, 7);
   if (!SLW) SLW = slMonday(slToday());
   if (!SLD) SLD = slToday();
-  try {
-    if (VIEW.sub === 'dashboard') { SLV.dash = await api(`/api/staff/dashboard?period=${SLDASH}`); SLV.payroll = await api(`/api/staff/payroll?period=${SLDASH}`); }
-    if (VIEW.sub === 'schedule') SLV.schedule = await api(`/api/staff/schedule?week=${SLW}`);
-    if (VIEW.sub === 'attendance') SLV.att = await api(`/api/staff/attendance?date=${SLD}`);
-    if (VIEW.sub === 'payroll') SLV.payroll = await api(`/api/staff/payroll?period=${SLP}`);
-    if (VIEW.sub === 'staff') SLV.payroll = await api(`/api/staff/payroll?period=${SLP}`);
-  } catch (e) { console.warn('SL load', e.message); }
+  const grab = async (key, url, assign) => {
+    const seq = SLSEQ[key] = (SLSEQ[key] || 0) + 1;
+    try { const d = await api(url); if (SLSEQ[key] === seq) assign(d); } catch (e) { console.warn('SL load', e.message); }
+  };
+  if (VIEW.sub === 'dashboard') { await grab('dash', `/api/staff/dashboard?period=${SLDASH}`, d => SLV.dash = d); await grab('payroll', `/api/staff/payroll?period=${SLDASH}`, d => SLV.payroll = d); }
+  if (VIEW.sub === 'schedule') await grab('schedule', `/api/staff/schedule?week=${SLW}`, d => SLV.schedule = d);
+  if (VIEW.sub === 'attendance') await grab('att', `/api/staff/attendance?date=${SLD}`, d => SLV.att = d);
+  if (VIEW.sub === 'payroll') await grab('payroll', `/api/staff/payroll?period=${SLP}`, d => SLV.payroll = d);
+  if (VIEW.sub === 'staff') await grab('payroll', `/api/staff/payroll?period=${SLP}`, d => SLV.payroll = d);
 }
 const slReload = async (...keys) => { for (const k of keys) SLV[k] = null; await loadSL(); };
 
@@ -316,7 +319,7 @@ function slViewSchedule() {
         ${presetBtn('morning', 'Morning')}${presetBtn('evening', 'Evening')}${presetBtn('split', 'Split')}
         <span class="sl-cellbtn sl-c-custom" style="padding:5px 11px;cursor:default">Custom</span>
         <span class="sl-cellbtn sl-c-off" style="padding:5px 11px;cursor:default">Off</span>
-        <button class="sl-pill sl-wht" style="padding:5px 12px;display:inline-flex;align-items:center;gap:5px;font-weight:600" onclick="A.slPresetsModal()">${ICO.sliders} Edit presets</button>
+        <button class="sl-editpresets" onclick="A.slPresetsModal()">${ICO.sliders} Edit presets</button>
       </div>
     </div>
     <div class="sl-twrap"><table class="sl-grid-card" style="min-width:820px"><thead><tr>
@@ -657,10 +660,15 @@ Object.assign(window.A, {
     await api('/api/staff/presets', { method: 'PUT', body: JSON.stringify({ presets }) });
     closeModalFn(); await slReload('schedule'); await refresh(); toast('Presets updated ✓');
   },
-  slCopyWeek() {
-    confirmModal(`Copy last week's roster (${slRange(slAddD(SLW, -7))}) into ${slRange(SLW)}? Existing shifts this week are replaced.`, async () => {
-      await api('/api/staff/schedule/copy-week', { method: 'POST', body: JSON.stringify({ weekStart: SLW }) });
-      await slReload('schedule'); await refresh(); toast('Roster copied ✓');
+  async slCopyWeek() {
+    const prev = slAddD(SLW, -7);
+    let src;
+    try { src = await api(`/api/staff/schedule?week=${prev}`); } catch (e) { return toast('⚠ ' + e.message); }
+    const n = (src.shifts || []).filter(s => s.preset !== 'off').length;
+    if (!n) return toast(`⚠ No shifts in ${slRange(prev)} to copy`);
+    confirmModal(`Copy <b>${n} shift${n > 1 ? 's' : ''}</b> from <b>${slRange(prev)}</b> into <b>${slRange(SLW)}</b>? Existing shifts that week are replaced.`, async () => {
+      const r = await api('/api/staff/schedule/copy-week', { method: 'POST', body: JSON.stringify({ weekStart: SLW }) });
+      await slReload('schedule'); await refresh(); toast(`Copied ${(r && r.copied) || n} shifts ✓`);
     }, 'Copy week');
   },
 

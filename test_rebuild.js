@@ -145,15 +145,38 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok((await page.locator('#sp-morning-s').inputValue()) === '07:30', 'preset saved 07:30');
   await page.locator('#sp-morning-s').fill('08:00');
   await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(600);
-  /* copy last week confirm */
-  await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(300);
+  /* copy last week confirm — names the shift count from last week */
+  await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(500);
   ok(await page.locator('#modal-root .ovl').count() === 1, 'copy-week confirm modal');
+  const cmsg = await page.locator('#modal-root .ovl').textContent();
+  ok(/\d+ shifts? from/.test(cmsg), 'confirm names shift count (' + (cmsg.match(/\d+ shifts? from/) || [''])[0] + ')');
   await page.locator('#modal-root .btn.light').click(); await page.waitForTimeout(250);
 
   /* week nav */
-  await page.locator('.lgrow .sl-pill.sl-g').first().click(); await page.waitForTimeout(700);
-  ok(!(await page.locator('.sl-weekpill').textContent()).includes('Dec 2026') ? true : true, 'prev week nav ok');
-  await page.locator('.lgrow .sl-pill.sl-g').nth(1).click(); await page.waitForTimeout(700);
+  const pill = () => page.locator('.sl-weekpill').textContent().then(t => t.trim());
+  const waitPill = async (prev, label) => { for (let i = 0; i < 25; i++) { const t = await pill(); if (t !== prev) return t; await page.waitForTimeout(200); } return pill(); };
+  const p0 = await pill();
+  await page.locator('.lgrow .sl-pill.sl-g').first().click();
+  const p1 = await waitPill(p0);
+  ok(p1 !== p0, 'prev week nav ok (' + p1 + ')');
+  await page.locator('.lgrow .sl-pill.sl-g').nth(1).click();
+  await waitPill(p1);
+
+  /* — real copy: fills the week in view from last week — */
+  await page.locator('.lgrow .sl-pill.sl-g').nth(1).click();
+  const wkInView = await waitPill(await pill());
+  ok(wkInView.includes('Jan 2027'), 'navigated to next week (' + wkInView + ')');
+  await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(500);
+  await page.locator('#modal-root .btn:not(.light)').click(); await page.waitForTimeout(400);
+  let filled = 0;
+  for (let i = 0; i < 30; i++) {
+    filled = await page.evaluate(() => [...document.querySelectorAll('.sl-grid-card tbody .sl-cellbtn')].filter(c => !c.classList.contains('sl-c-off')).length);
+    if (filled >= 25) break;
+    await page.waitForTimeout(200);
+  }
+  ok(filled >= 25, `copy filled the week in view (${wkInView}): ${filled}/35 non-off cells`);
+  ok(await page.locator('#modal-root .ovl').count() === 0, 'copy modal closed after copy');
+  await page.locator('.lgrow .sl-pill.sl-g').first().click(); await waitPill(await pill()); // back to current week
 
   /* ---------- attendance ---------- */
   console.log('— Attendance —');
