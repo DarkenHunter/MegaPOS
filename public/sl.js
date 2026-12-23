@@ -61,16 +61,13 @@ function slSpline(vals, stroke, dotFill, txt) {
   const dot = `<circle cx="${mid[0]}" cy="${mid[1]}" r="4.5" fill="${dotFill}" stroke="${stroke}" stroke-width="2.5"/>`;
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:90px;display:block">${txt || ''}<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>${dot}</svg>`;
 }
-/* --- fresh build: attendance half-donut (recreated from scratch, old slGauge deleted) --- */
+/* --- fresh build: attendance gauge — EXACT copy of admin dashboard spend gauge --- */
 function slAttArc(onTime, late, off) {
   const total = Math.max(1, onTime + late + off);
-  const CX = 132, CY = 152, R = 100, W = 20, PAD = 0.014;
-  const P = f => { const th = Math.PI * (1 + f); return `${(CX + R * Math.cos(th)).toFixed(1)} ${(CY + R * Math.sin(th)).toFixed(1)}`; };
-  const arc = (a, b, color) => b - a < 0.004 ? '' :
-    `<path d="M ${P(a + PAD)} A ${R} ${R} 0 0 1 ${P(b - PAD)}" fill="none" stroke="${color}" stroke-width="${W}" stroke-linecap="round"/>`;
-  const f1 = onTime / total, f2 = f1 + late / total;
-  const track = `<path d="M ${P(0)} A ${R} ${R} 0 0 1 ${P(1)}" fill="none" stroke="#F1F2F5" stroke-width="${W}" stroke-linecap="round"/>`;
-  return `<svg viewBox="0 0 264 172">${track}${arc(0, f1, '#C9623F')}${arc(f1, f2, '#E5C15E')}${arc(f2, 1, '#6163F1')}</svg>`;
+  const shares = [onTime / total, late / total, off / total];
+  const arc = (a1, a2, col) => { const cx = 151, cy = 128, r = 92, P = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)]; const [x1, y1] = P(a1), [x2, y2] = P(a2); return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="13" stroke-linecap="round"/>`; };
+  let a = -220; const gap = 9;
+  return shares.map((sh, i) => { const a2 = a + sh * (260 - gap * 2); const sgm = a2 > a ? arc(a, a2, ['#FF4B24', '#FFC53D', '#744CFF'][i]) : ''; a = a2 + gap; return sgm; }).join('');
 }
 /* --- fresh build: restaurant identity tile (logo w/ graceful brand-mark fallback) --- */
 const slRestLogo = () => ST.settings.logo
@@ -249,10 +246,12 @@ function slViewDashboard() {
         </div>
         <div class="sl-bento sl-p5 sl-attcard" style="display:flex;flex-direction:column;justify-content:space-between">
           <div class="sl-ch"><h2>Attendance today</h2><button class="sl-link" style="font-size:11px" onclick="A.slGo('attendance')">Live log &rarr;</button></div>
-          <div class="sl-attviz">${slAttArc(presentCount, lateOrEarly, offAll)}
-            <div class="sl-attmid"><div class="n tnum"><b>${presentCount + lateOrEarly}</b><span class="den">/${list.filter(e => e.status === 'active').length}</span></div><div class="t">Clocked in today</div></div>
+          <div class="sl2-gwrap">
+            <svg viewBox="0 0 302 262" style="position:absolute;inset:0;width:100%;height:100%">${slAttArc(presentCount, lateOrEarly, offAll)}
+              <text x="151" y="123" text-anchor="middle" font-size="28" font-weight="350" letter-spacing="-1" fill="#03060E" font-family="inherit"><tspan fill="#03060E">${presentCount + lateOrEarly}</tspan><tspan fill="#A9ACB4">/${list.filter(e => e.status === 'active').length}</tspan></text>
+              <text x="151" y="147" text-anchor="middle" font-size="11" fill="#8A8D96">Clocked in today</text></svg>
+            <div class="sl2-glegend"><span><b style="background:#FF4B24"></b>On-time (${presentCount})</span><span><b style="background:#FFC53D"></b>Late/Early (${lateOrEarly})</span><span><b style="background:#744CFF"></b>Leave/Off (${offAll})</span></div>
           </div>
-          <div class="sl-attlegend"><span><i style="background:#C9623F"></i>On-time (${presentCount})</span><span><i style="background:#E5C15E"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6163F1"></i>Leave/Off (${offAll})</span></div>
         </div>
       </div>
       <div class="sl-row2">
