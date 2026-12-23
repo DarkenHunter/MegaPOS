@@ -29,7 +29,7 @@ async function handle(req, res) {
     if (p === '/api/expenses' && m === 'GET') {
       const db = await store.read();
       const mk = url.searchParams.get('month') || core.monthKey();
-      const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date));
+      const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
       const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
       rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
       const paid = db.orders.filter(o => o.status === 'paid' && core.dayKey(o.paidAt).startsWith(mk));
@@ -51,7 +51,7 @@ async function handle(req, res) {
 
     if (p === '/api/expenses' && m === 'POST') {
       const e = { id: core.uid('e_'), date: body.date || core.dayKey(), cat: body.cat || 'Other', details: body.details || '',
-        sub: body.sub || '', paidBy: body.paidBy || 'Cash', amount: Math.round(+body.amount || 0), receipt: !!body.receipt, recurring: null };
+        sub: body.sub || '', paidBy: body.paidBy || 'Cash', amount: Math.round(+body.amount || 0), receipt: !!body.receipt, recurring: null, createdAt: Date.now() };
       if (!e.amount) return json(res, 400, { error: 'Amount required' });
       return run(db => { db.expenses.push(e); return { code: 200, body: e }; });
     }

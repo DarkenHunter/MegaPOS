@@ -154,6 +154,7 @@ function seed() {
 
   /* past 30 days of paid bills */
   const today = dayKey();
+  let billNo = 1;
   for (let i = 1; i <= 30; i++) {
     const d = new Date(Date.now() - i * 86400000);
     const day = dayKey(d.getTime());
@@ -162,7 +163,7 @@ function seed() {
       const n = 1 + rnd(4);
       const items = [];
       for (let k = 0; k < n; k++) { const m = pick(menuPool); items.push(mkItem(m, 1 + rnd(3), null, Date.now(), pickSel(m))); }
-      const o = mkOrder(0, null, rnd(10) === 0, 1 + rnd(5), pick(settings.staff), items, 'paid', 0, rate,
+      const o = mkOrder(billNo++, null, true, 1 + rnd(5), pick(settings.staff), items, 'paid', 0, rate,
         { method: pick(['Cash','Cash','bKash','bKash','Nagad','Card']), paidAt: dhakaTs(day, 11 + rnd(11), rnd(60)), createdAt: dhakaTs(day, 11 + rnd(11), rnd(60)) });
       Object.assign(o, totals(o, rate));
       orders.push(o);
@@ -177,7 +178,7 @@ function seed() {
     const items = [];
     const n = 1 + rnd(4);
     for (let k = 0; k < n; k++) { const m = pick(menuPool); items.push(mkItem(m, 1 + rnd(3), null, Date.now(), pickSel(m))); }
-    const o = mkOrder(0, null, rnd(12) === 0, 1 + rnd(5), pick(settings.staff), items, 'paid', 0, rate,
+    const o = mkOrder(billNo++, null, true, 1 + rnd(5), pick(settings.staff), items, 'paid', 0, rate,
       { method: pick(['Cash','Cash','bKash','bKash','Nagad','Card']), paidAt: winStart + rnd(winNow), createdAt: winStart + rnd(winNow) });
     Object.assign(o, totals(o, rate));
     orders.push(o);
@@ -243,6 +244,8 @@ function seed() {
   staff.forEach(st => { for (let d = 1; d < todayDom; d++) staffLogs.push({ id: uid('l_'), staffId: st.id, date: `${smk}-${String(d).padStart(2, '0')}`, type: ATTW[rnd(ATTW.length)] }); });
   const salaries = [{ id: uid('p_'), staffId: staff[4].id, month: smk, base: 9000, bonus: 0, penalty: 0, total: 9000, note: '', paidAt: Date.now() - 5 * 86400000 }];
 
+  settings.seq = billNo; // continue real bill numbers after the seeded history
+
   return { menuVer: 3, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
     staff, schedule, staffLogs, salaries,
     recurring: [{ label: 'Rent', dom: 5, amount: 180000 }, { label: 'Salary', dom: 10, amount: 420000 }, { label: 'PDB bill', dom: 20, amount: 68400 }] };
@@ -294,7 +297,7 @@ function state(db) {
   const day = dayKey();
   const todayPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day)
     .sort((a, b) => b.paidAt - a.paidAt).slice(0, 80)
-    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : o.tableId, method: o.method, total: o.total, paidAt: o.paidAt }));
+    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway', method: o.method, total: o.total, paidAt: o.paidAt }));
   const todayAll = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day);
   const mk = monthKey();
   const staff = (db.staff || []).map(s => {

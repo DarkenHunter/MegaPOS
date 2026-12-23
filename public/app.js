@@ -1,6 +1,6 @@
 /* Spice Route POS — frontend (vanilla JS, no build step) */
 let ST = null, SUM = null, EXP = null;
-let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false;
+let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false, BILLQ = '', EXPQ = '';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -144,14 +144,17 @@ function vOrders() {
 }
 
 function vBills() {
-  const rows = ST.todayPaid.map(b => `<div class="lrow"><div><div class="t1">Bill #${b.no} · ${b.table}</div>
+  const q = BILLQ.trim().toLowerCase();
+  const list = q ? ST.todayPaid.filter(b => String(b.no).includes(q) || (b.table || '').toLowerCase().includes(q) || (b.method || '').toLowerCase().includes(q) || String(b.total).includes(q)) : ST.todayPaid;
+  const rows = list.map(b => `<div class="lrow"><div><div class="t1">Bill #${b.no} · ${b.table}</div>
     <div class="t2">${new Date(b.paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
     <span class="cp"><b style="background:${{ Cash: '#12B76A', bKash: '#E2136E', Nagad: '#F6921E', Card: '#2E90FA' }[b.method]}"></b>${b.method}</span>
     <div class="t1">${fmt(b.total)}</div>
     <button class="pmini" title="Print receipt (58 mm)" onclick="A.printBill('${b.id}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>`).join('');
   return shell('Bills', POS_TABS, `
   <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}</span></div>
-  <div class="list">${rows || '<div class="empty">No bills yet today.</div>'}</div>`);
+  <div class="searchrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="bill-q" placeholder="Search bill no, table, method, amount…" oninput="A.billSearch(this.value)" value="${esc(BILLQ)}">${BILLQ ? '<button onclick="A.billSearch(&quot;&quot;)">✕</button>' : ''}</div>
+  <div class="list">${rows || `<div class="empty">${q ? 'No bills match your search.' : 'No bills yet today.'}</div>`}</div>`);
 }
 
 /* ---------- admin ---------- */
@@ -240,7 +243,9 @@ function vExpenses() {
   const mkShort = new Date(EXP.month + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
   const bars = Object.entries(EXP.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   const mx = bars.length ? bars[0][1] : 1;
-  const rows = EXP.rows.map(e => `<tr><td class="muted">${fmtD(e.date)}</td>
+  const q = EXPQ.trim().toLowerCase();
+  const elist = q ? EXP.rows.filter(e => e.date.includes(q) || fmtD(e.date).toLowerCase().includes(q) || e.cat.toLowerCase().includes(q) || (e.details || '').toLowerCase().includes(q) || (e.sub || '').toLowerCase().includes(q) || (e.paidBy || '').toLowerCase().includes(q) || String(e.amount).includes(q)) : EXP.rows;
+  const rows = elist.map(e => `<tr><td class="muted">${fmtD(e.date)}</td>
     <td><span class="cp"><b style="background:${expColor(e.cat)}"></b>${e.cat}</span></td>
     <td style="white-space:normal">${esc(e.details)} ${e.receipt ? '📎' : ''}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}${e.recurring ? `<small>Repeats monthly ↻</small>` : ''}</td>
     <td>${e.paidBy}</td><td style="text-align:right;font-weight:500">${fmt(e.amount)}</td>
@@ -250,11 +255,12 @@ function vExpenses() {
   <div class="floors"><div class="fl">
     <span class="pill" style="cursor:pointer" onclick="A.expMonth(-1)">‹</span><span class="pill">${mkLbl}</span><span class="pill" style="cursor:pointer" onclick="A.expMonth(1)">›</span></div>
     <div class="legend" style="color:var(--muted)">📎 = photo of receipt attached</div></div>
+  <div class="searchrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="exp-q" placeholder="Search date, category, details, paid by, amount…" oninput="A.expSearch(this.value)" value="${esc(EXPQ)}">${EXPQ ? '<button onclick="A.expSearch(&quot;&quot;)">✕</button>' : ''}</div>
   <div class="egrid">
     <div class="card ecard">
       <div class="ch"><span>${mkShort}</span><button class="mini" onclick="A.expModal()">＋ Add</button></div>
       <div class="big" style="margin-top:12px"><span class="cur">৳</span>${EXP.total.toLocaleString('en-IN')}</div>
-      <div class="muted" style="font-size:10.5px">${EXP.rows.length} entries</div>
+      <div class="muted" style="font-size:10.5px">${EXP.rows.length} entries${q ? ` · ${elist.length} shown` : ''}</div>
       ${bars.map(([c, v]) => `<div class="cat"><div class="l"><span>${c}</span><span>${fmt(v)}</span></div><div class="track"><i style="width:${Math.max(3, v / mx * 100)}%;background:${expColor(c)}"></i></div></div>`).join('')}
       <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:9px;font-size:11px;line-height:19px">
         <div class="muted">Coming up (repeating)</div>
@@ -263,7 +269,7 @@ function vExpenses() {
     </div>
     <div class="card" style="padding:15px 10px 12px">
       <table><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th style="text-align:right">Amount</th><th></th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6" class="muted" style="padding:14px 8px">No expenses this month.</td></tr>'}</tbody></table>
+      <tbody>${rows || `<tr><td colspan="6" class="muted" style="padding:14px 8px">${q ? 'No expenses match your search.' : 'No expenses this month.'}</td></tr>`}</tbody></table>
       <div class="strip"><div><small>Sales (without VAT)</small><span>${fmt(EXP.salesNet)}</span></div><em>−</em>
         <div><small>Expenses</small><span>${fmt(EXP.total)}</span></div><em>=</em>
         <div><small>Profit so far</small><span style="font-weight:600">${fmt(EXP.salesNet - EXP.total)}</span></div></div>
@@ -380,7 +386,7 @@ A_modals = {
     modal(`<h3>Cash payment · Bill #${o ? o.no : ''}</h3>
     <div class="muted" style="font-size:11px;margin-top:-8px">Amount due: <b>${fmt(total)}</b></div>
     <div class="field"><label>Customer paid (৳)</label><input id="cash-amt" type="number" min="0" inputmode="numeric" placeholder="e.g. 2000" oninput="A.cashCalc(${total})"></div>
-    <div class="qcash"><button onclick="A.cashFill(1000,${total})">৳1,000</button><button onclick="A.cashFill(2000,${total})">৳2,000</button><button onclick="A.cashFill(5000,${total})">৳5,000</button><button onclick="A.cashFill(${total},${total})">Exact</button></div>
+    <div class="qcash"><button onclick="A.cashFill(500,${total})">৳500</button><button onclick="A.cashFill(1000,${total})">৳1,000</button><button onclick="A.cashFill(1500,${total})">৳1,500</button><button onclick="A.cashFill(2000,${total})">৳2,000</button><button onclick="A.cashFill(5000,${total})">৳5,000</button><button onclick="A.cashFill(${total},${total})">Exact</button></div>
     <div class="cashret" id="cash-ret"></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" id="cash-ok" disabled onclick="A.pay('${oid}','Cash',+document.getElementById('cash-amt').value)">Confirm &amp; print →</button></div>`);
   },
@@ -499,7 +505,7 @@ A_modals = {
         <button class="${o.discType === 'pct' ? 'on' : ''}" onclick="A.discType('${o.id}','pct')">%</button>
         <button class="${o.discType === 'amt' ? 'on' : ''}" onclick="A.discType('${o.id}','amt')">৳</button>
         <button class="${!o.discType ? 'on' : ''}" onclick="A.discType('${o.id}','')">None</button></div>
-      ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" placeholder="${o.discType === 'pct' ? '10' : '200'}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}</div>
+      ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}</div>
     <div class="sum" style="margin-top:12px">
       <div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
       ${o.disc ? `<div><span style="color:var(--red)">Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
@@ -580,6 +586,8 @@ function parseOpts() {
 }
 
 const A = {
+  billSearch(q) { BILLQ = q; render(); const el = $('#bill-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
+  expSearch(q) { EXPQ = q; render(); const el = $('#exp-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
   /* delegates to A_modals (modals + shared actions) */
   pmethod(oid, m) { A_modals.pmethod(oid, m); },
   cash(oid, total) { A_modals.cash(oid, total); },
