@@ -5,12 +5,9 @@
 .sl-root button{font-family:inherit}
 /* header */
 .sl-brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.sl-logo{display:flex;align-items:center;gap:10px}
-.sl-logotile{width:44px;height:44px;border-radius:16px;background:#fff;border:1px solid var(--sborder);display:grid;place-items:center;box-shadow:0 1px 3px rgba(10,11,14,.05)}
-.sl-logoname{font-weight:600;font-size:15px;letter-spacing:-.01em;color:var(--sink)}
 .sl-nav{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;order:3;width:100%;padding:4px 0}
 .sl-nav::-webkit-scrollbar{display:none}
-@media(min-width:760px){.sl-nav{order:2;width:auto;padding:0}}
+@media(min-width:760px){.sl-nav{order:2;width:auto;padding:0;margin:0 auto}}
 .sl-navtab{border:0;cursor:pointer;background:transparent;padding:8px 16px;border-radius:9999px;font-size:13px;font-weight:500;white-space:nowrap;color:#4B5563;transition:all .18s ease}
 .sl-navtab:hover{background:#ECEEF2}
 .sl-navtab.on{background:var(--sink);color:#fff}
@@ -20,7 +17,6 @@
 .sl-icobtn:hover{background:#F9FAFB}
 .sl-icobtn svg{width:18px;height:18px}
 .sl-icobtn .sl-notifdot{position:absolute;top:8px;right:10px;width:8px;height:8px;border-radius:50%;background:var(--sorange);box-shadow:0 0 0 2px #fff}
-.sl-ava-top{width:40px;height:40px;border-radius:9999px;background:linear-gradient(135deg,var(--spurple),var(--sink));color:#fff;font-weight:600;font-size:12px;display:grid;place-items:center;box-shadow:0 0 0 2px #fff}
 /* hero */
 .sl-hero{display:flex;flex-direction:column;gap:12px;margin:22px 0 18px}
 @media(min-width:640px){.sl-hero{flex-direction:row;align-items:center;justify-content:space-between}}
@@ -131,14 +127,15 @@
 .sl-bars .lbl{font-size:10px;color:var(--smuted);margin-bottom:5px}
 .sl-bars .bar{width:100%;border-radius:14px 14px 0 0;background:var(--sink)}
 .sl-bars .bar.pur{background:var(--spurple);position:relative;display:flex;justify-content:center}
-.sl-bars .bar.pur .fpill{position:absolute;top:-11px;background:#7C5DFF;color:#fff;font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;box-shadow:0 0 0 3px #F5F6F8;white-space:nowrap}
+.sl-bars .bar.pur .fpill{position:absolute;top:4px;background:#7C5DFF;color:#fff;font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;box-shadow:0 0 0 3px #F5F6F8;white-space:nowrap}
 .sl-bars .bar.hat{background:repeating-linear-gradient(-45deg,#F7F8FA,#F7F8FA 5px,#EFF1F5 5px,#EFF1F5 10px);border:1px solid #ECEEF2;border-bottom:0}
 /* arc gauge */
 .sl-gaugewrap{display:flex;flex-direction:column;align-items:center;justify-content:center;margin:8px 0;position:relative}
 .sl-gaugewrap svg{width:100%;max-width:230px;overflow:visible}
 .sl-gaugecenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top:20px}
-.sl-gaugecenter .n{font-size:32px;font-weight:500;letter-spacing:-.03em;color:var(--sink);line-height:1}
-.sl-gaugecenter .n .cur{color:var(--ssubtle);font-weight:400}
+.sl-gaugecenter .n{font-size:32px;letter-spacing:-.03em;color:var(--sink);line-height:1}
+.sl-gaugecenter .n b{font-weight:600}
+.sl-gaugecenter .n .den{font-size:19px;color:var(--ssubtle);font-weight:400;vertical-align:6px}
 .sl-gaugecenter .t{font-size:12px;color:var(--smuted);margin-top:6px}
 .sl-dots{display:flex;align-items:center;justify-content:center;gap:16px;font-size:11px;font-weight:500;color:#4B5563;margin-top:8px;flex-wrap:wrap}
 .sl-dots span{display:inline-flex;align-items:center;gap:6px}

@@ -76,7 +76,7 @@ function slGauge(onTime, mid, off) {
 }
 const ICO = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-  gear: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>',
+  gear: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
   bell: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
@@ -160,12 +160,10 @@ function slChrome(body) {
   const unread = pending && !SL_SEEN;
   return `<div class="sl-root" onclick="A.slMenuClose()">
     <div class="sl-brand">
-      <div class="sl-logo"><div class="sl-logotile"><svg width="26" height="16" viewBox="0 0 26 16" fill="none"><path d="M8.5 13C5.46243 13 3 10.5376 3 7.5C3 4.46243 5.46243 2 8.5 2C10.95 2 12.1 3.7 13.15 5.4C14.15 7.02 15.1 8.5 17.5 8.5" stroke="#0A0B0E" stroke-width="3.2" stroke-linecap="round"/><path d="M17.5 3C20.5376 3 23 5.46243 23 8.5C23 11.5376 20.5376 14 17.5 14C15.05 14 13.9 12.3 12.85 10.6C11.85 8.98 10.9 7.5 8.5 7.5" stroke="#0A0B0E" stroke-width="3.2" stroke-linecap="round"/></svg></div><span class="sl-logoname">ShiftLoop</span></div>
       <nav class="sl-nav">${SL_TABS.map(([id, l]) => `<button class="sl-navtab ${VIEW.sub === id ? 'on' : ''}" onclick="A.slGo('${id}')">${l}</button>`).join('')}</nav>
       <div class="sl-utils">
         <button class="sl-icobtn" title="Payroll & attendance rules" onclick="A.slRules()">${ICO.gear}</button>
         <button class="sl-icobtn" title="Notifications" onclick="event.stopPropagation();A.slBell()">${ICO.bell}${unread ? '<span class="sl-notifdot"></span>' : ''}</button>
-        <div class="sl-ava-top">AD</div>
         ${SL_MENU === 'bell' ? slBellPop() : ''}
       </div>
     </div>
@@ -247,7 +245,7 @@ function slViewDashboard() {
         <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
           <div class="sl-ch"><h2>Attendance today</h2><button class="sl-link" style="font-size:11px" onclick="A.slGo('attendance')">Live log &rarr;</button></div>
           <div class="sl-gaugewrap">${slGauge(presentCount, lateOrEarly, offAll)}
-            <div class="sl-gaugecenter"><div class="n tnum"><span class="cur">${presentCount + lateOrEarly}</span>/${list.filter(e => e.status === 'active').length}</div><div class="t">Clocked in today</div></div></div>
+            <div class="sl-gaugecenter"><div class="n tnum"><b>${presentCount + lateOrEarly}</b><span class="den">/${list.filter(e => e.status === 'active').length}</span></div><div class="t">Clocked in today</div></div></div>
           <div class="sl-dots"><span><i style="background:#F04422"></i>On-time (${presentCount})</span><span><i style="background:#F7C631"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6D4AFF"></i>Leave/Off (${offAll})</span></div>
         </div>
       </div>

@@ -16,11 +16,12 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   /* ---------- chrome & dashboard ---------- */
   console.log('— Chrome —');
   ok(await page.locator('.sl-root').count() === 1, 'sl-root shell');
-  ok(await page.locator('.sl-logo .sl-logotile svg').count() === 1, 'logo tile svg');
-  ok((await page.locator('.sl-logoname').textContent()) === 'ShiftLoop', 'ShiftLoop wordmark');
+  ok(await page.locator('.sl-logo, .sl-logoname').count() === 0, 'logo block removed');
+  ok(await page.locator('.sl-ava-top').count() === 0, 'avatar circle removed');
   ok(await page.locator('.sl-nav .sl-navtab').count() === 6, '6 nav pills');
   ok(await page.locator('.sl-navtab.on').textContent() === 'Dashboard', 'dashboard active');
   ok(await page.locator('.sl-utils .sl-icobtn').count() === 2, 'gear + bell chrome');
+  ok(await page.locator('.sl-utils .sl-icobtn svg circle[cx="12"][cy="12"][r="3"]').count() === 1, 'settings = proper cog gear icon');
   ok(await page.locator('.sl-hero h1').textContent().then(t => /Good (morning|afternoon|evening), Manager/.test(t)), 'hero greeting');
   ok((await page.locator('.sl-ctab span').textContent()) === 'New payout', 'hero black CTA');
   ok(await page.locator('.sl-subbar .sl-ddbtn').count() === 2, 'dept + month dropdowns');
