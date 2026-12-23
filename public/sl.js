@@ -91,8 +91,8 @@ function slHeader(title, sub) {
   return `
   <div class="head"><h1 style="font-size:30px;letter-spacing:-1px">${title}</h1><span class="sub">${sub}</span>
     <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-      <button class="circ" title="Attendance & payroll rules" onclick="A.slRules()"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
-      <button class="circ" title="Recent activity" style="${(ST.sl.leave || []).some(l => l.status === 'Pending') ? 'position:relative' : ''}" onclick="A.slBell()"><svg class="i" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>${(ST.sl.leave || []).some(l => l.status === 'Pending') ? '<b class="sl-dot"></b>' : ''}</button>
+      <button class="sl-circ" title="Attendance & payroll rules" onclick="A.slRules()"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+      <button class="sl-circ" title="Recent activity" onclick="A.slBell()"><svg class="i" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>${(ST.sl.leave || []).some(l => l.status === 'Pending') ? '<b class="sl-dot"></b>' : ''}</button>
       <button class="btn" style="background:#0a0b0e" onclick="${fn}">${cta}</button></div></div>
   <div class="sl-tabs">${SL_TABS.map(([id, l]) => `<button class="${VIEW.sub === id ? 'on' : ''}" onclick="A.slGo('${id}')">${l}</button>`).join('')}</div>
   <div class="sl-toolbar"><div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
@@ -101,8 +101,8 @@ function slHeader(title, sub) {
     ${VIEW.sub === 'payroll' || VIEW.sub === 'attendance' ? `<button class="sl-pillbtn" onclick="A.slCSV()">⬇ Export CSV</button>` : ''}
   </div>
   <div style="display:flex;gap:7px;align-items:center">
-    <input class="sl-search" placeholder="Search staff or role…" value="${esc(SLQ)}" oninput="A.slSearch(this.value)">
-    <button class="circ" title="Reset" onclick="A.slReset()"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg></button></div></div>`;
+    <div class="sl-searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="sl-search" placeholder="Search staff or role…" value="${esc(SLQ)}" oninput="A.slSearch(this.value)"></div>
+    <button class="sl-circ" title="Reset filters" onclick="A.slReset()"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg></button></div></div>`;
 }
 function slShell(body) { return shell('Staff', ADMIN_TABS, `<div class="slwrap">${slHeader(...slTitle())}${body}</div>`, true); }
 function slTitle() {
@@ -388,7 +388,7 @@ Object.assign(window.A, {
     modal(`<h3>Edit shift & custom time</h3>
     <div class="field"><label>Employee</label><select id="sse-emp" onchange="A.slEditShift(this.value,document.getElementById('sse-date').value)">${emps.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.fullName)}</option>`).join('')}</select></div>
     <div class="field"><label>Day</label><input id="sse-date" type="date" value="${d}" onchange="A.slEditShift(document.getElementById('sse-emp').value,this.value)"></div>
-    <div class="field"><label>Quick presets</label><div class="dtyp">${presets.map(p => `<button class="${sh.preset === p.id ? 'on' : ''}" onclick="A.slSetPreset('${p.id}')">${p.name}</button>`).join('')}</div></div>
+    <div class="field"><label>Quick presets</label><div class="sl-presets">${ST.sl.presets.map(p => `<button type="button" class="sl-pchip ${sh.preset === p.id ? 'on' : ''}" data-tok="${p.token}" data-p="${p.id}" onclick="A.slSetPreset('${p.id}')">${p.name}</button>`).join('')}</div></div>
     <div class="field"><label>Custom time</label><div style="display:flex;gap:6px">
       <input id="sse-start" type="time" value="${sh.start || '09:00'}" style="flex:1" oninput="A.slShiftPreview()">
       <input id="sse-end" type="time" value="${sh.end || '17:00'}" style="flex:1" oninput="A.slShiftPreview()">
@@ -404,7 +404,7 @@ Object.assign(window.A, {
   },
   slSetPreset(pid) { const p = (ST.sl.presets || []).find(x => x.id === pid);
     $('#sse-start').value = p.start || '09:00'; $('#sse-end').value = p.end || '17:00'; $('#sse-break').value = p.breakMin || 0;
-    $$('#modal-root .dtyp button').forEach(b => b.classList.remove('on'));
+    $$('#modal-root .sl-pchip').forEach(b => b.classList.toggle('on', b.dataset.p === pid));
     window._slPresetSel = pid; A.slShiftPreview(); },
   async slSaveShift() {
     const employeeId = $('#sse-emp').value, date = $('#sse-date').value;
@@ -436,7 +436,7 @@ Object.assign(window.A, {
     } catch (e) { toast('⚠ ' + e.message); } },
   slLogPunch() { const emps = slFilt((ST.sl.employees || []).filter(e => e.status === 'active'));
     modal(`<h3>Log punch</h3><div class="field"><label>Employee</label><select id="slp-emp">${emps.map(e => `<option value="${e.id}">${esc(e.fullName)}</option>`).join('')}</select></div>
-    <div class="field"><label>Action</label><div class="dtyp"><button class="on" id="slp-in">Clock in</button><button id="slp-out">Clock out</button></div></div>
+    <div class="field"><label>Action</label><div class="dtyp"><button class="on" id="slp-in" onclick="this.classList.add('on');document.getElementById('slp-out').classList.remove('on')">Clock in</button><button id="slp-out" onclick="this.classList.add('on');document.getElementById('slp-in').classList.remove('on')">Clock out</button></div></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.slLogPunchGo()">Log →</button></div>`); },
   async slLogPunchGo() { const type = $('#slp-out').classList.contains('on') ? 'out' : 'in';
     await A.slPunch($('#slp-emp').value, type); closeModalFn(); },
