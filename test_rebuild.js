@@ -28,7 +28,9 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-search').count() === 1, 'search box');
 
   console.log('— Dashboard —');
-  ok(await page.locator('.sl-stackcard .sl-purpleedge').count() === 1, 'stackcard w/ purple edge');
+  ok(await page.locator('.sl-stackcard .sl-logotile2 svg').count() === 1, 'stackcard identity tile w/ restaurant logo mark');
+  ok((await page.locator('.sl-maincard .brand').textContent()).length > 0, 'restaurant name on card');
+  ok((await page.locator('.sl-maincard .per').textContent()).includes('2026'), 'date under name');
   ok(await page.locator('.sl-netrow').count() === 1, 'net payroll row');
   ok(await page.locator('.sl-accbtn').count() === 2, 'payroll breakdown + departments accordions');
   const netTxt = await page.locator('.sl-netrow .v').textContent();
@@ -37,11 +39,12 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-bars .bar').count() === 3, '3 payroll bars');
   ok(await page.locator('.sl-bars .bar.pur').count() === 1, 'purple bonus bar');
   ok(await page.locator('.sl-bars .bar.hat').count() === 1, 'hatched deduction bar');
-  ok(await page.locator('.sl-gaugewrap svg').count() === 1, 'arc gauge svg');
-  ok((await page.locator('.sl-gaugecenter .t').textContent()).includes('Clocked in today'), 'gauge center label');
+  ok(await page.locator('.sl-attviz svg').count() === 1, 'fresh arc gauge svg (slAttArc, viewBox 264x172)');
+  ok((await page.locator('.sl-attviz svg').getAttribute('viewBox')) === '0 0 264 172', 'gauge rebuilt from scratch — new geometry');
+  ok((await page.locator('.sl-attmid .t').textContent()).includes('Clocked in today'), 'gauge center label');
   ok(await page.locator('.sl-trend').count() === 2, 'two trend cards');
   ok(await page.locator('.sl-grad .sl-trend').count() === 1, 'purple gradient bonus card');
-  ok(await page.locator('.sl-dots span i').count() >= 3, 'gauge legend dots');
+  ok(await page.locator('.sl-attlegend span i').count() === 3, 'legend dots (3 segments)');
   const clockBtns = await page.locator('.sl-table .sl-pill.sl-b, .sl-table .sl-pill.sl-p').count();
   console.log('    clock in/out buttons visible: ' + clockBtns);
   ok(clockBtns >= 0, 'arrival table rendered');
@@ -57,7 +60,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-ddmenu.open button').count() === 4, 'dept menu 4 options');
   await page.locator('.sl-ddmenu.open button').nth(1).click(); await page.waitForTimeout(400); // Kitchen
   ok((await page.locator('.sl-ddbtn').first().textContent()).includes('Kitchen'), 'dept filter → Kitchen');
-  ok(await page.locator('.sl-stackcard .cnt').textContent().then(t => /••••\d/.test(t)), 'stackcard count updates');
+  ok((await page.locator('.sl-maincard .val').textContent()).includes('Staff'), 'roster count updates on card');
   await page.locator('.sl-ddbtn').first().click(); await page.waitForTimeout(200);
   await page.locator('.sl-ddmenu.open button').first().click(); await page.waitForTimeout(300); // back to All
 

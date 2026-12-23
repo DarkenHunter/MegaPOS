@@ -3,6 +3,19 @@
   background:var(--sbg);border-radius:24px;padding:18px 18px 20px;margin-top:14px;box-shadow:0 30px 70px -30px rgba(10,11,14,.14),0 0 0 1px rgba(255,255,255,.65) inset}
 .sl-root,.sl-root *{box-sizing:border-box}
 .sl-root button{font-family:inherit}
+/* --- fresh build: attendance card + identity tile (old gauge/purple-edge CSS deleted) --- */
+.sl-logotile2{width:54px;flex-shrink:0;display:grid;place-items:center;background:linear-gradient(180deg,#7A58FF 0%,#5B38F5 100%)}
+.sl-logotile2 img{width:36px;height:36px;object-fit:contain;border-radius:9px;background:rgba(255,255,255,.14);padding:3px}
+.sl-attviz{position:relative;display:flex;justify-content:center;margin:12px 0 4px}
+.sl-attviz svg{width:100%;max-width:266px;overflow:visible}
+.sl-attmid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top:26px}
+.sl-attmid .n{font-size:34px;letter-spacing:-.03em;color:var(--sink);line-height:1}
+.sl-attmid .n b{font-weight:600}
+.sl-attmid .n .den{font-size:20px;color:var(--ssubtle);font-weight:400;vertical-align:7px}
+.sl-attmid .t{font-size:12.5px;color:var(--smuted);margin-top:7px}
+.sl-attlegend{display:flex;align-items:center;justify-content:center;gap:16px;font-size:11px;font-weight:500;color:#4B5563;margin-top:8px;flex-wrap:wrap}
+.sl-attlegend span{display:inline-flex;align-items:center;gap:6px}
+.sl-attlegend i{width:10px;height:10px;border-radius:50%;display:inline-block}
 /* header */
 .sl-brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 @media(min-width:760px){.sl-brand{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.sl-nav{grid-column:2;grid-row:1}.sl-utils{grid-column:3;grid-row:1;justify-self:end}}
@@ -88,11 +101,6 @@
 @media(min-width:760px){.sl-row2{grid-template-columns:1fr 1fr}}
 /* my team card */
 .sl-stackcard{position:relative;border-radius:20px;overflow:hidden;border:1px solid var(--sborder);background:#fff;margin-bottom:20px;height:168px;display:flex;box-shadow:0 1px 3px rgba(10,11,14,.05)}
-.sl-purpleedge{width:54px;flex-shrink:0;padding:12px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;background:linear-gradient(180deg,#7A58FF 0%,#5B38F5 100%)}
-.sl-purpleedge .dots{display:flex;align-items:center;margin-left:-6px}
-.sl-purpleedge .dots span{width:16px;height:16px;border-radius:50%;background:rgba(255,255,255,.95);border:2px solid rgba(122,88,255,1)}
-.sl-purpleedge .dots span+span{margin-left:-6px;background:rgba(255,255,255,.55)}
-.sl-purpleedge .cnt{font-size:10px;font-weight:500;opacity:.9;letter-spacing:.1em}
 .sl-maincard{flex:1;padding:16px;display:flex;flex-direction:column;justify-content:space-between;position:relative;background:linear-gradient(135deg,#fff 0%,#F7F8FA 100%)}
 .sl-maincard .top{display:flex;align-items:flex-start;justify-content:space-between}
 .sl-maincard .brand{font-weight:700;font-style:italic;letter-spacing:-.02em;font-size:15px;color:var(--sink)}
@@ -130,17 +138,6 @@
 .sl-bars .bar.pur{background:var(--spurple);position:relative;display:flex;justify-content:center}
 .sl-bars .bar.pur .fpill{position:absolute;top:4px;background:#7C5DFF;color:#fff;font-size:10px;font-weight:600;padding:2px 8px;border-radius:9999px;box-shadow:0 0 0 3px #F5F6F8;white-space:nowrap}
 .sl-bars .bar.hat{background:repeating-linear-gradient(-45deg,#F7F8FA,#F7F8FA 5px,#EFF1F5 5px,#EFF1F5 10px);border:1px solid #ECEEF2;border-bottom:0}
-/* arc gauge */
-.sl-gaugewrap{display:flex;flex-direction:column;align-items:center;justify-content:center;margin:12px 0 6px;position:relative}
-.sl-gaugewrap svg{width:100%;max-width:262px;overflow:visible}
-.sl-gaugecenter{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top:26px}
-.sl-gaugecenter .n{font-size:34px;letter-spacing:-.03em;color:var(--sink);line-height:1}
-.sl-gaugecenter .n b{font-weight:600}
-.sl-gaugecenter .n .den{font-size:20px;color:var(--ssubtle);font-weight:400;vertical-align:7px}
-.sl-gaugecenter .t{font-size:12.5px;color:var(--smuted);margin-top:7px}
-.sl-dots{display:flex;align-items:center;justify-content:center;gap:16px;font-size:11px;font-weight:500;color:#4B5563;margin-top:8px;flex-wrap:wrap}
-.sl-dots span{display:inline-flex;align-items:center;gap:6px}
-.sl-dots i{width:10px;height:10px;border-radius:50%;display:inline-block}
 /* trend cards */
 .sl-trend{display:grid;grid-template-columns:5fr 7fr;gap:8px;align-items:end;flex:1}
 .sl-trend .amt{font-size:28px;font-weight:500;letter-spacing:-.03em;line-height:1.1;color:var(--sink)}

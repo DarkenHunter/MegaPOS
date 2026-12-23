@@ -61,19 +61,21 @@ function slSpline(vals, stroke, dotFill, txt) {
   const dot = `<circle cx="${mid[0]}" cy="${mid[1]}" r="4.5" fill="${dotFill}" stroke="${stroke}" stroke-width="2.5"/>`;
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:90px;display:block">${txt || ''}<path d="${d}" fill="none" stroke="${stroke}" stroke-width="2.5" stroke-linecap="round"/>${dot}</svg>`;
 }
-function slGauge(onTime, mid, off) {
-  const total = Math.max(1, onTime + mid + off);
-  const seg = (a, b, color) => {
-    if (b - a < 0.004) return '';
-    const pt = f => { const th = Math.PI * (1 + f); return `${(130 + 100 * Math.cos(th)).toFixed(1)} ${(150 + 100 * Math.sin(th)).toFixed(1)}`; };
-    const pad = 0.012;
-    return `<path d="M ${pt(a + pad)} A 100 100 0 0 1 ${pt(b - pad)}" fill="none" stroke="${color}" stroke-width="16" stroke-linecap="round"/>`;
-  };
-  const f1 = onTime / total, f2 = f1 + mid / total;
-  return `<svg viewBox="0 0 260 170">
-    <path d="M 30 150 A 100 100 0 0 1 230 150" fill="none" stroke="#F1F2F5" stroke-width="16" stroke-linecap="round"/>
-    ${seg(0, f1, '#F04422')}${seg(f1, f2, '#F7C631')}${seg(f2, 1, '#6D4AFF')}</svg>`;
+/* --- fresh build: attendance half-donut (recreated from scratch, old slGauge deleted) --- */
+function slAttArc(onTime, late, off) {
+  const total = Math.max(1, onTime + late + off);
+  const CX = 132, CY = 152, R = 100, W = 17, PAD = 0.013;
+  const P = f => { const th = Math.PI * (1 + f); return `${(CX + R * Math.cos(th)).toFixed(1)} ${(CY + R * Math.sin(th)).toFixed(1)}`; };
+  const arc = (a, b, color) => b - a < 0.004 ? '' :
+    `<path d="M ${P(a + PAD)} A ${R} ${R} 0 0 1 ${P(b - PAD)}" fill="none" stroke="${color}" stroke-width="${W}" stroke-linecap="round"/>`;
+  const f1 = onTime / total, f2 = f1 + late / total;
+  const track = `<path d="M ${P(0)} A ${R} ${R} 0 0 1 ${P(1)}" fill="none" stroke="#F1F2F5" stroke-width="${W}" stroke-linecap="round"/>`;
+  return `<svg viewBox="0 0 264 172">${track}${arc(0, f1, '#F04422')}${arc(f1, f2, '#F7C631')}${arc(f2, 1, '#6D4AFF')}</svg>`;
 }
+/* --- fresh build: restaurant identity tile (logo w/ graceful brand-mark fallback) --- */
+const slRestLogo = () => ST.settings.logo
+  ? `<img src="${esc(ST.settings.logo)}" alt="logo">`
+  : `<svg width="30" height="18" viewBox="0 0 30 18" fill="none"><circle cx="9" cy="9" r="6.5" stroke="#FFFFFF" stroke-width="3"/><circle cx="21" cy="9" r="6.5" stroke="rgba(255,255,255,.55)" stroke-width="3"/></svg>`;
 const ICO = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   gear: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -206,9 +208,9 @@ function slViewDashboard() {
       <div>
         <div class="sl-ch"><h2>My team</h2><button class="sl-pill sl-g" style="padding:6px 13px;font-size:12px;display:inline-flex;align-items:center;gap:5px" onclick="A.slEditEmp()">${ICO.plus} Add staff</button></div>
         <div class="sl-stackcard">
-          <div class="sl-purpleedge"><div class="dots"><span></span><span></span></div><div class="cnt">••••${list.filter(e => e.status === 'active').length}</div></div>
+          <div class="sl-logotile2">${slRestLogo()}</div>
           <div class="sl-maincard">
-            <div class="top"><div><div class="brand">${esc((ST.settings.name || 'MEGAPOS').toUpperCase())}</div><div class="per">${slMonthLbl(SLDASH)}</div></div>${ICO.wifi}</div>
+            <div class="top"><div><div class="brand">${esc((ST.settings.name || 'Restaurant').toUpperCase())}</div><div class="per">${slMonthLbl(SLDASH)}</div></div>${ICO.wifi}</div>
             <div class="bot"><div><div class="lbl">Active Roster</div><div class="val">••• ${list.filter(e => e.status === 'active').length} Staff</div></div><span class="in tnum">${presentCount + lateOrEarly} In</span></div>
           </div>
         </div>
@@ -242,11 +244,12 @@ function slViewDashboard() {
             </div>
           </div>
         </div>
-        <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
+        <div class="sl-bento sl-p5 sl-attcard" style="display:flex;flex-direction:column;justify-content:space-between">
           <div class="sl-ch"><h2>Attendance today</h2><button class="sl-link" style="font-size:11px" onclick="A.slGo('attendance')">Live log &rarr;</button></div>
-          <div class="sl-gaugewrap">${slGauge(presentCount, lateOrEarly, offAll)}
-            <div class="sl-gaugecenter"><div class="n tnum"><b>${presentCount + lateOrEarly}</b><span class="den">/${list.filter(e => e.status === 'active').length}</span></div><div class="t">Clocked in today</div></div></div>
-          <div class="sl-dots"><span><i style="background:#F04422"></i>On-time (${presentCount})</span><span><i style="background:#F7C631"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6D4AFF"></i>Leave/Off (${offAll})</span></div>
+          <div class="sl-attviz">${slAttArc(presentCount, lateOrEarly, offAll)}
+            <div class="sl-attmid"><div class="n tnum"><b>${presentCount + lateOrEarly}</b><span class="den">/${list.filter(e => e.status === 'active').length}</span></div><div class="t">Clocked in today</div></div>
+          </div>
+          <div class="sl-attlegend"><span><i style="background:#F04422"></i>On-time (${presentCount})</span><span><i style="background:#F7C631"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6D4AFF"></i>Leave/Off (${offAll})</span></div>
         </div>
       </div>
       <div class="sl-row2">
