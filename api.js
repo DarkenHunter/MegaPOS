@@ -88,80 +88,303 @@ async function handle(req, res) {
         return { code: 400, body: { error: 'Unknown op' } };
       });
     }
-    /* ---------- staff ---------- */
-    if (p === '/api/staff' && m === 'POST') {
-      return run(db => {
-        if (!db.staff) core.migrateMenu(db);
-        const st = { id: core.uid('s_'), name: String(body.name || '').trim().slice(0, 60), role: String(body.role || '').trim().slice(0, 40),
-          phone: String(body.phone || '').trim().slice(0, 20), salary: Math.max(0, Math.round(+body.salary || 0)),
-          join: body.join || core.dayKey() };
-        if (!st.name) return { code: 400, body: { error: 'Name required' } };
-        db.staff.push(st);
-        db.schedule[st.id] = Array(7).fill('Off');
-        return { code: 200, body: st };
-      });
+    /* ---------- ShiftLoop staff module ---------- */
+    const slDb = async () => { const db = await store.read(); core.slEnsurePayroll(db, core.monthKey()); return db; };
+    const todayStr = () => core.dayKey();
+
+    if (p === '/api/staff/dashboard' && m === 'GET') {
+      const db = await slDb();
+      const period = /^\d{4}-\d{2}$/.test(url.searchParams.get('period') || '') ? url.searchParams.get('period') : core.monthKey();
+      const day = todayStr();
+      const emps = db.slEmployees.filter(e => e.status === 'active');
+      const rows = db.slPayroll.filter(r => r.period === period);
+      const tot = f => rows.reduce((t, r) => t + (r[f] || 0), 0);
+      const attToday = db.slAttendance.filter(a => a.workDate === day);
+      const leave = db.slLeave.filter(l => l.status === 'Pending').length;
+      const onTime = attToday.filter(a => a.status === 'Present').length;
+      const lateE = attToday.filter(a => a.status === 'Late').length;
+      const earlyE = attToday.filter(a => a.status === 'Early Leave').length;
+      const offCount = emps.length - onTime - lateE - earlyE;
+      const punches = emps.map(e => { const a = attToday.find(x => x.employeeId === e.id);
+        return { id: e.id, name: e.fullName, role: e.roleTitle, dept: e.department,
+          in: a ? a.clockIn : null, out: a ? a.clockOut : null, status: a ? a.status : null }; });
+      const trend = []; const trendBonus = [];
+      for (let b = 5; b >= 0; b--) { const [y, mm] = period.split('-').map(Number);
+        const dt = new Date(y, mm - 1 - b, 1); const per = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+        const rr = db.slPayroll.filter(r => r.period === per);
+        trend.push(Math.round(rr.reduce((t, r) => t + r.basePay, 0)));
+        trendBonus.push(Math.round(rr.reduce((t, r) => t + (r.bonusTotal || 0) + (r.tipsTotal || 0) + (r.otPay || 0), 0))); }
+      return json(res, 200, { period, totalStaff: emps.length, activeCount: emps.length,
+        clockedIn: attToday.filter(a => a.clockIn && !a.clockOut).length,
+        netPayroll: rows.reduce((t, r) => t + r.netPay, 0),
+        base: tot('basePay'), bonusOT: tot('bonusTotal') + tot('tipsTotal') + tot('otPay'),
+        deductions: tot('penaltyTotal') + tot('advanceTotal') + tot('unpaidDed'),
+        att: { onTime, late: lateE, early: earlyE, off: Math.max(0, offCount) }, pendingLeave: leave,
+        trend, trendBonus, punches, depts: ['Kitchen', 'Service', 'Delivery'].map(d => ({ dept: d, n: emps.filter(e => e.department === d).length,
+          base: rows.filter(r => { const e = db.slEmployees.find(x => x.id === r.employeeId); return e && e.department === d; }).reduce((t, r) => t + r.netPay, 0) })) });
     }
-    if ((mt = p.match(/^\/api\/staff\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
+
+    if (p === '/api/staff/schedule' && m === 'GET') {
+      const db = await slDb();
+      const week = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('week') || '') ? url.searchParams.get('week') : core.dayKey();
+      const d0 = new Date(week + 'T12:00:00Z'); const dow = (d0.getUTCDay() + 6) % 7;
+      const mon = new Date(d0.getTime() - dow * 86400000);
+      const days = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() + i * 86400000).toISOString().slice(0, 10));
+      const shifts = db.slShifts.filter(x => days.includes(x.date));
+      return json(res, 200, { weekStart: days[0], days, shifts });
+    }
+
+    if (p === '/api/staff/schedule/cell' && m === 'POST') {
       return run(db => {
-        const st = (db.staff || []).find(x => x.id === mt[1]);
-        if (!st) return { code: 404, body: { error: 'No staff' } };
-        if (m === 'PATCH') {
-          ['name', 'role', 'phone'].forEach(k => { if (k in body) st[k] = String(body[k]).trim().slice(0, 60); });
-          if ('salary' in body) st.salary = Math.max(0, Math.round(+body.salary || 0));
-          if ('join' in body) st.join = body.join || st.join;
-          return { code: 200, body: st };
+        const { employeeId, date, preset, start, end, breakMin, label } = body;
+        if (!db.slEmployees.find(e => e.id === employeeId)) return { code: 404, body: { error: 'No employee' } };
+        let sh = db.slShifts.find(x => x.employeeId === employeeId && x.date === date);
+        if (preset) { const pr = db.slPresets.find(x => x.id === preset); if (!pr) return { code: 400, body: { error: 'No preset' } };
+          if (!sh) { sh = { id: core.uid('sh_'), employeeId, date }; db.slShifts.push(sh); }
+          Object.assign(sh, { preset: pr.id, start: pr.start, end: pr.end, breakMin: pr.breakMin, label: null, hours: core.calcShiftHours(pr.start, pr.end, pr.breakMin) });
+        } else {
+          if (!start || !end) return { code: 400, body: { error: 'Start & end required' } };
+          if (!sh) { sh = { id: core.uid('sh_'), employeeId, date }; db.slShifts.push(sh); }
+          Object.assign(sh, { preset: null, start, end, breakMin: Math.max(0, Math.round(+breakMin || 0)), label: label || null,
+            hours: core.calcShiftHours(start, end, Math.max(0, Math.round(+breakMin || 0))) });
         }
-        db.staff = db.staff.filter(x => x.id !== st.id);
-        db.staffLogs = (db.staffLogs || []).filter(l => l.staffId !== st.id);
-        db.salaries = (db.salaries || []).filter(x => x.staffId !== st.id);
-        delete db.schedule[st.id];
-        return { code: 200, body: { ok: 1 } };
+        core.slAudit(db, 'schedule', `Shift updated: ${date}`);
+        return { code: 200, body: sh };
       });
     }
-    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/attend$/)) && m === 'POST') {
+
+    if (p === '/api/staff/schedule/copy-week' && m === 'POST') {
       return run(db => {
-        const st = (db.staff || []).find(x => x.id === mt[1]);
-        if (!st) return { code: 404, body: { error: 'No staff' } };
-        const date = String(body.date || core.dayKey());
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { code: 400, body: { error: 'Bad date' } };
-        if (!db.staffLogs) db.staffLogs = [];
-        db.staffLogs = db.staffLogs.filter(l => !(l.staffId === st.id && l.date === date));
-        if (body.type && body.type !== 'clear') {
-          if (!['present', 'paidleave', 'leave', 'early', 'absent'].includes(body.type)) return { code: 400, body: { error: 'Bad type' } };
-          db.staffLogs.push({ id: core.uid('l_'), staffId: st.id, date, type: body.type });
+        const week = body.weekStart;
+        const d0 = new Date(week + 'T12:00:00Z'); const dow = (d0.getUTCDay() + 6) % 7;
+        const mon = new Date(d0.getTime() - dow * 86400000);
+        const prev = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() - 86400000 + i * 86400000).toISOString().slice(0, 10));
+        const days = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() + i * 86400000).toISOString().slice(0, 10));
+        const src = db.slShifts.filter(x => prev.includes(x.date));
+        db.slShifts = db.slShifts.filter(x => !days.includes(x.date));
+        src.forEach(x => db.slShifts.push({ ...x, id: core.uid('sh_'), date: days[prev.indexOf(x.date)] }));
+        core.slAudit(db, 'schedule', `Roster copied from ${prev[0]} to ${days[0]}`);
+        return { code: 200, body: { ok: 1, copied: src.length } };
+      });
+    }
+
+    if (p === '/api/staff/presets' && (m === 'GET' || m === 'PUT')) {
+      if (m === 'GET') { const db = await slDb(); return json(res, 200, db.slPresets); }
+      return run(db => {
+        if (!Array.isArray(body.presets)) return { code: 400, body: { error: 'presets[] required' } };
+        body.presets.forEach(np => { const pr = db.slPresets.find(x => x.id === np.id); if (!pr) return;
+          pr.start = np.start || null; pr.end = np.end || null; pr.breakMin = Math.max(0, Math.round(+np.breakMin || 0)); });
+        db.slShifts.filter(x => x.preset).forEach(x => { const pr = db.slPresets.find(p => p.id === x.preset);
+          x.start = pr.start; x.end = pr.end; x.breakMin = pr.breakMin; x.hours = core.calcShiftHours(pr.start, pr.end, pr.breakMin); });
+        core.slAudit(db, 'presets', 'Shift presets updated');
+        return { code: 200, body: db.slPresets };
+      });
+    }
+
+    if (p === '/api/staff/attendance' && m === 'GET') {
+      const db = await slDb();
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('date') || '') ? url.searchParams.get('date') : todayStr();
+      const day = todayStr();
+      const rows = db.slEmployees.filter(e => e.status === 'active').map(e => {
+        const sh = db.slShifts.find(x => x.employeeId === e.id && x.date === date) || null;
+        const lv = db.slLeave.find(l => l.employeeId === e.id && l.status === 'Approved' && date >= l.fromDate && date <= l.toDate);
+        let log = db.slAttendance.find(a => a.employeeId === e.id && a.workDate === date) || null;
+        let display = log ? log.status : lv ? 'On Leave' : (date < day ? 'Absent' : (sh && sh.preset === 'off' ? 'Off' : '—'));
+        if (log) log = { ...log };
+        return { employee: { id: e.id, name: e.fullName, role: e.roleTitle, dept: e.department },
+          shift: sh, log, status: display };
+      });
+      const c = {}; rows.forEach(r => c[r.status] = (c[r.status] || 0) + 1);
+      return json(res, 200, { date, rows, counts: c });
+    }
+
+    if (p === '/api/staff/attendance/punch' && m === 'POST') {
+      return run(db => {
+        const { employeeId, date, type } = body;
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : todayStr();
+        const e = db.slEmployees.find(x => x.id === employeeId);
+        if (!e) return { code: 404, body: { error: 'No employee' } };
+        const sh = db.slShifts.find(x => x.employeeId === employeeId && x.date === d);
+        let log = db.slAttendance.find(a => a.employeeId === employeeId && a.workDate === d);
+        const nowDhaka = new Intl.DateTimeFormat('en-GB', { timeZone: core.TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+        const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+        if (type === 'in') {
+          if (log && log.clockIn) return { code: 400, body: { error: 'Already clocked in' } };
+          if (!log) { log = { id: core.uid('al_'), employeeId, workDate: d, schedStart: sh ? sh.start : null, schedEnd: sh ? sh.end : null, breakMin: sh ? sh.breakMin : 0, minutesLate: 0, minutesEarly: 0, note: null, isManualEdit: false }; db.slAttendance.push(log); }
+          log.clockIn = nowDhaka;
+          const sched = sh && sh.start ? toMin(sh.start) : null;
+          if (sched != null) {
+            const [h, m] = nowDhaka.split(':').map(Number); const cur = h * 60 + m;
+            log.minutesLate = Math.max(0, cur - sched);
+            if (log.minutesLate > db.slRules.graceMinutes) { log.status = 'Late';
+              const per = d.slice(0, 7); core.slEnsurePayroll(db, per);
+              const rec = db.slPayroll.find(r => r.employeeId === employeeId && r.period === per);
+              if (rec) { db.slAdjustments.push({ id: core.uid('pa_'), payrollId: rec.id, category: 'penalty', amount: db.slRules.latePenaltyAmount, note: `Late arrival ${d} (+${log.minutesLate}m)`, at: Date.now() }); core.slRecalcPayroll(db, rec); }
+              core.slAudit(db, 'attendance', `${e.fullName} clocked in LATE ${log.minutesLate}m on ${d} — penalty ${db.slRules.latePenaltyAmount}৳`);
+            } else { log.status = 'Present'; core.slAudit(db, 'attendance', `${e.fullName} clocked in on time (${d})`); }
+          } else { log.status = 'Present'; }
+          return { code: 200, body: log };
         }
-        return { code: 200, body: { ok: 1 } };
+        if (type === 'out') {
+          if (!log || !log.clockIn) return { code: 400, body: { error: 'Not clocked in yet' } };
+          if (log.clockOut) return { code: 400, body: { error: 'Already clocked out' } };
+          log.clockOut = nowDhaka;
+          const sched = sh && sh.end ? toMin(sh.end) : null;
+          if (sched != null) {
+            const [h, m] = nowDhaka.split(':').map(Number); const cur = h * 60 + m;
+            log.minutesEarly = Math.max(0, sched - cur);
+            if (log.minutesEarly > 15) { log.status = 'Early Leave';
+              const per = d.slice(0, 7); core.slEnsurePayroll(db, per);
+              const rec = db.slPayroll.find(r => r.employeeId === employeeId && r.period === per);
+              if (rec) { db.slAdjustments.push({ id: core.uid('pa_'), payrollId: rec.id, category: 'penalty', amount: db.slRules.earlyPenaltyAmount, note: `Early leave ${d} (${log.minutesEarly}m early)`, at: Date.now() }); core.slRecalcPayroll(db, rec); }
+              core.slAudit(db, 'attendance', `${e.fullName} left EARLY ${log.minutesEarly}m on ${d} — penalty ${db.slRules.earlyPenaltyAmount}৳`);
+            } else { if (log.status !== 'Late') log.status = 'Present'; log.note = log.note || 'Shift completed'; }
+          }
+          return { code: 200, body: log };
+        }
+        return { code: 400, body: { error: 'type in|out' } };
       });
     }
-    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/schedule$/)) && m === 'PATCH') {
+
+    if ((mt = p.match(/^\/api\/staff\/attendance\/([\w-]+)$/)) && m === 'PATCH') {
       return run(db => {
-        const st = (db.staff || []).find(x => x.id === mt[1]);
-        if (!st) return { code: 404, body: { error: 'No staff' } };
-        if (!Array.isArray(body.week) || body.week.length !== 7) return { code: 400, body: { error: 'Need 7 days' } };
-        (db.schedule = db.schedule || {})[st.id] = body.week.map(v => String(v).trim().slice(0, 20) || 'Off');
-        return { code: 200, body: { ok: 1 } };
+        const log = db.slAttendance.find(a => a.id === mt[1]);
+        if (!log) return { code: 404, body: { error: 'No log' } };
+        if (!body.note || !String(body.note).trim()) return { code: 400, body: { error: 'Audit note required' } };
+        ['clockIn', 'clockOut'].forEach(k => { if (k in body) log[k] = /^\d{2}:\d{2}$/.test(body[k] || '') ? body[k] : (body[k] === '' ? null : log[k]); });
+        if ('breakMin' in body) log.breakMin = Math.max(0, Math.round(+body.breakMin || 0));
+        if (body.status && ['Present', 'Late', 'Early Leave', 'Absent', 'On Leave'].includes(body.status)) log.status = body.status;
+        log.isManualEdit = true;
+        const e = db.slEmployees.find(x => x.id === log.employeeId);
+        core.slAudit(db, 'attendance', `Punch fix for ${e ? e.fullName : log.employeeId} on ${log.workDate}: ${body.note}`);
+        return { code: 200, body: log };
       });
     }
-    if ((mt = p.match(/^\/api\/staff\/([\w-]+)\/pay$/)) && m === 'POST') {
+
+    if (p === '/api/staff/leave' && m === 'GET') {
+      const db = await slDb();
+      return json(res, 200, { rows: db.slLeave });
+    }
+    if (p === '/api/staff/leave' && m === 'POST') {
       return run(db => {
-        const st = (db.staff || []).find(x => x.id === mt[1]);
-        if (!st) return { code: 404, body: { error: 'No staff' } };
-        const month = /^\d{4}-\d{2}$/.test(body.month || '') ? body.month : core.monthKey();
-        if (!db.salaries) db.salaries = [];
-        db.salaries = db.salaries.filter(x => !(x.staffId === st.id && x.month === month));
-        const base = body.base === '' || body.base == null ? st.salary : Math.max(0, Math.round(+body.base || 0));
-        const bonus = Math.max(0, Math.round(+body.bonus || 0));
-        const penalty = Math.max(0, Math.round(+body.penalty || 0));
-        const rec = { id: core.uid('p_'), staffId: st.id, month, base, bonus, penalty,
-          total: Math.max(0, base + bonus - penalty), note: String(body.note || '').slice(0, 120), paidAt: Date.now() };
-        db.salaries.push(rec);
+        const e = db.slEmployees.find(x => x.id === body.employeeId);
+        if (!e) return { code: 404, body: { error: 'No employee' } };
+        if (!['Paid Leave', 'Sick Leave', 'Early Leave', 'Unpaid Leave'].includes(body.leaveType)) return { code: 400, body: { error: 'Bad type' } };
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(body.fromDate || '')) return { code: 400, body: { error: 'From date required' } };
+        const days = Math.max(0.25, Math.min(60, +body.days || 1));
+        const lv = { id: core.uid('lv_'), employeeId: e.id, leaveType: body.leaveType, fromDate: body.fromDate,
+          toDate: body.toDate || body.fromDate, days, isPaid: body.leaveType === 'Paid Leave' || body.leaveType === 'Sick Leave' ? body.isPaid !== false : false,
+          reason: String(body.reason || '').slice(0, 200), status: 'Pending', decidedAt: null };
+        db.slLeave.unshift(lv);
+        core.slAudit(db, 'leave', `${e.fullName} requested ${lv.leaveType} (${lv.days}d) from ${lv.fromDate}`);
+        return { code: 200, body: lv };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/leave\/([\w-]+)\/decide$/)) && m === 'PATCH') {
+      return run(db => {
+        const lv = db.slLeave.find(x => x.id === mt[1]);
+        if (!lv) return { code: 404, body: { error: 'No request' } };
+        if (lv.status !== 'Pending') return { code: 400, body: { error: 'Already decided' } };
+        lv.status = body.decision === 'Approved' ? 'Approved' : 'Rejected';
+        lv.decidedAt = Date.now();
+        const e = db.slEmployees.find(x => x.id === lv.employeeId);
+        if (lv.status === 'Approved') { const per = lv.fromDate.slice(0, 7); core.slEnsurePayroll(db, per);
+          const rec = db.slPayroll.find(r => r.employeeId === lv.employeeId && r.period === per);
+          if (rec) core.slRecalcPayroll(db, rec); }
+        core.slAudit(db, 'leave', `${lv.status}: ${e ? e.fullName : ''} ${lv.leaveType} (${lv.days}d)`);
+        return { code: 200, body: lv };
+      });
+    }
+
+    if (p === '/api/staff/payroll' && m === 'GET') {
+      const db = await slDb();
+      const period = /^\d{4}-\d{2}$/.test(url.searchParams.get('period') || '') ? url.searchParams.get('period') : core.monthKey();
+      core.slEnsurePayroll(db, period);
+      const rows = db.slPayroll.filter(r => r.period === period).map(r => {
+        const e = db.slEmployees.find(x => x.id === r.employeeId);
+        return { ...r, employee: e ? { id: e.id, name: e.fullName, role: e.roleTitle, dept: e.department, hourlyRate: e.hourlyRate } : null,
+          adjustments: db.slAdjustments.filter(a => a.payrollId === r.id) };
+      }).filter(r => r.employee).sort((a, b) => a.employee.name.localeCompare(b.employee.name));
+      return json(res, 200, { period, rows });
+    }
+
+    if ((mt = p.match(/^\/api\/staff\/payroll\/([\w-]+)\/adjustment$/)) && m === 'POST') {
+      return run(db => {
+        const rec = db.slPayroll.find(x => x.id === mt[1]);
+        if (!rec) return { code: 404, body: { error: 'No payroll record' } };
+        if (rec.status === 'Paid') return { code: 400, body: { error: 'Already paid — undo payment first' } };
+        if (!['bonus', 'tip', 'penalty', 'advance'].includes(body.category)) return { code: 400, body: { error: 'Bad category' } };
+        const amount = Math.round(+body.amount || 0);
+        if (body.category !== 'penalty' && body.category !== 'advance' && amount < 0) return { code: 400, body: { error: 'Bad amount' } };
+        if (!body.note || !String(body.note).trim()) return { code: 400, body: { error: 'Reason note required' } };
+        db.slAdjustments.push({ id: core.uid('pa_'), payrollId: rec.id, category: body.category, amount, note: String(body.note).slice(0, 160), at: Date.now() });
+        if ('otHours' in body) rec.otHours = Math.max(0, Math.round(+body.otHours * 100) / 100);
+        core.slRecalcPayroll(db, rec);
+        const e = db.slEmployees.find(x => x.id === rec.employeeId);
+        core.slAudit(db, 'payroll', `${body.category} ${amount}৳ for ${e ? e.fullName : ''} (${rec.period}): ${body.note}`);
         return { code: 200, body: rec };
       });
     }
-    if ((mt = p.match(/^\/api\/salaries\/([\w-]+)$/)) && m === 'DELETE') {
+
+    if ((mt = p.match(/^\/api\/staff\/payroll\/([\w-]+)\/pay$/)) && m === 'POST') {
       return run(db => {
-        db.salaries = (db.salaries || []).filter(x => x.id !== mt[1]);
-        return { code: 200, body: { ok: 1 } };
+        const rec = db.slPayroll.find(x => x.id === mt[1]);
+        if (!rec) return { code: 404, body: { error: 'No payroll record' } };
+        rec.status = 'Paid'; rec.paymentMethod = ['cash', 'bank', 'mobile_wallet'].includes(body.method) ? body.method : 'cash';
+        rec.paidAt = Date.now();
+        const e = db.slEmployees.find(x => x.id === rec.employeeId);
+        core.slAudit(db, 'payroll', `PAID ${rec.netPay}৳ to ${e ? e.fullName : ''} for ${rec.period} (${rec.paymentMethod})`);
+        return { code: 200, body: rec };
+      });
+    }
+
+    if (p === '/api/staff/payroll/batch-pay' && m === 'POST') {
+      return run(db => {
+        const period = /^\d{4}-\d{2}$/.test(body.period || '') ? body.period : core.monthKey();
+        core.slEnsurePayroll(db, period);
+        const rows = db.slPayroll.filter(r => r.period === period && r.status !== 'Paid');
+        rows.forEach(r => { r.status = 'Paid'; r.paymentMethod = ['cash', 'bank', 'mobile_wallet'].includes(body.method) ? body.method : 'cash'; r.paidAt = Date.now(); });
+        core.slAudit(db, 'payroll', `Batch paid ${rows.length} payslips for ${period}`);
+        return { code: 200, body: { ok: 1, paid: rows.length } };
+      });
+    }
+
+    if (p === '/api/staff/rules' && (m === 'GET' || m === 'PUT')) {
+      if (m === 'GET') { const db = await slDb(); return json(res, 200, db.slRules); }
+      return run(db => {
+        ['graceMinutes', 'weeklyHoursCap', 'latePenaltyAmount', 'earlyPenaltyAmount'].forEach(k => { if (k in body) db.slRules[k] = Math.max(0, Math.round(+body[k] || 0)); });
+        ['overtimeMultiplier', 'absenceDeductionMultiplier'].forEach(k => { if (k in body) db.slRules[k] = Math.max(0, +body[k] || 1); });
+        core.slAudit(db, 'rules', 'Attendance & payroll rules updated');
+        return { code: 200, body: db.slRules };
+      });
+    }
+
+    if (p === '/api/staff/employees' && m === 'POST') {
+      return run(db => {
+        const e = { id: core.uid('e_'), fullName: String(body.fullName || '').trim().slice(0, 80), roleTitle: String(body.roleTitle || '').trim().slice(0, 60),
+          department: ['Kitchen', 'Service', 'Delivery'].includes(body.department) ? body.department : 'Service',
+          payType: 'monthly', baseRate: Math.max(0, Math.round(+body.baseRate || 0)),
+          hourlyRate: Math.max(0, Math.round(+body.hourlyRate || 0)) || Math.max(30, Math.round(Math.max(0, Math.round(+body.baseRate || 0)) / 208)),
+          phone: String(body.phone || '').trim().slice(0, 30), joinDate: body.joinDate || core.dayKey(),
+          paidLeaveAnnual: Math.max(0, Math.round(+body.paidLeaveAnnual ?? 12)), sickLeaveAnnual: Math.max(0, Math.round(+body.sickLeaveAnnual ?? 6)), status: 'active' };
+        if (!e.fullName) return { code: 400, body: { error: 'Name required' } };
+        db.slEmployees.push(e);
+        core.slAudit(db, 'staff', `Employee added: ${e.fullName} (${e.roleTitle}, ${e.department})`);
+        return { code: 200, body: e };
+      });
+    }
+    if ((mt = p.match(/^\/api\/staff\/employees\/([\w-]+)$/)) && m === 'PATCH') {
+      return run(db => {
+        const e = db.slEmployees.find(x => x.id === mt[1]);
+        if (!e) return { code: 404, body: { error: 'No employee' } };
+        ['fullName', 'roleTitle', 'phone'].forEach(k => { if (k in body) e[k] = String(body[k]).trim().slice(0, 80); });
+        if ('department' in body && ['Kitchen', 'Service', 'Delivery'].includes(body.department)) e.department = body.department;
+        if ('baseRate' in body) e.baseRate = Math.max(0, Math.round(+body.baseRate || 0));
+        if ('hourlyRate' in body) e.hourlyRate = Math.max(0, Math.round(+body.hourlyRate || 0));
+        if ('joinDate' in body && body.joinDate) e.joinDate = body.joinDate;
+        if ('status' in body) e.status = body.status === 'inactive' ? 'inactive' : 'active';
+        core.slAudit(db, 'staff', `Employee updated: ${e.fullName} (${e.status})`);
+        return { code: 200, body: e };
       });
     }
 

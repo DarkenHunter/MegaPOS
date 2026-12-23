@@ -19,7 +19,8 @@ const server = http.createServer(async (req, res) => {
       const v = name => Math.floor(fs.statSync(path.join(PUB, name)).mtimeMs).toString(36);
       data = Buffer.from(data.toString()
         .replace('href="/style.css"', `href="/style.css?v=${v('style.css')}"`)
-        .replace('src="/app.js"', `src="/app.js?v=${v('app.js')}"`));
+        .replace('src="/app.js"', `src="/app.js?v=${v('app.js')}"`)
+        .replace('src="/sl.js"', `src="/sl.js?v=${v('sl.js')}"`));
     }
     res.writeHead(200, { 'Content-Type': ext + '; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(data);

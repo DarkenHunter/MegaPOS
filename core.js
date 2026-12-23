@@ -233,21 +233,14 @@ function seed() {
   E(1, 'Operations', 'Water cans & small repairs', '', 'Cash', 11500, 0);
   E(1, 'Food stock', 'Fish & packing', '', 'Cash', 24800, 0);
 
-  /* staff + this month's attendance */
-  const staff = STAFF_T.map(([name, role, phone, salary, join]) => ({ id: uid('s_'), name, role, phone, salary, join }));
-  const schedule = {};
-  staff.forEach((st, i) => { schedule[st.id] = ['10-18', '10-18', '10-18', '10-18', '10-18', '12-20', i % 2 ? 'Off' : '10-16']; });
-  const smk = monthKey();
-  const staffLogs = [];
-  const ATTW = ['present', 'present', 'present', 'present', 'present', 'early', 'present', 'paidleave', 'present', 'leave', 'present', 'absent'];
-  const todayDom = +dayKey().slice(8);
-  staff.forEach(st => { for (let d = 1; d < todayDom; d++) staffLogs.push({ id: uid('l_'), staffId: st.id, date: `${smk}-${String(d).padStart(2, '0')}`, type: ATTW[rnd(ATTW.length)] }); });
-  const salaries = [{ id: uid('p_'), staffId: staff[4].id, month: smk, base: 9000, bonus: 0, penalty: 0, total: 9000, note: '', paidAt: Date.now() - 5 * 86400000 }];
-
+  /* ShiftLoop staff module */
+  const slSeed = { slEmployees: null };
+  slDefaults(slSeed, null);
   settings.seq = billNo; // continue real bill numbers after the seeded history
 
-  return { menuVer: 3, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
-    staff, schedule, staffLogs, salaries,
+  return { menuVer: 4, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
+    slEmployees: slSeed.slEmployees, slPresets: slSeed.slPresets, slRules: slSeed.slRules, slShifts: slSeed.slShifts,
+    slAttendance: slSeed.slAttendance, slLeave: slSeed.slLeave, slPayroll: slSeed.slPayroll, slAdjustments: slSeed.slAdjustments, slAudit: slSeed.slAudit,
     recurring: [{ label: 'Rent', dom: 5, amount: 180000 }, { label: 'Salary', dom: 10, amount: 420000 }, { label: 'PDB bill', dom: 20, amount: 68400 }] };
 }
 
@@ -299,16 +292,73 @@ function state(db) {
     .sort((a, b) => b.paidAt - a.paidAt).slice(0, 80)
     .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway', method: o.method, total: o.total, paidAt: o.paidAt }));
   const todayAll = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day);
-  const mk = monthKey();
-  const staff = (db.staff || []).map(s => {
-    const logs = (db.staffLogs || []).filter(l => l.staffId === s.id && l.date.startsWith(mk));
-    const att = {}; logs.forEach(l => att[l.type] = (att[l.type] || 0) + 1);
-    return { ...s, att, paid: (db.salaries || []).find(x => x.staffId === s.id && x.month === mk) || null,
-      sched: (db.schedule || {})[s.id] || Array(7).fill('Off') };
+  const yr = dayKey().slice(0, 4);
+  const leave = db.slLeave || [];
+  const employees = (db.slEmployees || []).map(e => {
+    const paidUsed = leave.filter(l => l.employeeId === e.id && l.status === 'Approved' && l.isPaid && l.fromDate.startsWith(yr)).reduce((t, l) => t + l.days, 0);
+    const sickUsed = leave.filter(l => l.employeeId === e.id && l.status === 'Approved' && l.leaveType === 'Sick Leave').reduce((t, l) => t + l.days, 0);
+    const todayLog = (db.slAttendance || []).find(a => a.employeeId === e.id && a.workDate === dayKey());
+    return { ...e, paidUsed, sickUsed,
+      attToday: todayLog ? { status: todayLog.status, clockIn: todayLog.clockIn, clockOut: todayLog.clockOut } : null };
   });
   return { settings: db.settings, cats: db.cats, expCats: db.expCats, menu: db.menu, tables,
     orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length,
-    staff, staffLogs: (db.staffLogs || []).filter(l => l.date.startsWith(mk)), staffMonth: mk };
+    sl: { employees, presets: db.slPresets, rules: db.slRules, leave, audit: (db.slAudit || []).slice(0, 20) } };
+}
+
+/* ---------- ShiftLoop staff system (v4) ---------- */
+const SL_PRESETS_DEF = [
+  { id: 'morning', name: 'Morning', start: '08:00', end: '16:00', breakMin: 0, token: 'morning' },
+  { id: 'evening', name: 'Evening', start: '15:00', end: '23:00', breakMin: 0, token: 'evening' },
+  { id: 'split', name: 'Split', start: '10:00', end: '20:00', breakMin: 120, token: 'split' },
+  { id: 'off', name: 'Off', start: null, end: null, breakMin: 0, token: 'off' },
+];
+const SL_RULES_DEF = { graceMinutes: 10, weeklyHoursCap: 48, latePenaltyAmount: 15, earlyPenaltyAmount: 20, overtimeMultiplier: 1.5, absenceDeductionMultiplier: 1.0 };
+
+function calcShiftHours(startHHMM, endHHMM, breakMin = 0) {
+  if (!startHHMM || !endHHMM) return 0;
+  const [sh, sm] = startHHMM.split(':').map(Number);
+  const [eh, em] = endHHMM.split(':').map(Number);
+  let mins = (eh * 60 + em) - (sh * 60 + sm);
+  if (mins <= 0) mins += 24 * 60;
+  return Math.max(0, Math.round(((mins - breakMin) / 60) * 100) / 100);
+}
+
+function calcPayroll(baseRate, hourlyRate, rules, inp) {
+  const dailyRate = baseRate / 26;
+  const otPay = Math.round((inp.otHours || 0) * hourlyRate * rules.overtimeMultiplier);
+  const unpaidDed = Math.round((inp.unpaidDays || 0) * dailyRate * rules.absenceDeductionMultiplier);
+  const grossAdd = otPay + (inp.bonus || 0) + (inp.tips || 0);
+  const grossDed = unpaidDed + (inp.penalty || 0) + (inp.advance || 0);
+  const netPay = Math.max(0, Math.round(baseRate + grossAdd - grossDed));
+  return { dailyRate: Math.round(dailyRate), otPay, unpaidDed, grossAdd, grossDed, netPay };
+}
+
+function slRecalcPayroll(db, rec) {
+  const emp = db.slEmployees.find(e => e.id === rec.employeeId) || { baseRate: 0, hourlyRate: 0 };
+  const adjs = (db.slAdjustments || []).filter(a => a.payrollId === rec.id);
+  rec.bonusTotal = adjs.filter(a => a.category === 'bonus').reduce((t, a) => t + a.amount, 0);
+  rec.tipsTotal = adjs.filter(a => a.category === 'tip').reduce((t, a) => t + a.amount, 0);
+  rec.penaltyTotal = adjs.filter(a => a.category === 'penalty').reduce((t, a) => t + a.amount, 0);
+  rec.advanceTotal = adjs.filter(a => a.category === 'advance').reduce((t, a) => t + a.amount, 0);
+  rec.unpaidDays = (db.slLeave || []).filter(l => l.employeeId === rec.employeeId && l.status === 'Approved' && !l.isPaid &&
+    l.fromDate.startsWith(rec.period)).reduce((t, l) => t + l.days, 0);
+  Object.assign(rec, calcPayroll(emp.baseRate, emp.hourlyRate, db.slRules,
+    { otHours: rec.otHours, bonus: rec.bonusTotal, tips: rec.tipsTotal, penalty: rec.penaltyTotal, advance: rec.advanceTotal, unpaidDays: rec.unpaidDays }));
+  return rec;
+}
+
+function slEnsurePayroll(db, period) {
+  db.slEmployees.filter(e => e.status === 'active').forEach(e => {
+    let rec = db.slPayroll.find(r => r.employeeId === e.id && r.period === period);
+    if (!rec) { rec = { id: uid('pr_'), employeeId: e.id, period, basePay: e.baseRate, otHours: 0, status: 'Draft', paymentMethod: null, paidAt: null }; db.slPayroll.push(rec); }
+    slRecalcPayroll(db, rec);
+  });
+}
+
+function slAudit(db, action, summary) {
+  db.slAudit.unshift({ id: uid('au_'), action, summary, at: Date.now() });
+  if (db.slAudit.length > 200) db.slAudit.length = 200;
 }
 
 /* ---------- staff (v3) ---------- */
@@ -319,12 +369,63 @@ const STAFF_T = [
   ['Ripa Akter', 'Cashier', '01644-556677', 15000, '2024-09-20'],
   ['Mina Begum', 'Cleaner', '01555-667788', 9000, '2025-04-05'],
 ];
-function staffDefaults(db) {
-  db.staff = STAFF_T.map(([name, role, phone, salary, join]) => ({ id: uid('s_'), name, role, phone, salary, join }));
-  db.schedule = {};
-  db.staff.forEach((s, i) => { db.schedule[s.id] = ['10-18', '10-18', '10-18', '10-18', '10-18', '12-20', i % 2 ? 'Off' : '10-16']; });
-  db.staffLogs = [];
-  db.salaries = [];
+function slDefaults(db, fromOld) {
+  const old = fromOld || [];
+  const DEPT = { 'Head Chef': 'Kitchen', Chef: 'Kitchen', Cook: 'Kitchen', Cleaner: 'Kitchen', Helper: 'Kitchen',
+    Waiter: 'Service', Cashier: 'Service', Manager: 'Service', Rider: 'Delivery', Driver: 'Delivery' };
+  db.slEmployees = (old.length ? old : STAFF_T.map(([name, role, phone, salary, join]) => ({ name, role, phone, salary, join }))).map((o, i) => ({
+    id: uid('e_'), fullName: o.name, roleTitle: o.role, department: DEPT[o.role] || 'Service',
+    payType: 'monthly', baseRate: o.salary, hourlyRate: Math.max(30, Math.round(o.salary / 208)),
+    phone: o.phone || '', joinDate: o.join || '2025-01-01', paidLeaveAnnual: 12, sickLeaveAnnual: 6, status: 'active' }));
+  db.slPresets = SL_PRESETS_DEF.map(p => ({ ...p }));
+  db.slRules = { ...SL_RULES_DEF };
+  db.slShifts = []; db.slAttendance = []; db.slLeave = []; db.slPayroll = []; db.slAdjustments = []; db.slAudit = [];
+  const now = new Date(); const dow = (now.getDay() + 6) % 7; const mon = new Date(now.getTime() - dow * 86400000);
+  const weekDates = Array.from({ length: 7 }, (_, i) => dayKey(mon.getTime() + i * 86400000));
+  const pat = [['morning', 'morning', 'morning', 'morning', 'morning', 'evening', 'off'],
+    ['morning', 'morning', 'evening', 'morning', 'evening', 'morning', 'off'],
+    ['evening', 'evening', 'morning', 'evening', 'evening', 'split', 'off'],
+    ['morning', 'split', 'morning', 'evening', 'morning', 'morning', 'off'],
+    ['morning', 'morning', 'morning', 'morning', 'split', 'morning', 'off']];
+  db.slEmployees.forEach((e, i) => weekDates.forEach(d => {
+    const pr = db.slPresets.find(x => x.id === pat[i % pat.length][weekDates.indexOf(d)]);
+    db.slShifts.push({ id: uid('sh_'), employeeId: e.id, date: d, preset: pr.id, label: null,
+      start: pr.start, end: pr.end, breakMin: pr.breakMin, hours: calcShiftHours(pr.start, pr.end, pr.breakMin) });
+  }));
+  const mk = monthKey(); const todayD = +dayKey().slice(8);
+  const AW = ['Present', 'Present', 'Present', 'Present', 'Late', 'Present', 'Early Leave', 'Present', 'On Leave', 'Present', 'Absent'];
+  db.slEmployees.forEach((e, i) => { for (let d = 1; d < todayD; d++) {
+    const date = `${mk}-${String(d).padStart(2, '0')}`; const st = AW[(i * 3 + d) % AW.length];
+    const sh = db.slShifts.find(x => x.employeeId === e.id && x.date === date) || {};
+    const [Sh, Sm] = (sh.start || '10:00').split(':').map(Number);
+    let inM = Sh * 60 + Sm, outM = inM + 480, late = 0, early = 0;
+    if (st === 'Late') { late = 22; inM += 22; } if (st === 'Early Leave') { early = 40; outM -= 40; }
+    const t = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    db.slAttendance.push({ id: uid('al_'), employeeId: e.id, workDate: date, schedStart: sh.start || null, schedEnd: sh.end || null,
+      clockIn: st === 'Present' || st === 'Late' || st === 'Early Leave' ? t(inM) : null,
+      clockOut: st === 'Present' || st === 'Early Leave' ? t(outM) : null,
+      breakMin: sh.breakMin || 0, status: st, minutesLate: late, minutesEarly: early, note: null, isManualEdit: false });
+  } });
+  const L = (emp, type, from, days, isPaid, reason, status) => db.slLeave.push({ id: uid('lv_'), employeeId: emp.id, leaveType: type,
+    fromDate: from, toDate: from, days, isPaid, reason, status, decidedAt: status !== 'Pending' ? Date.now() : null });
+  L(db.slEmployees[2], 'Paid Leave', `${mk}-${String(Math.min(todayD + 2, 28)).padStart(2, '0')}`, 2, true, 'Family event', 'Pending');
+  L(db.slEmployees[1], 'Early Leave', dayKey(), 0.5, false, 'Doctor appointment', 'Pending');
+  L(db.slEmployees[1], 'Paid Leave', `${mk}-08`, 1, true, 'Personal', 'Approved');
+  L(db.slEmployees[4], 'Unpaid Leave', `${mk}-14`, 1, false, 'Village home', 'Approved');
+  [1, 2, 3].forEach(back => {
+    const [y, m] = mk.split('-').map(Number); const dt = new Date(y, m - 1 - back, 1);
+    const per = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    db.slEmployees.forEach((e, i) => { const rec = { id: uid('pr_'), employeeId: e.id, period: per, basePay: e.baseRate, otHours: 0, status: 'Paid', paymentMethod: 'bank', paidAt: Date.now() - back * 30 * 86400000 };
+      db.slPayroll.push(rec); db.slAdjustments.push({ id: uid('pa_'), payrollId: rec.id, category: i % 2 ? 'bonus' : 'tip', amount: 300 + i * 150, note: 'Performance', at: rec.paidAt });
+      slRecalcPayroll(db, rec); });
+  });
+  const cur = { id: uid('pr_'), employeeId: db.slEmployees[0].id, period: mk, basePay: db.slEmployees[0].baseRate, otHours: 0, status: 'Paid', paymentMethod: 'cash', paidAt: Date.now() - 5 * 86400000 };
+  db.slPayroll.push(cur);
+  db.slAdjustments.push({ id: uid('pa_'), payrollId: cur.id, category: 'bonus', amount: 2000, note: 'Eid bonus', at: cur.paidAt });
+  db.slAdjustments.push({ id: uid('pa_'), payrollId: cur.id, category: 'penalty', amount: 500, note: '2 days absent', at: cur.paidAt });
+  slRecalcPayroll(db, cur);
+  slEnsurePayroll(db, mk);
+  slAudit(db, 'system', 'ShiftLoop staff module initialized');
 }
 
 /* ---------- migration (v2: subcategories / v3: staff) ---------- */
@@ -336,18 +437,17 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 3) return;
+  if (db.menuVer === 4) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
       if (!db.menu.find(m => m.name === name)) db.menu.push({ id: uid('m_'), cat, sub, name, bn, price, desc: desc || '', opts: [], available: true });
     });
   }
-  if (!db.staff) staffDefaults(db);
-  if (!db.staffLogs) db.staffLogs = [];
-  if (!db.salaries) db.salaries = [];
-  if (!db.schedule) db.schedule = {};
-  db.menuVer = 3;
+  const oldStaff = (db.staff || []).map(o => ({ name: o.name, role: o.role, phone: o.phone, salary: o.salary, join: o.join }));
+  slDefaults(db, oldStaff.length ? oldStaff : null);
+  delete db.staff; delete db.staffLogs; delete db.salaries; delete db.schedule;
+  db.menuVer = 4;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
@@ -357,4 +457,5 @@ function prune(db) {
 }
 
 module.exports = { TZ, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS,
-  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu };
+  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu,
+  calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF };
