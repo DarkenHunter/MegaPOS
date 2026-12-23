@@ -1,0 +1,182 @@
+/* Takeaway / parcel Phase-1 UI test — non-destructive: restores settings; leaves demo rows only. */
+const { chromium } = require('playwright');
+const B = 'http://localhost:3000';
+let P = 0, F = 0, fatal = null;
+const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++; console.log('  \u2717 FAIL ' + m); } };
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on('dialog', d => d.dismiss().catch(() => {}));
+  await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+
+  /* pre-clean: known settings state + drop leftover empty test takeaways */
+  await fetch(B + '/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tkParcelFee: 0, tkPayFirst: false, tkLabel: 'Takeaway' }) });
+  try {
+    const st0 = await (await fetch(B + '/api/state')).json();
+    for (const o of st0.orders.filter(x => x.takeaway && ((x.status === 'open' && !x.items.length) || (x.paidEarly && x.status !== 'paid'))))
+      await fetch(B + '/api/orders/' + o.id, { method: 'DELETE' });
+  } catch (e) { console.log('pre-clean skipped:', e.message); }
+
+  try {
+    await page.goto(B + '/#/tables', { waitUntil: 'networkidle' });
+    await page.waitForSelector('.tc', { timeout: 15000 });
+
+    /* 1. tables tile */
+    ok(await page.locator('.tc.tk').count() === 1, 'Takeaway tile on tables grid');
+    ok((await page.locator('.tc.tk').innerText()).includes('Tap to start'), 'tile CTA text');
+
+    /* 2. takeaway modal + create with customer */
+    await page.locator('.head .btn', { hasText: 'Takeaway order' }).click();
+    await page.waitForSelector('#tk-n');
+    ok((await page.locator('#modal-root h3').innerText()).includes('New'), 'takeaway modal opens (delegate fixed)');
+    await page.fill('#tk-n', 'Karim UI test');
+    await page.fill('#tk-p', '01812345678');
+    await page.fill('#tk-t', '18:30');
+    await page.locator('#modal-root .macts .btn', { hasText: 'Create' }).click();
+    await page.waitForSelector('.tkbar', { timeout: 10000 });
+    const h1 = (await page.locator('.head h1').innerText()).trim();
+    ok(/^Takeaway · TK-\d+$/.test(h1), `order view title "${h1}"`);
+    ok(await page.inputValue('#tk-name') === 'Karim UI test', 'customer name saved + echoed');
+    ok(await page.inputValue('#tk-phone') === '01812345678', 'phone saved + echoed');
+    ok(await page.inputValue('#tk-time') === '18:30', 'pickup time echoed');
+    ok(await page.locator('.tkpaid').count() === 0, 'no paid-early chip in pay-later mode');
+    ok((await page.locator('.sum').innerText()).includes('Parcel packing'), 'parcel row in summary');
+    const tokPayLater = h1.split('TK-')[1];
+
+    /* 3. add item, send to kitchen */
+    await page.locator('.menu .mi').first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.ticket .row').length > 0, { timeout: 8000 }).catch(() => {});
+    ok(await page.locator('.ticket .row').count() > 0, 'item added to order');
+    ok((await page.locator('.ticket .ch').innerText()).includes('parcel'), 'ticket header shows parcel');
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForFunction(() => document.querySelector('.sum .g') && /\d/.test(document.querySelector('.sum .g').textContent), { timeout: 8000 });
+    ok(/VAT 5%/.test(await page.locator('.sum').innerText()), 'VAT line present');
+    ok(await page.locator('.acts .btn', { hasText: 'Bill' }).count() === 1, 'bill button present');
+
+    /* 4. kitchen board shows parcel + token */
+    await page.evaluate(() => A.go('/kitchen'));
+    await page.waitForSelector('.kcard:has-text("TK-")', { timeout: 10000 });
+    const kt = await page.locator('.kcard', { hasText: 'TK-' }).first().innerText();
+    ok(kt.includes('TK-'), `kitchen card: ${kt.split('\n')[0]}`);
+
+    /* 5. orders list row */
+    await page.evaluate(() => A.go('/orders'));
+    await page.waitForSelector('.lrow');
+    ok(await page.locator('.lrow', { hasText: 'Karim UI test' }).count() >= 1, 'orders list shows customer + token');
+
+    /* 6. bills view loads (pay-later order not settled yet → not listed) */
+    await page.evaluate(() => A.go('/bills'));
+    await page.waitForSelector('#bill-q').catch(() => {});
+    const billRowsBefore = await page.locator('.lrow').count();
+
+    /* 7. settings card: fee + pay-first ON */
+    await page.evaluate(() => A.go('/admin/settings'));
+    await page.waitForSelector('#s-tk-fee');
+    ok(await page.locator('#s-tk-label').count() === 1, 'Settings takeaway card present');
+    await page.fill('#s-tk-fee', '15');
+    await page.check('#s-tk-payfirst');
+    await page.locator('.card .btn', { hasText: 'Save' }).first().click();
+    await page.waitForTimeout(800);
+
+    /* 8. new takeaway inherits fee + pay-first button */
+    await page.evaluate(() => A.go('/tables'));
+    await page.waitForSelector('.tc.tk');
+    await page.locator('.tc.tk').click();
+    await page.waitForSelector('#tk-n');
+    await page.fill('#tk-n', 'Karim UI test');
+    await page.fill('#tk-p', '01812345678');
+    await page.locator('#modal-root .macts .btn', { hasText: 'Create' }).click();
+    await page.waitForSelector('.tkbar', { timeout: 10000 });
+    const sumTxt2 = (await page.locator('.sum').innerText()).replace(/\s+/g, ' ');
+    ok(/Parcel packing ৳15/.test(sumTxt2), `flat fee 15 inherited (${sumTxt2.slice(0, 120)})`);
+    const payBtn = page.locator('.acts .btn', { hasText: 'Pay & print token' });
+    ok(await payBtn.count() === 1, 'pay-first combined button shown');
+    ok(await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).count() === 0, 'send hidden in pay-first open state');
+
+    /* 9. add item → pay & print token (cash) */
+    await page.locator('.menu .mi').first().click().catch(() => {});
+    await page.waitForTimeout(600);
+    if (await payBtn.count() === 1 && await payBtn.isEnabled()) {
+      await payBtn.click();
+      await page.waitForSelector('#modal-root h3', { timeout: 8000 });
+      const mh = await page.locator('#modal-root h3').innerText();
+      ok(mh.includes('Pay & print token') && mh.includes('TK-'), `pay modal header "${mh}"`);
+      await page.locator('#modal-root button', { hasText: 'Cash' }).first().click();
+      await page.waitForSelector('#cash-amt', { timeout: 8000 });
+      await page.fill('#cash-amt', '2000');
+      await page.locator('#cash-ok').click();
+      await page.waitForSelector('.tkpaid', { timeout: 10000 });
+      ok((await page.locator('.tkpaid').innerText()).includes('Paid early'), 'paid-early chip after pay-first');
+      ok(await page.locator('.acts .btn', { hasText: 'Sent to kitchen' }).count() === 1, 'auto-sent after pay-first');
+      ok(await page.locator('.acts .btn', { hasText: 'Collect' }).count() === 0, 'no collect button while cooking (appears when ready)');
+      ok(await page.evaluate(() => window.__printed >= 1), 'receipt printed via pay-first');
+      const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
+      ok(pr.includes('🥡') && pr.includes('TK-'), 'receipt header has parcel + token');
+      ok(pr.includes('Parcel packing'), 'receipt parcel line');
+      ok(pr.includes('Karim UI test') && pr.includes('01812345678'), 'receipt shows customer name + phone');
+
+      /* 9b. kitchen: Mark ready → order view Collect & close → paid + token in bills */
+      const tkTok = await page.evaluate(() => { const o = ST.orders.find(x => x.paidEarly && x.status !== 'paid'); return o ? o.token : null; });
+      ok(!!tkTok, `pay-first order identified (${tkTok})`);
+      await page.evaluate(() => A.go('/kitchen'));
+      const tkCard = page.locator('.kcard', { hasText: tkTok }).first();
+      await tkCard.waitFor({ timeout: 10000 });
+      await tkCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
+      await page.waitForSelector('.kcard:has-text("Collect")', { timeout: 10000 });
+      await page.evaluate(t => { const o = ST.orders.find(x => x.token === t); location.hash = '#/t/' + o.id; }, tkTok);
+      await page.waitForSelector('.tkpaid', { timeout: 10000 });
+      const collBtn = page.locator('.acts .btn', { hasText: 'Collect & close' });
+      ok(await collBtn.count() === 1, 'collect & close button on ready pay-first order');
+      await collBtn.click();
+      await page.waitForTimeout(1200);
+      const gone = await page.evaluate(async t => {
+        const st = await (await fetch('/api/state')).json();
+        return { closed: !st.orders.find(x => x.token === t), bill: st.todayPaid.find(b => b.token === t) };
+      }, tkTok);
+      ok(gone.closed, 'pay-first order closed after collect');
+      ok(!!gone.bill, 'collected token appears in bills today');
+    } else ok(false, 'pay-first flow could not start');
+
+    /* 10. dashboard chip */
+    await page.goto(B + '/#/admin', { waitUntil: 'networkidle' });
+    const dashOk = await page.waitForFunction(() => {
+      const card = document.querySelector('.paycard') && document.querySelector('.paycard').closest('.card');
+      return card && card.textContent.includes('Takeaway today') && card.textContent.includes('Dine-in today');
+    }, { timeout: 15000 }).then(() => true).catch(() => false);
+    ok(dashOk, 'dashboard takeaway/dine-in chips');
+
+    /* 11. bills search matches customer name/phone */
+    await page.goto(B + '/#/bills', { waitUntil: 'networkidle' });
+    await page.waitForSelector('#bill-q').catch(() => {});
+    await page.fill('#bill-q', 'Karim UI test');
+    await page.waitForTimeout(700);
+    const hitsName = await page.locator('.lrow').count();
+    ok(hitsName >= 1, `bills search by name → ${hitsName} row(s)`);
+    await page.fill('#bill-q', '01812345678');
+    await page.waitForTimeout(700);
+    ok(await page.locator('.lrow').count() >= 1, 'bills search by phone');
+    await page.fill('#bill-q', tokPayLater);
+    await page.waitForTimeout(700);
+    ok(await page.locator('.lrow').count() === 0, `unsettled token ${tokPayLater} not in bills yet`);
+  } catch (e) { fatal = e; }
+  finally {
+    /* leave no residue: remove takeaways created by this run (all named Karim UI test) */
+    await fetch(B + '/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tkParcelFee: 0, tkPayFirst: false, tkLabel: 'Takeaway' }) }).catch(() => {});
+    try {
+      const stC = await (await fetch(B + '/api/state')).json();
+      for (const o of stC.orders.filter(x => x.takeaway && x.customerName === 'Karim UI test'))
+        await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+    } catch (e) {}
+    const stR = await fetch(B + '/api/state').then(r => r.json()).catch(() => null);
+    ok(stR && stR.settings.tkParcelFee === 0 && stR.settings.tkPayFirst === false, 'settings restored (fee 0, pay-first off)');
+    ok(stR && !stR.orders.some(x => x.takeaway && x.customerName === 'Karim UI test'), 'no residue orders left');
+    ok(errors.length === 0, `no page errors ${errors.length ? '· ' + errors.join(' | ').slice(0, 200) : ''}`);
+    await browser.close();
+    if (fatal) { console.error('FATAL', fatal); process.exit(2); }
+    console.log(`\nRESULT: ${P} pass, ${F} fail`);
+    process.exit(F ? 1 : 0);
+  }
+})();

@@ -99,15 +99,16 @@ function pickSel(m) {
   return (m.opts || []).map(g => { const c = g.c[rnd(g.c.length)]; return { g: g.g, l: c.l, d: c.d || 0 }; });
 }
 function mkItem(m, qty, note, sentAt, sel) {
-  return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [] };
+  return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [], pf: m.parcelFee || 0 };
 }
 function totals(o, rate) {
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
   let disc = 0;
   if (o.discType === 'pct') disc = Math.round(sub * Math.min(100, Math.max(0, +o.discVal || 0)) / 100);
   else if (o.discType === 'amt') disc = Math.min(sub, Math.max(0, Math.round(+o.discVal || 0)));
-  const vat = Math.round((sub - disc) * rate / 100);
-  return { sub, disc, vat, total: sub - disc + vat };
+  const parcel = o.takeaway ? Math.max(0, Math.round(+o.parcelFlat || 0)) + o.items.reduce((s, i) => s + (i.pf || 0) * i.qty, 0) : 0;
+  const vat = Math.round((sub + parcel - disc) * rate / 100);
+  return { sub, parcel, disc, vat, total: sub + parcel - disc + vat };
 }
 function mkOrder(no, tableId, takeaway, guests, waiter, items, status, minsAgo, rate, extras = {}) {
   const o = { id: uid('o_'), no, tableId, takeaway: !!takeaway, guests, waiter, items,
@@ -246,7 +247,7 @@ function seed() {
 
 /* ---------- aggregates ---------- */
 function summary(db, day) {
-  const paidOn = d => db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === d);
+  const paidOn = d => db.orders.filter(o => (o.status === 'paid' && dayKey(o.paidAt) === d) || (o.paidEarly && o.status !== 'paid' && dayKey(o.earlyPayAt) === d));
   const paid = paidOn(day);
   const collected = paid.reduce((s, o) => s + o.total, 0);
   const byMethod = { Cash: 0, bKash: 0, Nagad: 0, Card: 0 };
@@ -271,10 +272,12 @@ function summary(db, day) {
     rest: (byCat['Rent'] || 0) + (byCat['Electricity'] || 0) + (byCat['Gas'] || 0) + (byCat['Operations'] || 0) + (byCat['Other'] || 0) };
   const monthPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt).startsWith(mk));
   const salesNet = monthPaid.reduce((s, o) => s + o.sub, 0);
+  const tkOrders = paid.filter(o => o.takeaway), dineOrders = paid.filter(o => !o.takeaway);
   const todayDom = +day.slice(8);
   const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
   return { day, collected, bills: paid.length, avgBill: paid.length ? Math.round(collected / paid.length) : 0,
     byMethod, cashExpToday, cuisine: byCuisine, top: Object.entries(qty).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, q]) => ({ name, qty: q })),
+    tk: { tkN: tkOrders.length, tkTotal: tkOrders.reduce((s, o) => s + o.total, 0), dineN: dineOrders.length, dineTotal: dineOrders.reduce((s, o) => s + o.total, 0) },
     sales30, yTotal, yCuisine, month: { key: mk, expTotal, byCat, buckets, salesNet, profit: salesNet - expTotal, comingUp } };
 }
 
@@ -288,10 +291,13 @@ function state(db) {
       items: o.items.slice(0, 2).map(i => `${i.qty}× ${i.name}`), more: Math.max(0, o.items.length - 2) };
   });
   const day = dayKey();
-  const todayPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day)
-    .sort((a, b) => b.paidAt - a.paidAt).slice(0, 80)
-    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? 'Takeaway' : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway', method: o.method, total: o.total, paidAt: o.paidAt }));
-  const todayAll = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt) === day);
+  const settledToday = o => (o.status === 'paid' && dayKey(o.paidAt) === day) || (o.paidEarly && o.status !== 'paid' && dayKey(o.earlyPayAt) === day);
+  const todayPaid = db.orders.filter(settledToday)
+    .sort((a, b) => (b.paidAt || b.earlyPayAt) - (a.paidAt || a.earlyPayAt)).slice(0, 80)
+    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? (db.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token : '') : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway',
+      method: o.method, total: o.total, paidAt: o.paidAt || o.earlyPayAt, token: o.token || null,
+      customerName: o.customerName || null, customerPhone: o.customerPhone || null, takeaway: !!o.takeaway }));
+  const todayAll = db.orders.filter(settledToday);
   const yr = dayKey().slice(0, 4);
   const leave = db.slLeave || [];
   const employees = (db.slEmployees || []).map(e => {
@@ -437,7 +443,7 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 4) return;
+  if (db.menuVer === 5) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -447,7 +453,19 @@ function migrateMenu(db) {
   const oldStaff = (db.staff || []).map(o => ({ name: o.name, role: o.role, phone: o.phone, salary: o.salary, join: o.join }));
   slDefaults(db, oldStaff.length ? oldStaff : null);
   delete db.staff; delete db.staffLogs; delete db.salaries; delete db.schedule;
-  db.menuVer = 4;
+  /* v5 — takeaway / parcel channel */
+  db.settings.tkPayFirst = db.settings.tkPayFirst === true;
+  db.settings.tkParcelFee = Math.max(0, Math.round(+db.settings.tkParcelFee || 0));
+  db.settings.tkLabel = String(db.settings.tkLabel || 'Takeaway').trim().slice(0, 20) || 'Takeaway';
+  if (!Number.isFinite(db.settings.tkSeq)) db.settings.tkSeq = 400;
+  db.menu.forEach(m => { if (m.parcelFee == null) m.parcelFee = 0; });
+  db.orders.forEach(o => {
+    o.orderType = o.tableId ? 'dine' : 'takeaway';
+    if (o.takeaway && !o.token) o.token = 'TK-' + (++db.settings.tkSeq);
+    o.items.forEach(i => { if (i.pf == null) i.pf = 0; });
+    if (o.paidEarly !== true) o.paidEarly = false;
+  });
+  db.menuVer = 5;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

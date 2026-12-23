@@ -160,11 +160,29 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   await page.locator('#sp-morning-s').fill('08:00');
   await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(600);
   /* copy last week confirm — names the shift count from last week */
+  /* prev week must hold shifts for the confirm to appear — seed 3 cells, revert after (non-destructive) */
+  const seedWeek = await page.evaluate(async () => {
+    const mon = new Date(); const dow = (mon.getUTCDay() + 6) % 7;
+    const monday = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate()) - dow * 86400000 - 7 * 86400000);
+    const days = Array.from({ length: 7 }, (_, i) => new Date(monday.getTime() + i * 86400000).toISOString().slice(0, 10));
+    const cur = await api('/api/staff/schedule');
+    const ids = [...new Set((cur.shifts || []).map(s => s.employeeId))].slice(0, 3);
+    const seeded = [];
+    for (const eid of ids) for (const d of days.slice(0, 2)) {
+      await api('/api/staff/schedule/cell', { method: 'POST', body: JSON.stringify({ employeeId: eid, date: d, preset: 'morning' }) });
+      seeded.push({ employeeId: eid, date: d });
+    }
+    return seeded;
+  });
   await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(500);
   ok(await page.locator('#modal-root .ovl').count() === 1, 'copy-week confirm modal');
   const cmsg = await page.locator('#modal-root .ovl').textContent();
   ok(/\d+ shifts? from/.test(cmsg), 'confirm names shift count (' + (cmsg.match(/\d+ shifts? from/) || [''])[0] + ')');
   await page.locator('#modal-root .btn.light').click(); await page.waitForTimeout(250);
+  /* revert seeded cells */
+  await page.evaluate(async seeded => {
+    for (const s of seeded) await api('/api/staff/schedule/cell', { method: 'POST', body: JSON.stringify({ ...s, preset: 'off' }) });
+  }, seedWeek);
 
   /* week nav */
   const pill = () => page.locator('.sl-weekpill').textContent().then(t => t.trim());

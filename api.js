@@ -59,7 +59,7 @@ async function handle(req, res) {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
     }
     if (p === '/api/menu' && m === 'POST') {
-      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true };
+      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)) };
       return run(db => { db.menu.push(mi); return { code: 200, body: mi }; });
     }
     if ((mt = p.match(/^\/api\/menu\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
@@ -70,6 +70,7 @@ async function handle(req, res) {
         ['name', 'bn', 'price', 'cat', 'available'].forEach(k => { if (k in body) mi[k] = k === 'price' ? Math.round(+body[k] || 0) : body[k]; });
         if ('desc' in body) mi.desc = String(body.desc || '');
         if ('sub' in body) mi.sub = String(body.sub || '').trim().slice(0, 60);
+        if ('parcelFee' in body) mi.parcelFee = Math.max(0, Math.round(+body.parcelFee || 0));
         if ('opts' in body) mi.opts = core.saneOpts(body.opts);
         return { code: 200, body: mi };
       });
@@ -82,6 +83,9 @@ async function handle(req, res) {
           if (v && !/^data:image\/(png|jpe?g|webp|gif);base64,/.test(v)) return { code: 400, body: { error: 'logo must be a data:image URI' } };
           if (v.length > 200000) return { code: 400, body: { error: 'logo too large (max ~150KB)' } };
           db.settings.logo = v; }
+        if ('tkLabel' in body) db.settings.tkLabel = String(body.tkLabel || '').trim().slice(0, 20) || 'Takeaway';
+        if ('tkParcelFee' in body) db.settings.tkParcelFee = Math.max(0, Math.round(+body.tkParcelFee || 0));
+        if ('tkPayFirst' in body) db.settings.tkPayFirst = !!body.tkPayFirst;
         return { code: 200, body: db.settings };
       });
     }
@@ -397,9 +401,17 @@ async function handle(req, res) {
       let tableId = body.tableId || null;
       return run(db => {
         if (tableId && db.orders.find(o => o.tableId === tableId && o.status !== 'paid')) return { code: 409, body: { error: 'Table busy' } };
-        const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, takeaway: !tableId, guests,
+        const tk = !tableId;
+        const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, takeaway: tk, orderType: tk ? 'takeaway' : 'dine',
+          guests: tk ? 1 : guests, token: tk ? 'TK-' + (++db.settings.tkSeq) : null,
+          customerName: tk ? String(body.customerName || '').trim().slice(0, 60) || null : null,
+          customerPhone: tk ? String(body.customerPhone || '').trim().slice(0, 24) || null : null,
+          pickupAt: tk && +body.pickupAt > 0 ? +body.pickupAt : null,
+          parcelFlat: tk ? Math.max(0, Math.round(+db.settings.tkParcelFee || 0)) : 0,
           waiter: db.settings.staff[db.orders.length % db.settings.staff.length], items: [], status: 'open',
-          createdAt: Date.now(), sentAt: null, readyAt: null, paidAt: null, method: null, served: false, sub: 0, vat: 0, total: 0 };
+          createdAt: Date.now(), sentAt: null, readyAt: null, paidAt: null, method: null, served: false,
+          paidEarly: false, earlyPayAt: null, collectedAt: null, collectedBy: null, sub: 0, vat: 0, total: 0 };
+        Object.assign(o, core.totals(o, db.settings.vatRate));
         db.orders.push(o);
         return { code: 200, body: o };
       });
@@ -413,6 +425,12 @@ async function handle(req, res) {
           if ('discType' in body) o.discType = ['pct', 'amt'].includes(body.discType) ? body.discType : null;
           if ('discVal' in body) o.discVal = Math.max(0, Math.round(+body.discVal || 0));
           if (o.discType == null) o.discVal = 0;
+          if (o.takeaway && o.status !== 'paid' && !o.paidEarly) {
+            if ('customerName' in body) o.customerName = String(body.customerName || '').trim().slice(0, 60) || null;
+            if ('customerPhone' in body) o.customerPhone = String(body.customerPhone || '').trim().slice(0, 24) || null;
+            if ('pickupAt' in body) o.pickupAt = +body.pickupAt > 0 ? +body.pickupAt : null;
+            if ('parcelFlat' in body) o.parcelFlat = Math.max(0, Math.round(+body.parcelFlat || 0));
+          }
           Object.assign(o, core.totals(o, db.settings.vatRate));
           return { code: 200, body: o };
         }
@@ -455,7 +473,7 @@ async function handle(req, res) {
         return { code: 200, body: o };
       });
     }
-    if ((mt = p.match(/^\/api\/orders\/([\w-]+)\/(send|ready|bill|served|pay)$/)) && m === 'POST') {
+    if ((mt = p.match(/^\/api\/orders\/([\w-]+)\/(send|ready|bill|served|pay|payfirst|collect)$/)) && m === 'POST') {
       return run(db => {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
@@ -471,7 +489,29 @@ async function handle(req, res) {
         } else if (act === 'bill') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'bill';
-        } else if (act === 'served') { o.status = 'served'; o.served = true; o.servedAt = Date.now(); }
+        } else if (act === 'served') {
+          o.status = 'served'; o.served = true; o.servedAt = Date.now();
+          if (o.takeaway && !o.collectedAt) { o.collectedAt = Date.now(); o.collectedBy = o.waiter; }
+        } else if (act === 'collect') {
+          if (!o.takeaway) return { code: 400, body: { error: 'Collect is for takeaway orders' } };
+          if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
+          if (o.paidEarly) { o.status = 'paid'; o.paidAt = Date.now(); }
+          else { o.status = 'served'; o.served = true; o.servedAt = Date.now(); }
+          o.collectedAt = Date.now(); o.collectedBy = o.waiter;
+        } else if (act === 'payfirst') {
+          if (!o.takeaway) return { code: 400, body: { error: 'Pay-first is for takeaway orders' } };
+          if (!o.items.length) return { code: 400, body: { error: 'No items' } };
+          if (o.paidEarly || o.status === 'paid') return { code: 400, body: { error: 'Already paid' } };
+          o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
+          const t = Date.now();
+          o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
+          o.sentAt = t;
+          if (o.status === 'open' || o.status === 'bill') o.status = 'cooking';
+          o.paidEarly = true; o.earlyPayAt = t;
+          Object.assign(o, core.totals(o, db.settings.vatRate));
+          o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
+          o.change = Math.max(0, o.paidAmt - o.total);
+        }
         else if (act === 'pay') {
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
@@ -479,6 +519,7 @@ async function handle(req, res) {
           Object.assign(o, core.totals(o, db.settings.vatRate));
           o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
           o.change = Math.max(0, o.paidAmt - o.total);
+          if (o.takeaway && !o.collectedAt) { o.collectedAt = o.paidAt; o.collectedBy = o.waiter; }
         }
         Object.assign(o, core.totals(o, db.settings.vatRate));
         return { code: 200, body: o };
