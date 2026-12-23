@@ -6,6 +6,7 @@ let SLV = { dash: null, schedule: null, att: null, payroll: null };
 let SLW = null, SLD = null, SLP = null, SLDASH = null;
 let SLDEPT = 'All', SLQ = '', SL_MENU = null, SL_SEEN = 0;
 let SL_ACC = { pb: true, dp: true };
+let SLPSEL = ''; // preset picked/typed in the shift modal
 
 /* ---------- tiny helpers ---------- */
 const sl$ = s => document.querySelector(s);
@@ -599,27 +600,47 @@ Object.assign(window.A, {
       ${slField('Employee', `<select id="sse-emp" onchange="A.slEditShift(this.value,document.getElementById('sse-date').value)">${emps.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.fullName)}</option>`).join('')}</select>`)}
       ${slField('Day', `<input id="sse-date" type="date" value="${d}" onchange="A.slEditShift(document.getElementById('sse-emp').value,this.value)" style="border:1px solid var(--sborder);border-radius:12px;padding:10px 12px;font-size:13px;color:#0A0B0E;font-family:inherit;background:#fff">`)}
       ${slField('Quick presets', `<div class="sl-chips">${(ST.sl.presets || []).map(p => `<button type="button" class="sl-chip c-${p.token} ${sh.preset === p.id ? 'on' : ''}" data-p="${p.id}" onclick="A.slSetPreset('${p.id}')">${p.name}</button>`).join('')}</div>`)}
-      ${slField('Custom time', `<div class="sl-times"><input id="sse-start" type="time" value="${sh.start || '09:00'}" oninput="A.slShiftPreview()"><input id="sse-end" type="time" value="${sh.end || '17:00'}" oninput="A.slShiftPreview()"><input id="sse-break" type="number" min="0" value="${sh.breakMin || 0}" class="brk" title="Break (min)" oninput="A.slShiftPreview()"></div>`)}
+      ${slField('Custom time', `<div class="sl-times"><input id="sse-start" type="time" value="${sh.preset === 'off' ? '' : (sh.start || '09:00')}" oninput="A.slShiftPreview()"><input id="sse-end" type="time" value="${sh.preset === 'off' ? '' : (sh.end || '17:00')}" oninput="A.slShiftPreview()"><input id="sse-break" type="number" min="0" value="${sh.preset === 'off' ? 0 : (sh.breakMin || 0)}" class="brk" title="Break (min)" oninput="A.slShiftPreview()"></div>`)}
       ${slField('Shift label (optional)', slIn('sse-label', sh.label || '', 'e.g. Lunch Rush, Closing, Event'))}
       <div class="sl-live" id="sse-hrs"></div>
       ${slActs(null, 'A.slSaveShift()', 'Save shift →')}`);
-    A.slShiftPreview();
+    SLPSEL = sh.preset || '';
+    A.slShiftPreview(true);
   },
   slSetPreset(pid) {
     const p = (ST.sl.presets || []).find(x => x.id === pid); if (!p) return;
-    sl$('#sse-start').value = p.start || '09:00'; sl$('#sse-end').value = p.end || '17:00'; sl$('#sse-break').value = p.breakMin || 0;
+    SLPSEL = pid;
+    sl$('#sse-start').value = p.start || ''; sl$('#sse-end').value = p.end || ''; sl$('#sse-break').value = p.breakMin || 0;
     document.querySelectorAll('#modal-root .sl-chip').forEach(b => b.classList.toggle('on', b.dataset.p === pid));
-    A.slShiftPreview();
+    A.slShiftPreview(true);
   },
-  slShiftPreview() {
+  slShiftPreview(keepSel) {
     const st = sl$('#sse-start').value, en = sl$('#sse-end').value, br = +sl$('#sse-break').value || 0;
-    sl$('#sse-hrs').innerHTML = st && en ? `Net hours: <b>${slH(slCalcH(st, en, br))}</b>${en <= st ? ' · overnight shift (ends next day)' : ''}` : 'Pick start & end';
+    if (!keepSel) {
+      SLPSEL = '';
+      const match = (ST.sl.presets || []).find(p => p.id !== 'off' && p.start === st && p.end === en && (p.breakMin || 0) === br);
+      document.querySelectorAll('#modal-root .sl-chip').forEach(b => b.classList.toggle('on', !!match && b.dataset.p === match.id));
+      if (match) SLPSEL = match.id;
+    }
+    sl$('#sse-hrs').innerHTML = SLPSEL === 'off' && !st ? 'Off day — no shift times'
+      : st && en ? `Net hours: <b>${slH(slCalcH(st, en, br))}</b>${en <= st ? ' · overnight shift (ends next day)' : ''}${SLPSEL && SLPSEL !== 'off' ? ` · saves as <b>${SLPSEL[0].toUpperCase() + SLPSEL.slice(1)}</b>` : ' · saves as <b>Custom</b>'}` : 'Pick start & end';
   },
   async slSaveShift() {
     const employeeId = sl$('#sse-emp').value, date = sl$('#sse-date').value;
+    const st = sl$('#sse-start').value, en = sl$('#sse-end').value, br = +sl$('#sse-break').value || 0;
+    let payload;
+    if (SLPSEL === 'off' && !st) payload = { employeeId, date, preset: 'off' };
+    else {
+      const match = (ST.sl.presets || []).find(p => p.id !== 'off' && p.start === st && p.end === en && (p.breakMin || 0) === br);
+      if (match) payload = { employeeId, date, preset: match.id };
+      else {
+        if (!st || !en) return toast('⚠ Start & end required (or pick Off)');
+        payload = { employeeId, date, start: st, end: en, breakMin: br, label: sl$('#sse-label').value.trim() };
+      }
+    }
     try {
-      await api('/api/staff/schedule/cell', { method: 'POST', body: JSON.stringify({ employeeId, date, start: sl$('#sse-start').value, end: sl$('#sse-end').value, breakMin: +sl$('#sse-break').value || 0, label: sl$('#sse-label').value.trim() }) });
-      closeModalFn(); await slReload('schedule'); await refresh(); toast('Shift saved ✓');
+      await api('/api/staff/schedule/cell', { method: 'POST', body: JSON.stringify(payload) });
+      SLPSEL = ''; closeModalFn(); await slReload('schedule'); await refresh(); toast('Shift saved ✓');
     } catch (e) { toast('⚠ ' + e.message); }
   },
   slPresetsModal() {

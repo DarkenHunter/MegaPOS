@@ -107,6 +107,35 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok((await page.locator('#sse-hrs').textContent()).includes('7.5h'), 'overnight 18:00–02:00/30 = 7.5h');
   await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
   ok(await page.locator('#modal-root .ovl').count() === 0, 'shift saved + modal closed');
+  /* — preset attribution: chip click saves as preset — */
+  await page.locator('.sl-grid-card tbody .sl-cellbtn').first().click(); await page.waitForTimeout(450);
+  await page.locator('#modal-root .sl-chip', { hasText: 'Morning' }).click(); await page.waitForTimeout(250);
+  ok((await page.locator('#sse-hrs').textContent()).includes('saves as'), 'preview names what it saves as');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
+  let c1 = page.locator('.sl-grid-card tbody .sl-cellbtn').first();
+  ok(await c1.evaluate(el => el.classList.contains('sl-c-morning')), 'chip click → cell saved as Morning (colored preset)');
+  ok((await c1.textContent()).includes('Morning'), 'cell label shows Morning');
+  /* — typing preset times snaps to that preset — */
+  await c1.click(); await page.waitForTimeout(450);
+  await page.locator('#sse-start').fill('15:00'); await page.locator('#sse-end').fill('23:00'); await page.locator('#sse-break').fill('0');
+  await page.waitForTimeout(250);
+  ok(await page.locator('#modal-root .sl-chip.on', { hasText: 'Evening' }).count() === 1, 'typed preset times auto-select Evening chip');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
+  c1 = page.locator('.sl-grid-card tbody .sl-cellbtn').first();
+  ok(await c1.evaluate(el => el.classList.contains('sl-c-evening')), 'typed preset times → saved as Evening');
+  /* — non-preset times stay custom — */
+  await c1.click(); await page.waitForTimeout(450);
+  await page.locator('#sse-start').fill('09:30'); await page.locator('#sse-end').fill('17:30');
+  await page.waitForTimeout(250);
+  ok(await page.locator('#modal-root .sl-chip.on').count() === 0, 'non-preset times → no chip selected');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
+  ok(await page.locator('.sl-grid-card tbody .sl-cellbtn').first().evaluate(el => el.classList.contains('sl-c-custom')), 'manual times → saved as Custom');
+  /* — Off chip saves an off day — */
+  await page.locator('.sl-grid-card tbody .sl-cellbtn').first().click(); await page.waitForTimeout(450);
+  await page.locator('#modal-root .sl-chip', { hasText: 'Off' }).click(); await page.waitForTimeout(250);
+  ok((await page.locator('#sse-hrs').textContent()).includes('Off day'), 'Off chip → Off day preview');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
+  ok(await page.locator('.sl-grid-card tbody .sl-cellbtn').first().evaluate(el => el.classList.contains('sl-c-off')), 'Off chip → cell saved as Off');
   /* presets modal */
   await page.locator('.sl-legendrow button', { hasText: 'Edit presets' }).click(); await page.waitForTimeout(400);
   ok((await page.locator('#sp-morning-s').inputValue()) === '08:00', 'presets modal shows morning 08:00');
