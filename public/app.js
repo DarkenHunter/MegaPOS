@@ -16,7 +16,7 @@ async function api(p, opts = {}) {
   return r.json();
 }
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
-function modal(html) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl" onclick="if(event.target===this)A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); }
+function modal(html, cls) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl${cls ? ' ' + cls : ''}" onclick="if(event.target===this)A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); }
 function closeModalFn() { MODAL_OPEN = false; const r = $('#modal-root'); r.classList.remove('open'); r.innerHTML = ''; }
 function confirmModal(msg, fn, yes = 'Yes, do it') { CONFIRM = fn; modal(`<h3>Are you sure?</h3><p style="font-size:12.5px;color:var(--muted);line-height:18px">${msg}</p><div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.confirmYes()">${yes}</button></div>`); }
 

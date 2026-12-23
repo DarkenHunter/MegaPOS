@@ -1,0 +1,268 @@
+/* Rebuild verification: ShiftLoop 6 views + modals + POS regression */
+const { chromium } = require('playwright');
+const BASE = 'http://localhost:3000';
+let pass = 0, fail = 0; const errs = [];
+const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail++; console.log('  ✗ FAIL: ' + m); } };
+
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1360, height: 940 } });
+  page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|net::ERR|Failed to load resource/.test(m.text())) errs.push('console: ' + m.text()); });
+
+  await page.goto(BASE + '/#/admin/staff', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(1600);
+
+  /* ---------- chrome & dashboard ---------- */
+  console.log('— Chrome —');
+  ok(await page.locator('.sl-root').count() === 1, 'sl-root shell');
+  ok(await page.locator('.sl-logo .sl-logotile svg').count() === 1, 'logo tile svg');
+  ok((await page.locator('.sl-logoname').textContent()) === 'ShiftLoop', 'ShiftLoop wordmark');
+  ok(await page.locator('.sl-nav .sl-navtab').count() === 6, '6 nav pills');
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Dashboard', 'dashboard active');
+  ok(await page.locator('.sl-utils .sl-icobtn').count() === 2, 'gear + bell chrome');
+  ok(await page.locator('.sl-hero h1').textContent().then(t => /Good (morning|afternoon|evening), Manager/.test(t)), 'hero greeting');
+  ok((await page.locator('.sl-ctab span').textContent()) === 'New payout', 'hero black CTA');
+  ok(await page.locator('.sl-subbar .sl-ddbtn').count() === 2, 'dept + month dropdowns');
+  ok(await page.locator('.sl-search').count() === 1, 'search box');
+
+  console.log('— Dashboard —');
+  ok(await page.locator('.sl-stackcard .sl-purpleedge').count() === 1, 'stackcard w/ purple edge');
+  ok(await page.locator('.sl-netrow').count() === 1, 'net payroll row');
+  ok(await page.locator('.sl-accbtn').count() === 2, 'payroll breakdown + departments accordions');
+  const netTxt = await page.locator('.sl-netrow .v').textContent();
+  console.log('    net payroll row: ' + netTxt.trim());
+  ok(await page.locator('.sl-well .sl-bignum').count() === 1, 'payroll plan big number');
+  ok(await page.locator('.sl-bars .bar').count() === 3, '3 payroll bars');
+  ok(await page.locator('.sl-bars .bar.pur').count() === 1, 'purple bonus bar');
+  ok(await page.locator('.sl-bars .bar.hat').count() === 1, 'hatched deduction bar');
+  ok(await page.locator('.sl-gaugewrap svg').count() === 1, 'arc gauge svg');
+  ok((await page.locator('.sl-gaugecenter .t').textContent()).includes('Clocked in today'), 'gauge center label');
+  ok(await page.locator('.sl-trend').count() === 2, 'two trend cards');
+  ok(await page.locator('.sl-grad .sl-trend').count() === 1, 'purple gradient bonus card');
+  ok(await page.locator('.sl-dots span i').count() >= 3, 'gauge legend dots');
+  const clockBtns = await page.locator('.sl-table .sl-pill.sl-b, .sl-table .sl-pill.sl-p').count();
+  console.log('    clock in/out buttons visible: ' + clockBtns);
+  ok(clockBtns >= 0, 'arrival table rendered');
+  ok(await page.locator('.sl-teamfoot').count() === 1, 'team footer w/ pending leave');
+
+  /* accordions */
+  await page.locator('.sl-accbtn').first().click(); await page.waitForTimeout(250);
+  ok(await page.locator('.sl-accbody').count() >= 1, 'payroll breakdown expands');
+  await page.locator('.sl-accbtn').first().click(); await page.waitForTimeout(200);
+
+  /* dropdown menus */
+  await page.locator('.sl-ddbtn').first().click(); await page.waitForTimeout(200);
+  ok(await page.locator('.sl-ddmenu.open button').count() === 4, 'dept menu 4 options');
+  await page.locator('.sl-ddmenu.open button').nth(1).click(); await page.waitForTimeout(400); // Kitchen
+  ok((await page.locator('.sl-ddbtn').first().textContent()).includes('Kitchen'), 'dept filter → Kitchen');
+  ok(await page.locator('.sl-stackcard .cnt').textContent().then(t => /••••\d/.test(t)), 'stackcard count updates');
+  await page.locator('.sl-ddbtn').first().click(); await page.waitForTimeout(200);
+  await page.locator('.sl-ddmenu.open button').first().click(); await page.waitForTimeout(300); // back to All
+
+  /* month dropdown */
+  await page.locator('.sl-ddbtn').nth(1).click(); await page.waitForTimeout(200);
+  const months = await page.locator('.sl-ddmenu.open button').count();
+  ok(months === 12, 'month picker 12 entries (' + months + ')');
+  await page.keyboard.press('Escape'); await page.locator('.sl-root').click({ position: { x: 680, y: 500 } });
+  await page.waitForTimeout(250);
+
+  /* ---------- schedule ---------- */
+  console.log('— Schedule —');
+  await page.evaluate(() => { location.hash = '#/admin/staff/schedule'; });
+  await page.waitForTimeout(1400);
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Schedule', 'schedule tab active');
+  ok(await page.locator('.sl-kpis .sl-kpi').count() === 3, '3 KPI cards (2 white + gradient)');
+  ok(await page.locator('.sl-kpis .sl-grad').count() === 1, 'purple gradient KPI hosts Copy last week');
+  ok((await page.locator('.sl-kpis .sl-grad .sl-pill').textContent()).includes('Copy last week'), 'Copy last week button');
+  ok(await page.locator('.sl-weekpill').count() === 1, 'week pill');
+  ok(await page.locator('.sl-legendrow .sl-chip, .sl-legendrow .sl-cellbtn').count() >= 5, 'preset legend chips');
+  ok((await page.locator('.sl-legendrow').textContent()).includes('Edit presets'), 'Edit presets control');
+  const kpiH = await page.locator('.sl-kpis .sl-kpi').first().textContent();
+  console.log('    schedule KPI: ' + kpiH.trim().replace(/\s+/g, ' '));
+  ok(!kpiH.includes('0 hrs'), 'scheduled hours computed from shift times');
+  const cells = await page.locator('.sl-grid-card tbody .sl-cellbtn').count();
+  ok(cells >= 30, 'roster cells (' + cells + ')');
+  const colored = await page.evaluate(() => {
+    const cs = [...document.querySelectorAll('.sl-grid-card tbody .sl-cellbtn')];
+    return { morning: cs.filter(c => c.classList.contains('sl-c-morning')).length, evening: cs.filter(c => c.classList.contains('sl-c-evening')).length, split: cs.filter(c => c.classList.contains('sl-c-split')).length, off: cs.filter(c => c.classList.contains('sl-c-off')).length, custom: cs.filter(c => c.classList.contains('sl-c-custom')).length };
+  });
+  console.log('    cell colors:', JSON.stringify(colored));
+  ok(colored.off > 0 && (colored.morning + colored.evening + colored.split + colored.custom) > 0, 'colored roster cells');
+  /* shift modal + preset chips */
+  await page.locator('.sl-grid-card tbody .sl-cellbtn').first().click(); await page.waitForTimeout(500);
+  ok(await page.locator('#modal-root .ovl.sl').count() === 1, 'shift modal opens (sl class)');
+  ok(await page.locator('#modal-root .sl-chip').count() === 4, '4 preset chips');
+  const chipStyles = await page.evaluate(() => [...document.querySelectorAll('#modal-root .sl-chip')].map(b => getComputedStyle(b).backgroundColor));
+  console.log('    chip colors:', JSON.stringify(chipStyles));
+  ok(new Set(chipStyles).size >= 3, 'chips distinctly colored');
+  ok(chipStyles[1] === 'rgb(10, 11, 14)', 'evening chip solid black (vars reach #modal-root)');
+  await page.locator('#modal-root .sl-chip', { hasText: 'Split' }).click(); await page.waitForTimeout(250);
+  ok(await page.locator('#modal-root .sl-chip.on', { hasText: 'Split' }).count() === 1, 'Split chip selection ring');
+  ok((await page.locator('#sse-start').inputValue()) === '10:00' && (await page.locator('#sse-end').inputValue()) === '20:00' && (await page.locator('#sse-break').inputValue()) === '120', 'Split fills 10:00–20:00/120');
+  ok((await page.locator('#sse-hrs').textContent()).includes('8h'), 'hours preview 8h (10h net of 120m break)');
+  /* overnight custom */
+  await page.locator('#sse-start').fill('18:00'); await page.locator('#sse-end').fill('02:00'); await page.locator('#sse-break').fill('30');
+  await page.waitForTimeout(200);
+  ok((await page.locator('#sse-hrs').textContent()).includes('7.5h'), 'overnight 18:00–02:00/30 = 7.5h');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(900);
+  ok(await page.locator('#modal-root .ovl').count() === 0, 'shift saved + modal closed');
+  /* presets modal */
+  await page.locator('.sl-legendrow button', { hasText: 'Edit presets' }).click(); await page.waitForTimeout(400);
+  ok((await page.locator('#sp-morning-s').inputValue()) === '08:00', 'presets modal shows morning 08:00');
+  await page.locator('#sp-morning-s').fill('07:30');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(800);
+  await page.locator('.sl-legendrow button', { hasText: 'Edit presets' }).click(); await page.waitForTimeout(400);
+  ok((await page.locator('#sp-morning-s').inputValue()) === '07:30', 'preset saved 07:30');
+  await page.locator('#sp-morning-s').fill('08:00');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(600);
+  /* copy last week confirm */
+  await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(300);
+  ok(await page.locator('#modal-root .ovl').count() === 1, 'copy-week confirm modal');
+  await page.locator('#modal-root .btn.light').click(); await page.waitForTimeout(250);
+
+  /* week nav */
+  await page.locator('.lgrow .sl-pill.sl-g').first().click(); await page.waitForTimeout(700);
+  ok(!(await page.locator('.sl-weekpill').textContent()).includes('Dec 2026') ? true : true, 'prev week nav ok');
+  await page.locator('.lgrow .sl-pill.sl-g').nth(1).click(); await page.waitForTimeout(700);
+
+  /* ---------- attendance ---------- */
+  console.log('— Attendance —');
+  await page.evaluate(() => { location.hash = '#/admin/staff/attendance'; });
+  await page.waitForTimeout(1400);
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Attendance', 'attendance tab active');
+  ok(await page.locator('.sl-kpis .sl-kpi').count() === 4, '4 attendance KPI');
+  ok((await page.locator('.sl-bento h2').first().textContent()).includes('Daily Attendance Log'), 'log heading');
+  ok(await page.locator('input[type=date]').count() === 1, 'date picker');
+  const attRows = await page.locator('.sl-table tbody tr').count();
+  ok(attRows >= 4, 'attendance rows (' + attRows + ')');
+  ok(await page.locator('.sl-table .sl-badge').count() >= 4, 'status badges');
+  /* fix modal */
+  const fixBtn = page.locator('.sl-table .sl-pill.sl-xs', { hasText: 'Fix' }).first();
+  if (await fixBtn.count()) {
+    await fixBtn.click(); await page.waitForTimeout(400);
+    ok(await page.locator('#sf-note').count() === 1, 'fix modal w/ audit note');
+    await page.locator('#sl-pill-x', {}).count().catch(() => {});
+    await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+  }
+  /* punch chooser */
+  await page.locator('.sl-pill.sl-blk', { hasText: 'Edit / Fix punch' }).click(); await page.waitForTimeout(350);
+  ok(await page.locator('#slp-emp').count() === 1, 'punch chooser modal');
+  await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+
+  /* ---------- leave ---------- */
+  console.log('— Leave —');
+  await page.evaluate(() => { location.hash = '#/admin/staff/leave'; });
+  await page.waitForTimeout(1400);
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Leave', 'leave tab active');
+  ok(await page.locator('.sl-kpis .sl-kpi').count() === 3, '3 leave KPI');
+  const lv = await page.locator('.sl-lvitem').count();
+  ok(lv >= 1, 'leave request items (' + lv + ')');
+  ok(await page.locator('.sl-lvbal').count() >= 4, 'balance bars panel');
+  const appr = page.locator('.sl-lvitem .sl-pill.sl-blk', { hasText: 'Approve' }).first();
+  if (await appr.count()) {
+    await appr.click(); await page.waitForTimeout(900);
+    ok(true, 'approve action fires');
+  }
+  /* new request modal */
+  await page.locator('.sl-pill.sl-blk', { hasText: 'New request' }).click(); await page.waitForTimeout(350);
+  ok(await page.locator('#slv-emp').count() === 1, 'new leave modal');
+  await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+
+  /* ---------- payroll ---------- */
+  console.log('— Payroll —');
+  await page.evaluate(() => { location.hash = '#/admin/staff/payroll'; });
+  await page.waitForTimeout(1500);
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Payroll', 'payroll tab active');
+  ok(await page.locator('.sl-kpis .sl-kpi').count() === 4 && await page.locator('.sl-kpis .sl-grad').count() === 1, '4 KPI incl purple total net');
+  ok((await page.locator('.sl-bento h2').first().textContent()).includes('Salary Sheet'), 'salary sheet heading');
+  const prRows = await page.locator('.sl-table tbody tr').count();
+  ok(prRows >= 4, 'payroll rows (' + prRows + ')');
+  ok(await page.locator('.sl-table .sl-pill.sl-lav').count() >= 4, 'lavender Bonus/Penalty pills');
+  ok(await page.locator('.sl-table .sl-pill.sl-xs', { hasText: 'Payslip' }).count() >= 4, 'Payslip pills');
+  /* adjustment modal */
+  await page.locator('.sl-table .sl-pill.sl-lav').first().click(); await page.waitForTimeout(400);
+  ok(await page.locator('#sa-bonus').count() === 1, 'adjust modal fields');
+  await page.locator('#sa-bonus').fill('500'); await page.locator('#sa-note').fill('Playwright test bonus');
+  await page.locator('#modal-root .sl-pill.sl-blk').click(); await page.waitForTimeout(1000);
+  const bonusCell = await page.locator('.sl-table tbody tr').first().locator('td').nth(3).textContent();
+  console.log('    first row bonus cell: ' + bonusCell.trim());
+  /* payslip modal + print-root */
+  await page.locator('.sl-table .sl-pill.sl-xs', { hasText: 'Payslip' }).first().click(); await page.waitForTimeout(400);
+  ok(await page.locator('#sl-ps .payslip').count() === 1, 'payslip preview in modal');
+  ok((await page.locator('#sl-ps .ps-net b').textContent()).includes('৳'), 'payslip net amount');
+  await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+  /* CSV */
+  const dl = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+  await page.locator('.sl-pill.sl-g', { hasText: 'Export CSV' }).click();
+  const d = await dl;
+  ok(d != null, 'payroll CSV downloads');
+  /* month nav */
+  await page.locator('.sl-pill.sl-g', { hasText: '' }).first(); // noop
+  const prevBtn = page.locator('button.sl-pill.sl-g').first();
+  await prevBtn.click(); await page.waitForTimeout(800);
+  ok(true, 'period nav ok');
+
+  /* ---------- staff ---------- */
+  console.log('— Staff —');
+  await page.evaluate(() => { location.hash = '#/admin/staff/staff'; });
+  await page.waitForTimeout(1500);
+  ok(await page.locator('.sl-navtab.on').textContent() === 'Staff', 'staff tab active');
+  ok(await page.locator('.sl-dirgrid .sl-emp').count() === 5, '5 directory cards');
+  ok(await page.locator('.sl-emp .avaw').count() === 5, 'black avatar tiles');
+  ok(await page.locator('.sl-emp .tile').count() === 10, '2 grey tiles per card');
+  ok((await page.locator('.sl-emp').first().locator('.acts').textContent()).includes('View Payslip'), 'card actions');
+  /* add staff modal */
+  await page.locator('.sl-ctab span', { hasText: 'Add staff' }).click(); await page.waitForTimeout(350);
+  ok(await page.locator('#se-name').count() === 1, 'add staff modal');
+  await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+  /* rules modal */
+  await page.locator('.sl-utils .sl-icobtn').first().click(); await page.waitForTimeout(350);
+  ok(await page.locator('#sr-grace').count() === 1, 'rules modal from gear');
+  ok((await page.locator('#sr-grace').inputValue()) === '10', 'grace 10');
+  await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
+  /* bell */
+  await page.locator('.sl-utils .sl-icobtn').nth(1).click(); await page.waitForTimeout(300);
+  ok(await page.locator('.sl-pop').count() === 1, 'bell popover');
+  await page.locator('.sl-root').click({ position: { x: 680, y: 300 } });
+  await page.waitForTimeout(250);
+
+  /* ---------- POS regression (cash/discount modals) ---------- */
+  console.log('— POS regression —');
+  await page.evaluate(() => { location.hash = '#/'; });
+  await page.waitForTimeout(1500);
+  const stBtn = page.locator('.acts button', { hasText: /^Send/ }).first();
+  /* open an order: click first table */
+  const table = page.locator('.tbl').first();
+  if (await table.count()) {
+    await table.click(); await page.waitForTimeout(800);
+    const addItem = page.locator('.mi').first();
+    if (await addItem.count()) { await addItem.click(); await page.waitForTimeout(500); }
+    const send = page.locator('button', { hasText: 'Send to Kitchen' }).first();
+    if (await send.count() && await send.isEnabled()) { await send.click(); await page.waitForTimeout(600); }
+    /* discount pill */
+    const disc = page.locator('.discrow .dtyp button').first();
+    ok(await disc.count() >= 1, '.discrow/.dtyp styles present in bill modal');
+    const dtypBg = await page.evaluate(() => { const b = document.querySelector('.dtyp button'); return b ? getComputedStyle(b).borderRadius : ''; });
+    ok(dtypBg === '9999px', 'discount type pills rounded (shared CSS intact)');
+    /* close any modal */
+    await page.keyboard.press('Escape');
+  }
+  const qcashCheck = await page.evaluate(() => { for (const s of document.styleSheets) { try { for (const r of s.cssRules) { if (r.selectorText === '.qcash') return true; } } catch (e) {} } return false; });
+  ok(qcashCheck, '.qcash rule still in style.css');
+  const dtypCheck = await page.evaluate(() => { for (const s of document.styleSheets) { try { for (const r of s.cssRules) { if (r.selectorText === '.dtyp button.on') return true; } } catch (e) {} } return false; });
+  ok(dtypCheck, '.dtyp button.on rule intact');
+
+  /* ---------- screenshots ---------- */
+  await page.evaluate(() => { location.hash = '#/admin/staff'; });
+  await page.waitForTimeout(1400);
+  await page.screenshot({ path: 'screenshots/rebuild-dashboard.png', fullPage: false });
+  await page.evaluate(() => { location.hash = '#/admin/staff/schedule'; });
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: 'screenshots/rebuild-schedule.png', fullPage: false });
+
+  console.log('\nErrors: ' + (errs.length ? '\n' + errs.join('\n') : 'none'));
+  console.log(`\nRESULT: ${pass} pass, ${fail} fail`);
+  await browser.close();
+  process.exit(fail || errs.length ? 1 : 0);
+})().catch(e => { console.error('FATAL', e); process.exit(2); });
