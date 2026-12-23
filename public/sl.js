@@ -69,10 +69,6 @@ function slAttArc(onTime, late, off) {
   let a = -220; const gap = 9;
   return shares.map((sh, i) => { const a2 = a + sh * (260 - gap * 2); const sgm = a2 > a ? arc(a, a2, ['#FF4B24', '#FFC53D', '#744CFF'][i]) : ''; a = a2 + gap; return sgm; }).join('');
 }
-/* --- fresh build: restaurant identity tile (logo w/ graceful brand-mark fallback) --- */
-const slRestLogo = () => ST.settings.logo
-  ? `<img src="${esc(ST.settings.logo)}" alt="logo">`
-  : `<svg width="36" height="21" viewBox="0 0 36 21" fill="none"><circle cx="11" cy="10.5" r="7" stroke="#6D4AFF" stroke-width="3.4"/><circle cx="25" cy="10.5" r="7" stroke="rgba(109,74,255,.45)" stroke-width="3.4"/></svg>`;
 const slTodayLong = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
 const ICO = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -206,7 +202,6 @@ function slViewDashboard() {
       <div>
         <div class="sl-ch"><h2>My team</h2><button class="sl-pill sl-g" style="padding:6px 13px;font-size:12px;display:inline-flex;align-items:center;gap:5px" onclick="A.slEditEmp()">${ICO.plus} Add staff</button></div>
         <div class="sl-teamcard">
-          <div class="sl-tclogo">${slRestLogo()}</div>
           <div class="sl-tcname">${esc((ST.settings.name || 'Restaurant').toUpperCase())}</div>
           <div class="sl-tcdate">${slTodayLong()}</div>
           <div class="sl-tcstats">

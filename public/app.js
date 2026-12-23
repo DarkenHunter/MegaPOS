@@ -32,7 +32,7 @@ function shell(active, tabs, body, admin) {
   const mode = `<button class="modetoggle ${admin ? 'on' : ''}" onclick="A.go('${admin ? '/tables' : '/admin'}')" title="Toggle POS / Admin"><i></i><span class="mo">POS</span><span class="ma">Admin</span></button>`;
   return `<div class="frame">
   <div class="nav">
-    <div class="navl"><button class="logo" title="Home" onclick="A.go('${admin ? '/admin' : '/tables'}')">${LOGO}</button>${mode}</div>
+    <div class="navl"><button class="logo" title="Home" onclick="A.go('${admin ? '/admin' : '/tables'}')">${ST.settings.logo ? `<img src="${esc(ST.settings.logo)}" alt="logo" style="width:30px;height:30px;object-fit:cover;border-radius:9px;display:block">` : LOGO}</button>${mode}</div>
     <div class="tabs">${tabs.map(t => `<button class="tab ${t[0] === active ? 'on' : ''}" onclick="A.go('${t[1]}')">${t[0]}</button>`).join('')}</div>
     <div class="icons">${gear}<span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg><span class="dot"></span></span><span class="ava">${admin ? 'AD' : esc((ST.settings.staff[0] || 'S')[0])}</span></div>
   </div>${body}</div>`;
@@ -192,11 +192,14 @@ function vDash() {
   <div class="dgrid">
     <div class="card" style="grid-row:span 2">
       <div class="ch"><span>Cash &amp; payments</span><button class="mini" onclick="A.go('/bills')">Bills ›</button></div>
-      <div class="paycard"><div class="p"><span style="position:absolute;left:11px;top:14px;width:22px;height:13px;border-radius:7px;background:rgba(255,255,255,.45)"></span><span style="position:absolute;left:11px;top:14px;width:13px;height:13px;border-radius:50%;background:#fff"></span><span style="position:absolute;left:10px;bottom:9px">${s.bills} bills</span></div>
-        <div class="g"><div class="muted" style="font-weight:600;font-size:10.5px;letter-spacing:.5px">CASH IN DRAWER</div>
-        <div class="big" style="margin-top:16px"><span class="cur">৳</span>${Math.max(0, drawer).toLocaleString('en-IN')}</div>
-        <div class="muted" style="font-size:10.5px;margin-top:2px">cash sales − cash expenses</div>
-        <div style="display:flex;justify-content:space-between;font-size:10px;margin-top:13px" class="muted"><span>Avg bill ${fmt(s.avgBill)}</span><span>${esc(ST.settings.staff[0])}</span></div></div></div>
+      <div class="paycard">
+        <div class="pc-name">${esc(ST.settings.name)}</div>
+        <div class="pc-date">${fmtD(s.day)}</div>
+        <div class="pc-lbl">CASH IN DRAWER</div>
+        <div class="pc-amt"><span class="cur">৳</span>${Math.max(0, drawer).toLocaleString('en-IN')}</div>
+        <div class="pc-cap">cash sales − cash expenses</div>
+        <div class="pc-foot"><span>Avg bill ${fmt(s.avgBill)}</span><span><b>${s.bills}</b> bills</span></div>
+      </div>
       <div class="kv total"><span>Collected today</span><span>${fmt(s.collected)}</span></div>
       <div class="kv"><span>▾ Cash</span><span>${fmt(s.byMethod.Cash || 0)}</span></div>
       <div class="kv"><span>▾ bKash / Bangla QR</span><span>${fmt((s.byMethod.bKash || 0) + (s.byMethod.Nagad || 0))}</span></div>

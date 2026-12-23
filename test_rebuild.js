@@ -28,7 +28,8 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-search').count() === 1, 'search box');
 
   console.log('— Dashboard —');
-  ok(await page.locator('.sl-teamcard .sl-tclogo svg, .sl-teamcard .sl-tclogo img').count() === 1, 'purple team card identity well renders (logo img or brand-mark fallback)');
+  ok(await page.locator('.sl-teamcard .sl-tclogo').count() === 0, 'logo well removed from staff team card');
+  ok(await page.locator('.sl-teamcard .sl-tcname').count() === 1, 'team card: name on top');
   ok(((await page.locator('.sl-tcname').textContent()) || '').length > 3, 'restaurant name on purple card');
   const nfs = await page.locator('.sl-tcname').evaluate(el => getComputedStyle(el).fontSize);
   ok(nfs === '26px', `store name enlarged to ${nfs}`);
@@ -336,7 +337,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   await page.waitForTimeout(1500);
   await page.evaluate(() => { location.hash = '#/admin/staff'; });
   await page.waitForTimeout(1600);
-  ok(await page.locator('.sl-teamcard .sl-tclogo img').count() === 1, 'uploaded logo renders on dashboard card');
+  ok(await page.locator('.nav button.logo img').count() === 1, 'uploaded logo renders in outer header logo button');
   /* restore: remove logo via settings */
   await page.evaluate(() => { location.hash = '#/admin/settings'; });
   await page.waitForTimeout(1200);
