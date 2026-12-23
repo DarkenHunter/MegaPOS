@@ -286,6 +286,12 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   await page.locator('.sl-utils .sl-icobtn').first().click(); await page.waitForTimeout(350);
   ok(await page.locator('#sr-grace').count() === 1, 'rules modal from gear');
   ok((await page.locator('#sr-grace').inputValue()) === '10', 'grace 10');
+  const mod = await page.evaluate(() => { const s = document.querySelector('#modal-root .sheet'); const i = document.querySelector('#sr-grace');
+    return { hScroll: s.scrollWidth > s.clientWidth, border: getComputedStyle(i).borderTopWidth + ' ' + getComputedStyle(i).borderTopColor,
+      inside: [...document.querySelectorAll('#modal-root input')].every(x => x.getBoundingClientRect().right <= s.getBoundingClientRect().right + 1) }; });
+  ok(!mod.hScroll, 'rules modal has no horizontal scrollbar');
+  ok(mod.border.includes('1px') && mod.border.includes('rgb(216, 219, 226)'), 'rule inputs have visible 1px border');
+  ok(mod.inside, 'all modal inputs fully inside sheet (nothing clipped)');
   await page.locator('#modal-root .sl-pill.sl-wht', { hasText: 'Cancel' }).click(); await page.waitForTimeout(250);
   /* bell */
   await page.locator('.sl-utils .sl-icobtn').nth(1).click(); await page.waitForTimeout(300);
