@@ -56,6 +56,13 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(/VAT 5%/.test(await page.locator('.sum').innerText()), 'VAT line present');
     ok(await page.locator('.acts .btn', { hasText: 'Bill' }).count() === 1, 'bill button present');
 
+    /* 3b. image-27 button restyle: grey send pill, white bill pill, circular print */
+    ok((await page.locator('.acts').getAttribute('class')).includes('tkacts'), 'takeaway acts row restyled');
+    const sendBg = await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn:not(.light):not(.purple)')).backgroundColor);
+    ok(sendBg.includes('156, 163, 175'), `send button grey (${sendBg})`);
+    ok((await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn.print')).borderRadius)).includes('9999'), 'print button circular');
+    ok(!(await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).innerText()).includes('('), 'send label matches image (no count)');
+
     /* 4. kitchen board shows parcel + token */
     await page.evaluate(() => A.go('/kitchen'));
     await page.waitForSelector('.kcard:has-text("TK-")', { timeout: 10000 });
@@ -66,6 +73,30 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.evaluate(() => A.go('/orders'));
     await page.waitForSelector('.lrow');
     ok(await page.locator('.lrow', { hasText: 'Karim UI test' }).count() >= 1, 'orders list shows customer + token');
+
+    /* 5b. takeaway tabs page: nav beside Tables, tab states, click-through */
+    await page.evaluate(() => A.go('/takeaway'));
+    await page.waitForSelector('.tk-tab');
+    const posOk = await page.evaluate(() => {
+      const bs = [...document.querySelectorAll('.nav button')].filter(b => ['Tables', 'Takeaway', 'Orders', 'Kitchen', 'Bills'].includes(b.textContent.trim()));
+      const t = bs.find(b => b.textContent.trim() === 'Tables'), k = bs.find(b => b.textContent.trim() === 'Takeaway');
+      return !!(t && k && (t.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING));
+    });
+    ok(posOk, 'nav: Takeaway tab sits beside Tables');
+    const cookTab = page.locator('.tk-tab', { hasText: 'TK-' + tokPayLater });
+    ok(await cookTab.count() === 1, 'tab for takeaway order on counter board');
+    ok((await cookTab.getAttribute('class')).includes('s-cooking'), 'cooking tab purple state');
+    const bare = await (await fetch(B + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: null }) })).json();
+    await page.evaluate(() => A.go('/takeaway'));
+    await page.waitForSelector(`.tk-tab:has-text("${bare.token}")`);
+    ok((await page.locator('.tk-tab', { hasText: bare.token }).getAttribute('class')).includes('s-open'), 'new takeaway tab neutral state');
+    await fetch(B + '/api/orders/' + bare.id, { method: 'DELETE' });
+    await cookTab.click();
+    await page.waitForSelector('.tkbar', { timeout: 8000 });
+    ok(true, 'tab click opens order to modify');
+    await page.locator('.head .btn.light', { hasText: 'Takeaway' }).click();
+    await page.waitForSelector('.tk-tab');
+    ok(await page.locator('.tk-tab', { hasText: 'TK-' + tokPayLater }).count() === 1, 'back button returns to tabs page');
 
     /* 6. bills view loads (pay-later order not settled yet → not listed) */
     await page.evaluate(() => A.go('/bills'));
@@ -126,6 +157,10 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       await tkCard.waitFor({ timeout: 10000 });
       await tkCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
       await page.waitForSelector('.kcard:has-text("Collect")', { timeout: 10000 });
+      await page.evaluate(() => A.go('/takeaway'));
+      await page.waitForSelector('.tk-tab');
+      const readyTab = page.locator('.tk-tab.s-ready', { hasText: tkTok });
+      ok(await readyTab.count() === 1, 'ready tab turns yellow');
       await page.evaluate(t => { const o = ST.orders.find(x => x.token === t); location.hash = '#/t/' + o.id; }, tkTok);
       await page.waitForSelector('.tkpaid', { timeout: 10000 });
       const collBtn = page.locator('.acts .btn', { hasText: 'Collect & close' });
@@ -138,6 +173,9 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       }, tkTok);
       ok(gone.closed, 'pay-first order closed after collect');
       ok(!!gone.bill, 'collected token appears in bills today');
+      await page.evaluate(() => A.go('/takeaway'));
+      await page.waitForSelector('.tk-tab');
+      ok(await page.locator('.tk-tab.s-done', { hasText: tkTok }).count() === 1, 'collected tab turns green');
     } else ok(false, 'pay-first flow could not start');
 
     /* 10. dashboard chip */

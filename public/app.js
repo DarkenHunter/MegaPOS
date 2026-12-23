@@ -86,7 +86,7 @@ function vOrder() {
   return shell('Tables', POS_TABS, `
   <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">${o.takeaway ? `Order #${o.no} · Waiter: ${esc(o.waiter)} · placed ${minsAgo(o.createdAt)} min` : `Order #${o.no} · ${o.guests} guests · Waiter: ${esc(o.waiter)} · seated ${minsAgo(o.createdAt)} min`}${o.paidEarly ? ' · <b style="color:var(--green)">Paid early ✓</b>' : ''}</span>
     ${!o.takeaway ? `<span class="stepper" style="margin-left:14px">${USERS}<button onclick="A.guests('${o.id}',-1)">−</button><b>${o.guests}</b><button onclick="A.guests('${o.id}',1)">+</button></span>` : ''}</div>
-    <div class="fl">${chip(lb, col)}${pickChip(o)}<button class="btn light" onclick="A.go('/tables')">← All tables</button></div></div>
+    <div class="fl">${chip(lb, col)}${pickChip(o)}<button class="btn light" onclick="A.go('${o.takeaway ? '/takeaway' : '/tables'}')">← ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') : 'All tables'}</button></div></div>
   ${o.takeaway ? `<div class="tkbar"><input id="tk-name" placeholder="Customer name (optional)" value="${esc(o.customerName || '')}">
     <input id="tk-phone" placeholder="Phone (optional)" value="${esc(o.customerPhone || '')}">
     <input id="tk-time" type="time" title="Pickup time" value="${o.pickupAt ? new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}">
@@ -118,10 +118,10 @@ function vOrder() {
         <div class="g"><span>Total</span><span><span class="cur">৳</span>${(sub + parcel - disc0 + vat).toLocaleString('en-IN')}</span></div>
       </div>
       ${o.paidEarly ? `<div class="tkpaid">Paid early ✓ ${fmt(o.paidAmt)} (${esc(o.method)})${o.change ? ' · return ' + fmt(o.change) : ''}</div>` : ''}
-      <div class="acts" ${o.takeaway ? 'style="display:flex;gap:7px"' : ''}>
+      <div class="acts${o.takeaway ? ' tkacts' : ''}" ${o.takeaway ? 'style="display:flex;gap:7px"' : ''}>
         ${o.takeaway && ST.settings.tkPayFirst && o.status === 'open' && !o.paidEarly
-          ? `<button class="btn" style="flex:1" ${o.items.length ? '' : 'disabled'} onclick="A.payFirst('${o.id}')">Pay &amp; print token</button>`
-          : `<button class="btn" style="${o.takeaway ? 'flex:1' : ''}" ${pend.length && !o.paidEarly ? '' : 'disabled'} onclick="A.send('${o.id}')">${o.paidEarly ? 'Sent to kitchen ✓' : 'Send to kitchen'}${pend.length && !o.paidEarly ? ' (' + pend.length + ')' : ''}</button>`}
+          ? `<button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.payFirst('${o.id}')">Pay &amp; print token</button>`
+          : `<button class="btn" ${pend.length && !o.paidEarly ? '' : 'disabled'} onclick="A.send('${o.id}')">${o.paidEarly ? 'Sent to kitchen ✓' : 'Send to kitchen'}</button>`}
         ${o.paidEarly && o.status === 'ready' ? `<button class="btn purple" onclick="A.collect('${o.id}')">Collect &amp; close</button>` : ''}
         <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
         <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
@@ -174,6 +174,39 @@ function vBills() {
 }
 
 /* ---------- admin ---------- */
+function vTakeaway() {
+  const lbl = ST.settings.tkLabel || 'Takeaway';
+  const low = lbl.toLowerCase();
+  const all = ST.orders.filter(o => o.takeaway);
+  const act = all.filter(o => o.status !== 'paid' && o.status !== 'served');
+  const doneUnpaid = all.filter(o => o.status === 'served');
+  const donePaid = (ST.todayPaid || []).filter(b => b.takeaway && b.collectedAt);
+  const stMap = { open: ['New', 's-open'], cooking: ['Cooking', 's-cooking'], ready: ['Food ready', 's-ready'], bill: ['Bill asked', 's-bill'] };
+  const tab = o => {
+    const [word, cls] = stMap[o.status] || stMap.open;
+    return `<button class="tk-tab ${cls}" onclick="A.go('/t/${o.id}')">
+      <span class="tt-tok">${o.token || '#' + o.no}</span><span class="tt-st">${word}</span>
+      <span class="tt-name">${o.customerName ? esc(o.customerName) : (o.customerPhone ? esc(o.customerPhone) : 'Walk-in')}</span>
+      <span class="tt-meta">${o.items.length} item${o.items.length !== 1 ? 's' : ''} · ${fmt(o.total)}${o.paidEarly ? ' · paid ✓' : ''}</span>
+      ${pickChip(o)}</button>`;
+  };
+  const doneTab = o => `<button class="tk-tab s-done" onclick="A.go('/t/${o.id}')">
+      <span class="tt-tok">${o.token || '#' + o.no}</span><span class="tt-st">Collected</span>
+      <span class="tt-name">${o.customerName ? esc(o.customerName) : (o.customerPhone ? esc(o.customerPhone) : 'Walk-in')}</span>
+      <span class="tt-meta">${o.items.length} item${o.items.length !== 1 ? 's' : ''} · ${fmt(o.total)}${o.paidEarly ? ' · paid ✓' : ' · not paid'}</span></button>`;
+  const paidTab = b => `<button class="tk-tab s-done" onclick="A.tabPaid(${b.no})">
+      <span class="tt-tok">${b.token || 'Bill #' + b.no}</span><span class="tt-st">Collected</span>
+      <span class="tt-name">${b.customerName ? esc(b.customerName) : 'Walk-in'}</span>
+      <span class="tt-meta">${fmt(b.total)} · ${b.method || 'paid'}</span></button>`;
+  return shell(lbl, POS_TABS, `
+  <div class="head"><h1>${esc(lbl)} counter</h1><button class="btn" onclick="A.takeaway()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New ${esc(low)} order</button></div>
+  <div class="tk-sec"><div class="sec-h">On the counter · ${act.length}</div>
+    <div class="tk-tabs">${act.map(tab).join('') || `<p class="muted" style="font-size:12.5px;margin:0">No open ${esc(low)} orders — tap “New ${esc(low)} order” to start one. Tabs turn yellow when the kitchen marks food ready, green when it's collected.</p>`}</div></div>
+  <div class="tk-sec"><div class="sec-h">Collected today · ${doneUnpaid.length + donePaid.length}</div>
+    <div class="tk-tabs">${[...doneUnpaid.map(doneTab), ...donePaid.map(paidTab)].join('') || '<p class="muted" style="font-size:12.5px;margin:0">Nothing collected yet today.</p>'}</div></div>
+  `, false);
+}
+
 function vDash() {
   if (!SUM) return shell('Dashboard', ADMIN_TABS, `<div class="head"><h1>Good day, Admin!</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
   const s = SUM;
@@ -351,7 +384,7 @@ function vSettings() {
   </div>`, true);
 }
 
-const POS_TABS = [['Tables', '/tables'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Bills', '/bills']];
+const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Bills', '/bills']];
 const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Staff', '/admin/staff'], ['Settings', '/admin/settings']];
 
 /* ---------- modals ---------- */
@@ -657,6 +690,7 @@ const A = {
   },
   payFirst(oid) { const o = ST.orders.find(x => x.id === oid); if (o) A_modals.pay(o, 'payfirst'); },
   async collect(oid) { try { const o = await api(`/api/orders/${oid}/collect`, { method: 'POST' }); await refresh(); toast(`${o.token || 'Order'} collected ✓`); } catch (e) { toast('⚠ ' + e.message); } },
+  tabPaid(no) { const b = (ST.todayPaid || []).find(x => x.no === no); if (b) toast(`${b.token || 'Bill #' + b.no} collected · ${fmt(b.total)} (${b.method || 'paid'}) ✓`); },
   async tkSave(oid) {
     const t = document.getElementById('tk-time').value;
     let pickupAt = null;
@@ -743,6 +777,7 @@ window.A = A; window.A_modals = A_modals;
 function viewHTML() {
   switch (VIEW.name) {
     case 'tables': return vTables();
+    case 'takeaway': return vTakeaway();
     case 'order': return vOrder();
     case 'kitchen': return vKitchen();
     case 'orders': return vOrders();
@@ -772,7 +807,7 @@ async function route() {
   if (seg[0] === 't') { VIEW = { name: 'order', id: seg[1] }; }
   else if (seg[0] === 'admin') { VIEW = { name: seg[1] || 'dash' }; if (VIEW.name === 'dash') await loadSummary(); if (VIEW.name === 'expenses' && !EMO) EMO = null; if (VIEW.name === 'expenses') await loadExpenses();
     if (VIEW.name === 'staff') { VIEW.sub = seg[2] || 'dashboard'; await loadSL(); } }
-  else if (!['tables', 'orders', 'kitchen', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
+  else if (!['tables', 'takeaway', 'orders', 'kitchen', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
   render();
 }
 window.addEventListener('hashchange', route);

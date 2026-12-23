@@ -296,7 +296,7 @@ function state(db) {
     .sort((a, b) => (b.paidAt || b.earlyPayAt) - (a.paidAt || a.earlyPayAt)).slice(0, 80)
     .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? (db.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token : '') : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway',
       method: o.method, total: o.total, paidAt: o.paidAt || o.earlyPayAt, token: o.token || null,
-      customerName: o.customerName || null, customerPhone: o.customerPhone || null, takeaway: !!o.takeaway }));
+      customerName: o.customerName || null, customerPhone: o.customerPhone || null, takeaway: !!o.takeaway, collectedAt: o.collectedAt || null }));
   const todayAll = db.orders.filter(settledToday);
   const yr = dayKey().slice(0, 4);
   const leave = db.slLeave || [];
