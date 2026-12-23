@@ -443,7 +443,7 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 5) return;
+  if (db.menuVer === 6) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -461,11 +461,13 @@ function migrateMenu(db) {
   db.menu.forEach(m => { if (m.parcelFee == null) m.parcelFee = 0; });
   db.orders.forEach(o => {
     o.orderType = o.tableId ? 'dine' : 'takeaway';
-    if (o.takeaway && !o.token) o.token = 'TK-' + (++db.settings.tkSeq);
+    if (o.takeaway && !o.token) o.token = 'T-' + (++db.settings.tkSeq);
     o.items.forEach(i => { if (i.pf == null) i.pf = 0; });
     if (o.paidEarly !== true) o.paidEarly = false;
   });
-  db.menuVer = 5;
+  /* v6 — takeaway tokens: T- prefix (was TK-), same continuous sequence */
+  db.orders.forEach(o => { if (o.token && o.token.startsWith('TK-')) o.token = 'T-' + o.token.slice(3); });
+  db.menuVer = 6;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

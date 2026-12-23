@@ -25,8 +25,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForSelector('.tc', { timeout: 15000 });
 
     /* 1. tables tile */
-    ok(await page.locator('.tc.tk').count() === 1, 'Takeaway tile on tables grid');
-    ok((await page.locator('.tc.tk').innerText()).includes('Tap to start'), 'tile CTA text');
+    ok(await page.locator('.tc.tk').count() === 0, 'takeaway tile removed from tables grid');
 
     /* 2. takeaway modal + create with customer */
     await page.locator('.head .btn', { hasText: 'Takeaway order' }).click();
@@ -38,13 +37,13 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.locator('#modal-root .macts .btn', { hasText: 'Create' }).click();
     await page.waitForSelector('.tkbar', { timeout: 10000 });
     const h1 = (await page.locator('.head h1').innerText()).trim();
-    ok(/^Takeaway · TK-\d+$/.test(h1), `order view title "${h1}"`);
+    ok(/^Takeaway · T-\d+ #\d+$/.test(h1), `order view title "${h1}"`);
     ok(await page.inputValue('#tk-name') === 'Karim UI test', 'customer name saved + echoed');
     ok(await page.inputValue('#tk-phone') === '01812345678', 'phone saved + echoed');
     ok(await page.inputValue('#tk-time') === '18:30', 'pickup time echoed');
     ok(await page.locator('.tkpaid').count() === 0, 'no paid-early chip in pay-later mode');
     ok((await page.locator('.sum').innerText()).includes('Parcel packing'), 'parcel row in summary');
-    const tokPayLater = h1.split('TK-')[1];
+    const tokPayLater = (h1.match(/T-\d+/) || [])[0];
 
     /* 3. add item, send to kitchen */
     await page.locator('.menu .mi').first().click();
@@ -57,17 +56,17 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(await page.locator('.acts .btn', { hasText: 'Bill' }).count() === 1, 'bill button present');
 
     /* 3b. image-27 button restyle: grey send pill, white bill pill, circular print */
-    ok((await page.locator('.acts').getAttribute('class')).includes('tkacts'), 'takeaway acts row restyled');
     const sendBg = await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn:not(.light):not(.purple)')).backgroundColor);
-    ok(sendBg.includes('156, 163, 175'), `send button grey (${sendBg})`);
-    ok((await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn.print')).borderRadius)).includes('9999'), 'print button circular');
+    ok(!sendBg.includes('156, 163, 175'), `send button black when active (${sendBg})`);
+    ok((await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn.print')).borderRadius)).includes('21px'), 'print button same shape as tables billing');
+    ok(await page.evaluate(() => getComputedStyle(document.querySelector('.acts')).display) === 'grid', 'acts row uses tables billing grid');
     ok(!(await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).innerText()).includes('('), 'send label matches image (no count)');
 
     /* 4. kitchen board shows parcel + token */
     await page.evaluate(() => A.go('/kitchen'));
-    await page.waitForSelector('.kcard:has-text("TK-")', { timeout: 10000 });
-    const kt = await page.locator('.kcard', { hasText: 'TK-' }).first().innerText();
-    ok(kt.includes('TK-'), `kitchen card: ${kt.split('\n')[0]}`);
+    await page.waitForSelector(`.kcard:has-text("${tokPayLater}")`, { timeout: 10000 });
+    const kt = await page.locator('.kcard', { hasText: tokPayLater }).first().innerText();
+    ok(kt.includes(tokPayLater) && kt.includes('#'), `kitchen card: ${kt.split('\n')[0]}`);
 
     /* 5. orders list row */
     await page.evaluate(() => A.go('/orders'));
@@ -83,7 +82,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       return !!(t && k && (t.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING));
     });
     ok(posOk, 'nav: Takeaway tab sits beside Tables');
-    const cookTab = page.locator('.tk-tab', { hasText: 'TK-' + tokPayLater });
+    const cookTab = page.locator('.tk-tab', { hasText: tokPayLater });
     ok(await cookTab.count() === 1, 'tab for takeaway order on counter board');
     ok((await cookTab.getAttribute('class')).includes('s-cooking'), 'cooking tab purple state');
     const bare = await (await fetch(B + '/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: null }) })).json();
@@ -96,7 +95,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(true, 'tab click opens order to modify');
     await page.locator('.head .btn.light', { hasText: 'Takeaway' }).click();
     await page.waitForSelector('.tk-tab');
-    ok(await page.locator('.tk-tab', { hasText: 'TK-' + tokPayLater }).count() === 1, 'back button returns to tabs page');
+    ok(await page.locator('.tk-tab', { hasText: tokPayLater }).count() === 1, 'back button returns to tabs page');
 
     /* 6. bills view loads (pay-later order not settled yet → not listed) */
     await page.evaluate(() => A.go('/bills'));
@@ -113,9 +112,9 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForTimeout(800);
 
     /* 8. new takeaway inherits fee + pay-first button */
-    await page.evaluate(() => A.go('/tables'));
-    await page.waitForSelector('.tc.tk');
-    await page.locator('.tc.tk').click();
+    await page.evaluate(() => A.go('/takeaway'));
+    await page.waitForSelector('.tk-tab');
+    await page.locator('.head .btn', { hasText: 'New takeaway order' }).click();
     await page.waitForSelector('#tk-n');
     await page.fill('#tk-n', 'Karim UI test');
     await page.fill('#tk-p', '01812345678');
@@ -134,7 +133,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       await payBtn.click();
       await page.waitForSelector('#modal-root h3', { timeout: 8000 });
       const mh = await page.locator('#modal-root h3').innerText();
-      ok(mh.includes('Pay & print token') && mh.includes('TK-'), `pay modal header "${mh}"`);
+      ok(mh.includes('Pay & print token') && /T-\d+ #\d+/.test(mh), `pay modal header "${mh}"`);
       await page.locator('#modal-root button', { hasText: 'Cash' }).first().click();
       await page.waitForSelector('#cash-amt', { timeout: 8000 });
       await page.fill('#cash-amt', '2000');
@@ -145,7 +144,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       ok(await page.locator('.acts .btn', { hasText: 'Collect' }).count() === 0, 'no collect button while cooking (appears when ready)');
       ok(await page.evaluate(() => window.__printed >= 1), 'receipt printed via pay-first');
       const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
-      ok(pr.includes('🥡') && pr.includes('TK-'), 'receipt header has parcel + token');
+      ok(pr.includes('🥡') && /T-\d+ #\d+/.test(pr), 'receipt header has parcel + token + order no');
       ok(pr.includes('Parcel packing'), 'receipt parcel line');
       ok(pr.includes('Karim UI test') && pr.includes('01812345678'), 'receipt shows customer name + phone');
 

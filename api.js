@@ -403,7 +403,7 @@ async function handle(req, res) {
         if (tableId && db.orders.find(o => o.tableId === tableId && o.status !== 'paid')) return { code: 409, body: { error: 'Table busy' } };
         const tk = !tableId;
         const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, takeaway: tk, orderType: tk ? 'takeaway' : 'dine',
-          guests: tk ? 1 : guests, token: tk ? 'TK-' + (++db.settings.tkSeq) : null,
+          guests: tk ? 1 : guests, token: tk ? 'T-' + (++db.settings.tkSeq) : null,
           customerName: tk ? String(body.customerName || '').trim().slice(0, 60) || null : null,
           customerPhone: tk ? String(body.customerPhone || '').trim().slice(0, 24) || null : null,
           pickupAt: tk && +body.pickupAt > 0 ? +body.pickupAt : null,

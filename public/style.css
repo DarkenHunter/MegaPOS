@@ -293,11 +293,6 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 }
 
 /* ---------- takeaway / parcel channel ---------- */
-.tc.tk{background:linear-gradient(160deg,#7A58FF 0%,#5B38F5 100%);border-color:#5B38F5;--tc:#5B38F5}
-.tc.tk .tname{color:#fff}
-.tc.tk .st{color:#5B38F5;font-weight:600}
-.tc.tk .plus{color:rgba(255,255,255,.95)}
-.tc.tk .plus i{background:rgba(255,255,255,.22);color:#fff}
 .tkbar{display:flex;gap:7px;margin-top:10px;flex-wrap:wrap}
 .tkbar input{height:38px;border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:13px;background:#fff;color:var(--ink);outline:none}
 .tkbar input:focus{border-color:var(--purple)}
@@ -325,6 +320,3 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .tk-tab .pickchip{margin-top:4px}
 
 /* ---------- takeaway bill-row buttons (image-27: grey send pill, white bill pill, circular print) ---------- */
-.tkacts .btn:first-of-type{flex:1}
-.tkacts .btn:not(.light):not(.purple){background:#9CA3AF;border-color:#9CA3AF}
-.tkacts .btn.print{flex:0 0 42px;width:42px;padding:0;border-radius:9999px;justify-content:center}
