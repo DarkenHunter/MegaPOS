@@ -477,7 +477,7 @@ A_modals = {
     const o = ST.orders.find(x => x.id === oid);
     if (!o) return;
     const row = i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}<button class="del" title="Remove from bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button></span></div>`;
-    modal(`<h3>Bill review · #${o.no}</h3>
+    modal(`<h3>Bill review · ${o.takeaway && o.token ? o.token + ' #' + o.no : '#' + o.no}</h3>
     <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live.</div>
     ${o.items.map(row).join('') || '<div class="empty">Every item was removed.</div>'}
     <div class="discrow"><span class="dlab">Discount</span>
@@ -488,6 +488,7 @@ A_modals = {
       ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}</div>
     <div class="sum" style="margin-top:12px">
       <div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
+      ${o.takeaway ? `<div><span>Parcel packing</span><span style="display:inline-flex;gap:6px;align-items:center">${o.paidEarly || o.status === 'paid' ? fmt(o.parcel || 0) : `<input id="pf-val" class="din" style="width:76px;height:30px;text-align:right" type="number" min="0" value="${o.parcelFlat || 0}" onchange="A.parcelApply('${o.id}')" title="Flat packing charge — edit and press Enter">`}</span></div>` : ''}
       ${o.disc ? `<div><span style="color:var(--red)">Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
       <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
       <div class="g"><span>Total</span><span><span class="cur">৳</span>${o.total.toLocaleString('en-IN')}</span></div></div>
@@ -701,6 +702,7 @@ const A = {
     const perItem = (o.items || []).reduce((s, i) => s + (i.pf || 0) * i.qty, 0);
     modal(`<h3>Parcel packing charge</h3>
     <div class="field"><label>Flat charge for this order (৳)</label><input id="pf-flat" type="number" min="0" value="${o.parcelFlat || 0}"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 10px">${[10, 20, 50, 100].map(v => `<button class="pill" onclick="A.parcelFill(${v})">৳${v}</button>`).join('')}</div>
     <div class="muted" style="font-size:11px;line-height:16px">Per-item packing fees from the menu add ${fmt(perItem)} on this order (edit them in Menu). Total packing on this bill: <b>${fmt((o.parcelFlat || 0) + perItem)}</b>.</div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.parcelSave('${oid}')">Save →</button></div>`);
   },
@@ -708,6 +710,16 @@ const A = {
     try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ parcelFlat: +document.getElementById('pf-flat').value || 0 }) }); closeModalFn(); await refresh(); toast('Packing charge saved ✓'); }
     catch (e) { toast('⚠ ' + e.message); }
   },
+  async parcelApply(oid) {
+    try {
+      const v = +document.getElementById('pf-val').value || 0;
+      await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ parcelFlat: v }) });
+      await refresh();
+      if (ST.orders.find(x => x.id === oid)) A_modals.billReview(oid);
+      toast('Packing charge saved ✓');
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  parcelFill(v) { const el = document.getElementById('pf-flat'); if (el) el.value = v; },
   /* expenses */
   expModal() { A_modals.exp(); },
   async saveExpense() {

@@ -97,6 +97,28 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForSelector('.tk-tab');
     ok(await page.locator('.tk-tab', { hasText: tokPayLater }).count() === 1, 'back button returns to tabs page');
 
+    /* 5c. bill review: parcel row editable inline + quick-amount chips */
+    await page.locator('.tk-tab', { hasText: tokPayLater }).click();
+    await page.waitForSelector('.tkbar');
+    await page.locator('.acts .btn', { hasText: 'Bill' }).click();
+    await page.waitForSelector('#pf-val', { timeout: 8000 });
+    const bh = await page.locator('#modal-root h3').innerText();
+    ok(bh.includes(tokPayLater), `bill review title shows token (${bh})`);
+    ok((await page.locator('#modal-root').innerText()).includes('Parcel packing'), 'parcel row in bill review');
+    await page.fill('#pf-val', '25');
+    await page.dispatchEvent('#pf-val', 'change');
+    await page.waitForTimeout(900);
+    const chk = await page.evaluate(() => { const o = ST.orders.find(x => x.customerName === 'Karim UI test' && x.status !== 'paid'); return { flat: o.parcelFlat, parcel: o.parcel, sub: o.sub, vat: o.vat, total: o.total }; });
+    ok(chk.flat === 25 && chk.parcel === 25, 'inline parcel edit applies');
+    ok(chk.total === chk.sub + chk.parcel + chk.vat, 'total recomputed with packing');
+    await page.evaluate(() => A.parcelModal(ST.orders.find(x => x.customerName === 'Karim UI test' && x.status !== 'paid').id));
+    await page.waitForSelector('#pf-flat');
+    ok(await page.locator('#modal-root .pill', { hasText: '\u09F3' }).count() === 4, 'packing popup quick amounts 10/20/50/100');
+    await page.locator('#modal-root .pill', { hasText: '\u09F350' }).click();
+    ok(await page.inputValue('#pf-flat') === '50', 'chip fills amount');
+    await page.evaluate(() => A.close());
+    await page.waitForTimeout(300);
+
     /* 6. bills view loads (pay-later order not settled yet → not listed) */
     await page.evaluate(() => A.go('/bills'));
     await page.waitForSelector('#bill-q').catch(() => {});
