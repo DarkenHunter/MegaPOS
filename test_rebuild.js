@@ -28,9 +28,12 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-search').count() === 1, 'search box');
 
   console.log('— Dashboard —');
-  ok(await page.locator('.sl-stackcard .sl-logotile2 svg').count() === 1, 'stackcard identity tile w/ restaurant logo mark');
-  ok((await page.locator('.sl-maincard .brand').textContent()).length > 0, 'restaurant name on card');
-  ok((await page.locator('.sl-maincard .per').textContent()).includes('2026'), 'date under name');
+  ok(await page.locator('.sl-teamcard .sl-tclogo svg').count() === 1, 'purple team card w/ logo mark fallback');
+  ok(await page.locator('.sl-teamcard .sl-tclogo img').count() === 0, 'no img while logo unset');
+  ok(((await page.locator('.sl-tcname').textContent()) || '').length > 3, 'restaurant name on purple card');
+  ok(((await page.locator('.sl-tcdate').textContent()) || '').match(/\d+ \w+ 2026/) != null, 'full date under name');
+  const st1 = await page.locator('.sl-tcstats').textContent();
+  ok(/Active staff\s*\d/.test(st1.replace(/\s+/g, ' ')) && /Clocked in\s*\d/.test(st1.replace(/\s+/g, ' ')), 'ACTIVE STAFF + CLOCKED IN stat columns');
   ok(await page.locator('.sl-netrow').count() === 1, 'net payroll row');
   ok(await page.locator('.sl-accbtn').count() === 2, 'payroll breakdown + departments accordions');
   const netTxt = await page.locator('.sl-netrow .v').textContent();
@@ -60,7 +63,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-ddmenu.open button').count() === 4, 'dept menu 4 options');
   await page.locator('.sl-ddmenu.open button').nth(1).click(); await page.waitForTimeout(400); // Kitchen
   ok((await page.locator('.sl-ddbtn').first().textContent()).includes('Kitchen'), 'dept filter → Kitchen');
-  ok((await page.locator('.sl-maincard .val').textContent()).includes('Staff'), 'roster count updates on card');
+  ok((await page.locator('.sl-tcstats').textContent()).match(/\d/g) != null, 'stat numbers render');
   await page.locator('.sl-ddbtn').first().click(); await page.waitForTimeout(200);
   await page.locator('.sl-ddmenu.open button').first().click(); await page.waitForTimeout(300); // back to All
 
@@ -308,6 +311,33 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(qcashCheck, '.qcash rule still in style.css');
   const dtypCheck = await page.evaluate(() => { for (const s of document.styleSheets) { try { for (const r of s.cssRules) { if (r.selectorText === '.dtyp button.on') return true; } } catch (e) {} } return false; });
   ok(dtypCheck, '.dtyp button.on rule intact');
+
+  /* ---------- logo upload end-to-end (Settings → card) ---------- */
+  console.log('— Logo upload flow —');
+  require('fs').writeFileSync('/tmp/logo-test.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAF0lEQVR4nGP8z8Dwn4EIwESMolGFC9cPAF1xA98FGKP2AAAAAElFTkSuQmCC', 'base64'));
+  await page.evaluate(() => { location.hash = '#/admin/settings'; });
+  await page.waitForTimeout(1200);
+  ok(await page.locator('#logo-prev').count() === 1, 'settings logo field present');
+  const [fc] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('button', { hasText: 'Upload' }).click(),
+  ]);
+  await fc.setFiles('/tmp/logo-test.png');
+  await page.waitForTimeout(600);
+  ok(await page.locator('#logo-prev img').count() === 1, 'preview shows picked logo');
+  await page.locator('button', { hasText: 'Save settings' }).click();
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { location.hash = '#/admin/staff'; });
+  await page.waitForTimeout(1600);
+  ok(await page.locator('.sl-teamcard .sl-tclogo img').count() === 1, 'uploaded logo renders on dashboard card');
+  /* restore: remove logo via settings */
+  await page.evaluate(() => { location.hash = '#/admin/settings'; });
+  await page.waitForTimeout(1200);
+  await page.locator('button', { hasText: 'Remove' }).click(); await page.waitForTimeout(300);
+  await page.locator('button', { hasText: 'Save settings' }).click(); await page.waitForTimeout(1500);
+  await page.evaluate(() => { location.hash = '#/admin/staff'; });
+  await page.waitForTimeout(1600);
+  ok(await page.locator('.sl-teamcard .sl-tclogo svg').count() === 1, 'logo removed → brand-mark fallback restored');
 
   /* ---------- screenshots ---------- */
   await page.evaluate(() => { location.hash = '#/admin/staff'; });

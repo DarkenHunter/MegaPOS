@@ -298,6 +298,14 @@ function vSettings() {
       <div class="ch">Restaurant</div>
       <div class="field" style="margin-top:14px"><label>Restaurant name</label><input id="s-name" value="${esc(ST.settings.name)}"></div>
       <div class="field"><label>VAT rate (%) — default 5% for restaurants</label><input id="s-vat" type="number" min="0" max="99" step="0.5" value="${ST.settings.vatRate}"></div>
+      <div class="field"><label>Restaurant logo — shows on the Staff dashboard card</label>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span id="logo-prev">${A._logoDraft ? `<img src="${A._logoDraft}" style="height:44px;width:44px;object-fit:contain;border-radius:9px;border:1px solid var(--line);background:#fff;padding:3px">`
+            : ST.settings.logo ? `<img src="${ST.settings.logo}" style="height:44px;width:44px;object-fit:contain;border-radius:9px;border:1px solid var(--line);background:#fff;padding:3px">`
+            : `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`}</span>
+          <button class="btn light mini2" onclick="A.logoPick()">Upload</button>
+          <button class="btn light mini2" style="color:var(--red)" onclick="A.logoClear()">Remove</button>
+        </div></div>
       <div class="muted" style="font-size:11px;line-height:16px">The VAT rate applies to new bills. An NBR EFD/SDC fiscal device can print the Mushak 6.3 receipt on top of these bills — that step plugs in later.</div>
       <div style="margin-top:14px"><button class="btn" onclick="A.saveSettings()">Save settings</button></div>
     </div>
@@ -617,7 +625,31 @@ const A = {
   async toggleItem(id, av) { await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify({ available: av }) }); await refresh(); },
   async delItem(id) { confirmModal('Delete this item from the menu? Past bills keep their records.', async () => { await api(`/api/menu/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Item deleted'); }, 'Delete'); },
   /* settings */
-  async saveSettings() { await api('/api/settings', { method: 'POST', body: JSON.stringify({ name: $('#s-name').value, vatRate: +$('#s-vat').value }) }); await refresh(); toast('Settings saved ✓'); },
+  logoPick() {
+    const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*';
+    f.onchange = () => { const file = f.files[0]; if (!file) return;
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => { const c = document.createElement('canvas'); const M = 256;
+        const s = Math.min(1, M / Math.max(img.width, img.height));
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        A._logoDraft = c.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85);
+        URL.revokeObjectURL(url);
+        document.getElementById('logo-prev').innerHTML = `<img src="${A._logoDraft}" style="height:44px;width:44px;object-fit:contain;border-radius:9px;border:1px solid var(--line);background:#fff;padding:3px">`;
+        toast('Logo ready — press Save settings'); };
+      img.onerror = () => { URL.revokeObjectURL(url); toast('⚠ Could not read that image'); };
+      img.src = url; };
+    f.click();
+  },
+  logoClear() { A._logoDraft = ''; const p = document.getElementById('logo-prev');
+    if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
+    toast('Logo cleared — press Save settings'); },
+  async saveSettings() {
+    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value };
+    if (A._logoDraft != null) body.logo = A._logoDraft;
+    await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+    A._logoDraft = null; await refresh(); toast('Settings saved ✓');
+  },
   demo(op) {
     if (op === 'clear') confirmModal('All orders, bills and expenses will be erased. Tables and menu stay. Use this when going live.', doDemo, 'Clear everything');
     else confirmModal('Regenerate the sample sales, live tables and expenses?', doDemo, 'Reload demo');

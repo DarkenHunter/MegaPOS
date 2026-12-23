@@ -75,7 +75,8 @@ function slAttArc(onTime, late, off) {
 /* --- fresh build: restaurant identity tile (logo w/ graceful brand-mark fallback) --- */
 const slRestLogo = () => ST.settings.logo
   ? `<img src="${esc(ST.settings.logo)}" alt="logo">`
-  : `<svg width="30" height="18" viewBox="0 0 30 18" fill="none"><circle cx="9" cy="9" r="6.5" stroke="#FFFFFF" stroke-width="3"/><circle cx="21" cy="9" r="6.5" stroke="rgba(255,255,255,.55)" stroke-width="3"/></svg>`;
+  : `<svg width="36" height="21" viewBox="0 0 36 21" fill="none"><circle cx="11" cy="10.5" r="7" stroke="#6D4AFF" stroke-width="3.4"/><circle cx="25" cy="10.5" r="7" stroke="rgba(109,74,255,.45)" stroke-width="3.4"/></svg>`;
+const slTodayLong = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
 const ICO = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   gear: '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -207,11 +208,13 @@ function slViewDashboard() {
     <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
       <div>
         <div class="sl-ch"><h2>My team</h2><button class="sl-pill sl-g" style="padding:6px 13px;font-size:12px;display:inline-flex;align-items:center;gap:5px" onclick="A.slEditEmp()">${ICO.plus} Add staff</button></div>
-        <div class="sl-stackcard">
-          <div class="sl-logotile2">${slRestLogo()}</div>
-          <div class="sl-maincard">
-            <div class="top"><div><div class="brand">${esc((ST.settings.name || 'Restaurant').toUpperCase())}</div><div class="per">${slMonthLbl(SLDASH)}</div></div>${ICO.wifi}</div>
-            <div class="bot"><div><div class="lbl">Active Roster</div><div class="val">••• ${list.filter(e => e.status === 'active').length} Staff</div></div><span class="in tnum">${presentCount + lateOrEarly} In</span></div>
+        <div class="sl-teamcard">
+          <div class="sl-tclogo">${slRestLogo()}</div>
+          <div class="sl-tcname">${esc((ST.settings.name || 'Restaurant').toUpperCase())}</div>
+          <div class="sl-tcdate">${slTodayLong()}</div>
+          <div class="sl-tcstats">
+            <div><span class="l">Active staff</span><b class="tnum">${list.filter(e => e.status === 'active').length}</b></div>
+            <div><span class="l">Clocked in</span><b class="tnum">${presentCount + lateOrEarly}</b></div>
           </div>
         </div>
         <div class="sl-netrow"><div class="l">${ICO.wallet} Net payroll</div><div class="v">${slCur(totalNet)}</div></div>

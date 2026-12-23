@@ -78,6 +78,10 @@ async function handle(req, res) {
       return run(db => {
         if ('name' in body) db.settings.name = body.name;
         if ('vatRate' in body) db.settings.vatRate = Math.max(0, Math.min(99, +body.vatRate || 0));
+        if ('logo' in body) { const v = String(body.logo || '');
+          if (v && !/^data:image\/(png|jpe?g|webp|gif);base64,/.test(v)) return { code: 400, body: { error: 'logo must be a data:image URI' } };
+          if (v.length > 200000) return { code: 400, body: { error: 'logo too large (max ~150KB)' } };
+          db.settings.logo = v; }
         return { code: 200, body: db.settings };
       });
     }
