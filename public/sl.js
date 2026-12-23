@@ -64,13 +64,13 @@ function slSpline(vals, stroke, dotFill, txt) {
 /* --- fresh build: attendance half-donut (recreated from scratch, old slGauge deleted) --- */
 function slAttArc(onTime, late, off) {
   const total = Math.max(1, onTime + late + off);
-  const CX = 132, CY = 152, R = 100, W = 17, PAD = 0.013;
+  const CX = 132, CY = 152, R = 100, W = 20, PAD = 0.014;
   const P = f => { const th = Math.PI * (1 + f); return `${(CX + R * Math.cos(th)).toFixed(1)} ${(CY + R * Math.sin(th)).toFixed(1)}`; };
   const arc = (a, b, color) => b - a < 0.004 ? '' :
     `<path d="M ${P(a + PAD)} A ${R} ${R} 0 0 1 ${P(b - PAD)}" fill="none" stroke="${color}" stroke-width="${W}" stroke-linecap="round"/>`;
   const f1 = onTime / total, f2 = f1 + late / total;
   const track = `<path d="M ${P(0)} A ${R} ${R} 0 0 1 ${P(1)}" fill="none" stroke="#F1F2F5" stroke-width="${W}" stroke-linecap="round"/>`;
-  return `<svg viewBox="0 0 264 172">${track}${arc(0, f1, '#F04422')}${arc(f1, f2, '#F7C631')}${arc(f2, 1, '#6D4AFF')}</svg>`;
+  return `<svg viewBox="0 0 264 172">${track}${arc(0, f1, '#C9623F')}${arc(f1, f2, '#E5C15E')}${arc(f2, 1, '#6163F1')}</svg>`;
 }
 /* --- fresh build: restaurant identity tile (logo w/ graceful brand-mark fallback) --- */
 const slRestLogo = () => ST.settings.logo
@@ -252,7 +252,7 @@ function slViewDashboard() {
           <div class="sl-attviz">${slAttArc(presentCount, lateOrEarly, offAll)}
             <div class="sl-attmid"><div class="n tnum"><b>${presentCount + lateOrEarly}</b><span class="den">/${list.filter(e => e.status === 'active').length}</span></div><div class="t">Clocked in today</div></div>
           </div>
-          <div class="sl-attlegend"><span><i style="background:#F04422"></i>On-time (${presentCount})</span><span><i style="background:#F7C631"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6D4AFF"></i>Leave/Off (${offAll})</span></div>
+          <div class="sl-attlegend"><span><i style="background:#C9623F"></i>On-time (${presentCount})</span><span><i style="background:#E5C15E"></i>Late/Early (${lateOrEarly})</span><span><i style="background:#6163F1"></i>Leave/Off (${offAll})</span></div>
         </div>
       </div>
       <div class="sl-row2">
