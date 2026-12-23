@@ -65,13 +65,13 @@ function slGauge(onTime, mid, off) {
   const total = Math.max(1, onTime + mid + off);
   const seg = (a, b, color) => {
     if (b - a < 0.004) return '';
-    const pt = f => { const th = Math.PI * (1 + f); return `${(110 + 84 * Math.cos(th)).toFixed(1)} ${(132 + 84 * Math.sin(th)).toFixed(1)}`; };
+    const pt = f => { const th = Math.PI * (1 + f); return `${(130 + 100 * Math.cos(th)).toFixed(1)} ${(150 + 100 * Math.sin(th)).toFixed(1)}`; };
     const pad = 0.012;
-    return `<path d="M ${pt(a + pad)} A 84 84 0 0 1 ${pt(b - pad)}" fill="none" stroke="${color}" stroke-width="11" stroke-linecap="round"/>`;
+    return `<path d="M ${pt(a + pad)} A 100 100 0 0 1 ${pt(b - pad)}" fill="none" stroke="${color}" stroke-width="16" stroke-linecap="round"/>`;
   };
   const f1 = onTime / total, f2 = f1 + mid / total;
-  return `<svg viewBox="0 0 220 148">
-    <path d="M 26 132 A 84 84 0 0 1 194 132" fill="none" stroke="#F1F2F5" stroke-width="11" stroke-linecap="round"/>
+  return `<svg viewBox="0 0 260 170">
+    <path d="M 30 150 A 100 100 0 0 1 230 150" fill="none" stroke="#F1F2F5" stroke-width="16" stroke-linecap="round"/>
     ${seg(0, f1, '#F04422')}${seg(f1, f2, '#F7C631')}${seg(f2, 1, '#6D4AFF')}</svg>`;
 }
 const ICO = {
