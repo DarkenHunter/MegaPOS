@@ -938,7 +938,7 @@ const A = {
       const rows1 = o.items.map(i => {
         const amt = ((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN');
         const subs = (i.sel || []).map(x => esc(x.l)).concat(i.note ? ['Note: ' + esc(i.note)] : []);
-        return `<div class="r-it"><span class="nm">${i.qty}× ${esc(i.name).toUpperCase()}</span><span class="pr">৳${amt}</span>${subs.length ? `<div class="r-sub">${subs.join(' · ')}</div>` : ''}</div>`;
+        return `<div class="r-it"><span class="q">${i.qty}×</span><span class="nm">${esc(i.name).toUpperCase()}</span><span class="pr">৳${amt}</span>${subs.length ? `<div class="r-sub">${subs.join(' · ')}</div>` : ''}</div>`;
       }).join('');
       document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1">
       ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
@@ -957,7 +957,7 @@ const A = {
         ${o.takeaway && o.pickupAt ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       </div>
       <div class="r-dash"></div>
-      <div class="r-items">${rows1 || '<div class="r-it"><span class="nm">NO ITEMS</span></div>'}</div>
+      <div class="r-items">${rows1 || '<div class="r-it"><span class="q">—</span><span class="nm">NO ITEMS</span></div>'}</div>
       <div class="r-dash"></div>
       <div class="r-tot"><span>SUBTOTAL</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
       ${o.parcel ? `<div class="r-tot"><span>PARCEL PACKING</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
