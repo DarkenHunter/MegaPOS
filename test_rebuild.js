@@ -292,9 +292,10 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   await page.evaluate(() => { location.hash = '#/admin/staff/staff'; });
   await page.waitForTimeout(1500);
   ok(await page.locator('.sl-navtab.on').textContent() === 'Staff', 'staff tab active');
-  ok(await page.locator('.sl-dirgrid .sl-emp').count() === 5, '5 directory cards');
-  ok(await page.locator('.sl-emp .avaw').count() === 5, 'black avatar tiles');
-  ok(await page.locator('.sl-emp .tile').count() === 10, '2 grey tiles per card');
+  const nEmp = await page.evaluate(() => (ST.sl && ST.sl.employees ? ST.sl.employees.length : 0));
+  ok(await page.locator('.sl-dirgrid .sl-emp').count() === nEmp, `directory cards = employees (${nEmp})`);
+  ok(await page.locator('.sl-emp .avaw').count() === nEmp, 'avatar tile per card');
+  ok(await page.locator('.sl-emp .tile').count() === nEmp * 2, '2 grey tiles per card');
   ok((await page.locator('.sl-emp').first().locator('.acts').textContent()).includes('View Payslip'), 'card actions');
   /* add staff modal */
   await page.locator('.sl-ctab span', { hasText: 'Add staff' }).click(); await page.waitForTimeout(350);

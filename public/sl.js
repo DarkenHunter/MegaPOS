@@ -323,7 +323,7 @@ function slViewSchedule() {
     <div class="sl-twrap"><table class="sl-grid-card" style="min-width:820px"><thead><tr>
       <th>Employee</th>${S.days.map((d, i) => `<th>${DN[i]} <span style="color:#0A0B0E;font-weight:600">${new Date(d + 'T12:00:00Z').getDate()}</span></th>`).join('')}<th>Hrs</th></tr></thead><tbody>
       ${list.map(e => { const hrs = Math.round(hoursOf(e.id) * 10) / 10; const over = hrs > cap;
-        return `<tr><td><div class="nm" style="font-size:13px">${esc(e.fullName)}</div><div class="sub">${esc(e.roleTitle)}</div></td>
+        return `<tr><td><div class="nm" style="font-size:13px">${esc(e.fullName)}</div><div class="sub">${esc(e.callName || e.fullName.split(' ')[0])} · ${esc(e.roleTitle)}</div></td>
         ${S.days.map(d => `<td><button class="sl-cellbtn ${slCellCls(shiftOf(e.id, d))}" onclick="A.slEditShift('${e.id}','${d}')" title="Click to set preset or custom time">${slCellInner(shiftOf(e.id, d))}</button></td>`).join('')}
         <td class="tnum" style="font-size:13px;font-weight:600;${over ? 'color:#E03E1A' : 'color:#0A0B0E'}">${slH(hrs)} ${over ? '⚠' : ''}</td></tr>`; }).join('') || '<tr><td colspan="9" style="color:#6B7280;padding:14px">No staff match.</td></tr>'}
     </tbody></table></div>
@@ -775,6 +775,7 @@ Object.assign(window.A, {
     const e = id ? slEmp(id) : null;
     slModal(`${slModalHead(`${e ? 'Edit' : 'Add'} staff`)}
       ${slField('Full name', slIn('se-name', e ? e.fullName : '', 'e.g. Karim Hossain'))}
+      ${slField('Call name — shown in POS waiter suggestions', slIn('se-call', e ? (e.callName || '') : '', 'Short name, e.g. Karim'))}
       ${slField('Role', slIn('se-role', e ? e.roleTitle : '', 'Waiter / Chef / Cashier'))}
       ${slField('Department', slSel('se-dept', [['Kitchen', 'Kitchen (BOH)'], ['Service', 'Service (FOH)'], ['Delivery', 'Delivery']], e ? e.department : 'Service'))}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -785,7 +786,7 @@ Object.assign(window.A, {
       ${slActs(e ? `<button class="sl-pill sl-wht" style="color:#DC2626" onclick="A.slToggleEmp('${e.id}')">${e.status === 'inactive' ? 'Activate' : 'Set Inactive'}</button>` : '', `A.slSaveEmp('${e ? e.id : ''}')`, `${e ? 'Save' : 'Add'} →`)}`);
   },
   async slSaveEmp(id) {
-    const body = { fullName: sl$('#se-name').value, roleTitle: sl$('#se-role').value, department: sl$('#se-dept').value,
+    const body = { fullName: sl$('#se-name').value, callName: sl$('#se-call') ? sl$('#se-call').value : '', roleTitle: sl$('#se-role').value, department: sl$('#se-dept').value,
       baseRate: +sl$('#se-base').value || 0, hourlyRate: +sl$('#se-hourly').value || 0, phone: sl$('#se-phone').value };
     if (!body.fullName.trim()) return toast('⚠ Name required');
     if (body.hourlyRate <= 0) body.hourlyRate = Math.max(30, Math.round(body.baseRate / 208));

@@ -64,8 +64,11 @@ async function handle(req, res) {
     if ((mt = p.match(/^\/api\/expenses\/([\w-]+)$/)) && m === 'DELETE') {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
     }
+    const saneComps = arr => (Array.isArray(arr) ? arr : []).filter(c => c && String(c.name || '').trim())
+      .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen' })).slice(0, 8);
+    const saneStation = s => ['kitchen', 'barista'].includes(s) ? s : 'kitchen';
     if (p === '/api/menu' && m === 'POST') {
-      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)) };
+      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)), station: saneStation(body.station), components: saneComps(body.components) };
       return run(db => { db.menu.push(mi); return { code: 200, body: mi }; });
     }
     if ((mt = p.match(/^\/api\/menu\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
@@ -77,6 +80,8 @@ async function handle(req, res) {
         if ('desc' in body) mi.desc = String(body.desc || '');
         if ('sub' in body) mi.sub = String(body.sub || '').trim().slice(0, 60);
         if ('parcelFee' in body) mi.parcelFee = Math.max(0, Math.round(+body.parcelFee || 0));
+        if ('station' in body) mi.station = saneStation(body.station);
+        if ('components' in body) mi.components = saneComps(body.components);
         if ('opts' in body) mi.opts = core.saneOpts(body.opts);
         return { code: 200, body: mi };
       });
@@ -92,6 +97,7 @@ async function handle(req, res) {
         if ('tkLabel' in body) db.settings.tkLabel = String(body.tkLabel || '').trim().slice(0, 20) || 'Takeaway';
         if ('tkParcelFee' in body) db.settings.tkParcelFee = Math.max(0, Math.round(+body.tkParcelFee || 0));
         if ('tkPayFirst' in body) db.settings.tkPayFirst = !!body.tkPayFirst;
+        if ('kotPrint' in body) db.settings.kotPrint = !!body.kotPrint;
         return { code: 200, body: db.settings };
       });
     }
@@ -360,7 +366,7 @@ async function handle(req, res) {
       core.slEnsurePayroll(db, period);
       const rows = db.slPayroll.filter(r => r.period === period).map(r => {
         const e = db.slEmployees.find(x => x.id === r.employeeId);
-        return { ...r, employee: e ? { id: e.id, name: e.fullName, role: e.roleTitle, dept: e.department, hourlyRate: e.hourlyRate } : null,
+        return { ...r, employee: e ? { id: e.id, name: e.fullName, callName: e.callName || String(e.fullName || '').split(' ')[0], role: e.roleTitle, dept: e.department, hourlyRate: e.hourlyRate } : null,
           adjustments: db.slAdjustments.filter(a => a.payrollId === r.id) };
       }).filter(r => r.employee).sort((a, b) => a.employee.name.localeCompare(b.employee.name));
       return json(res, 200, { period, rows });
@@ -419,7 +425,7 @@ async function handle(req, res) {
 
     if (p === '/api/staff/employees' && m === 'POST') {
       return run(db => {
-        const e = { id: core.uid('e_'), fullName: String(body.fullName || '').trim().slice(0, 80), roleTitle: String(body.roleTitle || '').trim().slice(0, 60),
+        const e = { id: core.uid('e_'), fullName: String(body.fullName || '').trim().slice(0, 80), callName: String(body.callName || '').trim().slice(0, 30) || String(body.fullName || '').trim().split(' ')[0] || '', roleTitle: String(body.roleTitle || '').trim().slice(0, 60),
           department: ['Kitchen', 'Service', 'Delivery'].includes(body.department) ? body.department : 'Service',
           payType: 'monthly', baseRate: Math.max(0, Math.round(+body.baseRate || 0)),
           hourlyRate: Math.max(0, Math.round(+body.hourlyRate || 0)) || Math.max(30, Math.round(Math.max(0, Math.round(+body.baseRate || 0)) / 208)),
@@ -436,6 +442,7 @@ async function handle(req, res) {
         const e = db.slEmployees.find(x => x.id === mt[1]);
         if (!e) return { code: 404, body: { error: 'No employee' } };
         ['fullName', 'roleTitle', 'phone'].forEach(k => { if (k in body) e[k] = String(body[k]).trim().slice(0, 80); });
+        if ('callName' in body) e.callName = String(body.callName || '').trim().slice(0, 30);
         if ('department' in body && ['Kitchen', 'Service', 'Delivery'].includes(body.department)) e.department = body.department;
         if ('baseRate' in body) e.baseRate = Math.max(0, Math.round(+body.baseRate || 0));
         if ('hourlyRate' in body) e.hourlyRate = Math.max(0, Math.round(+body.hourlyRate || 0));
@@ -529,7 +536,7 @@ async function handle(req, res) {
         return { code: 200, body: o };
       });
     }
-    if ((mt = p.match(/^\/api\/orders\/([\w-]+)\/(send|ready|bill|served|pay|payfirst|collect)$/)) && m === 'POST') {
+    if ((mt = p.match(/^\/api\/orders\/([\w-]+)\/(send|ready|bill|served|pay|payfirst|collect|barista)$/)) && m === 'POST') {
       return run(db => {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
@@ -548,6 +555,9 @@ async function handle(req, res) {
         } else if (act === 'served') {
           o.status = 'served'; o.served = true; o.servedAt = Date.now();
           if (o.takeaway && !o.collectedAt) { o.collectedAt = Date.now(); o.collectedBy = o.waiter; }
+        } else if (act === 'barista') {
+          if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
+          o.baristaDoneAt = Date.now();
         } else if (act === 'collect') {
           if (!o.takeaway) return { code: 400, body: { error: 'Collect is for takeaway orders' } };
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };

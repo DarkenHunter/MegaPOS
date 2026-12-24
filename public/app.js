@@ -112,14 +112,14 @@ function vOrder() {
       ${subs.length ? `<div class="subcats"><button class="pill ${SUB === 'All' ? 'on' : ''}" onclick="A.sub('All')">All ${esc(CAT)}</button>
       ${subs.map(sc => `<button class="pill ${SUB === sc ? 'on' : ''}" onclick="A.sub('${esc(sc)}')">${esc(sc)}</button>`).join('')}</div>` : ''}
       <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" onclick="A.addItem('${o.id}','${m.id}')">
-        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
+        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Barista</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
     </div>
     <div class="card ticket" data-sc>
       <div class="ch"><span>${o.takeaway ? esc(o.token ? o.token + ' #' + o.no : '#' + o.no) + ' · parcel' : 'Order #' + o.no}</span>${chip(lb, col)}</div>
       ${sent.length ? `<div class="sec"><span>Sent to kitchen${o.sentAt ? ' · ' + new Date(o.sentAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span>🔒</span></div>
-      ${sent.map(i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty}</span></div>`).join('')}` : ''}
+      ${sent.map(i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${barTag(i)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty}</span></div>`).join('')}` : ''}
       <div class="sec" style="color:var(--purple)"><span>${sent.length ? 'Add-on · not sent yet' : 'New items'}</span><span>${pend.length} item${pend.length !== 1 ? 's' : ''}</span></div>
       ${pend.length ? `<div class="new">${pend.map(i => `<div class="row">
         <span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : `<button class="nchip" onclick="A.noteModal('${o.id}','${i.id}')">＋ note</button>`}</span>
@@ -140,27 +140,28 @@ function vOrder() {
         ${o.paidEarly && o.status === 'ready' ? `<button class="btn purple" onclick="A.collect('${o.id}')">Collect &amp; close</button>` : ''}
         <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
         <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
-      ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
-        <div class="wb-row"><input class="wb-main" value="${esc(o.waiter)}" list="waiter-list" onchange="A.waiterSave('${o.id}', this)" placeholder="Waiter name">
-        <datalist id="waiter-list">${ST.settings.staff.map(w => `<option value="${esc(w)}">`).join('')}</datalist></div>
-        ${o.waiters.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('')}
-        ${WADD ? `<span class="wb-add"><input id="wb-new" list="waiter-list" placeholder="Name" onkeydown="if(event.key==='Enter')A.waiterAdd('${o.id}')"><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button></span>`
-          : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
-      </div>` : ''}
+      ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow"><button class="btn light print" title="Print KOT again — kitchen + barista tickets" onclick="A.reprintKOT('${o.id}')">🍴</button></div>` : ''}
     </div>
-  </div>`);
+  </div>
+  ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
+    <div class="wb-row"><span class="wwrap"><input class="wb-main waiter-input" value="${esc(o.waiter)}" data-oid="${o.id}" onchange="A.waiterSave('${o.id}', this)" oninput="A.waiterSuggest(this)" placeholder="Waiter name"><div class="wdd"></div></span></div>
+    ${o.waiters.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('')}
+    ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button></span>`
+      : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
+  </div>` : ''}`);
 }
 
 let KT_SEEN = null;
 function vKitchen() {
-  const act = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt));
+  const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'kitchen').length);
   const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready');
   const unsent = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => !i.sentAt));
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
   const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar"></span>
     <div class="kh"><span>${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     ${o.takeaway && o.pickupAt ? `<div style="margin:-4px 0 6px">${pickChip(o)}</div>` : ''}
-    <div class="ki">${o.items.filter(i => i.sentAt).map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
+    <div class="ki">${kotLines(o, 'kitchen').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
+    ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Barista: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
     ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Kitchen', POS_TABS, `
   <div class="head"><h1>Kitchen board</h1><span class="sub">KOTs appear here the moment a waiter sends them</span></div>
@@ -168,6 +169,20 @@ function vKitchen() {
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
   <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
   KT_SEEN = act.map(o => o.id);
+}
+
+function vBarista() {
+  const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'barista').length);
+  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready' || o.status === 'served' || o.status === 'bill');
+  const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
+  const card = o => `<div class="kcard ${o.status !== 'cooking' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
+    <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
+    <div class="ki">${kotLines(o, 'barista').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
+    <button class="btn purple kbtn" onclick="A.baristaDone('${o.id}')">✓ Barista done</button></div>`;
+  return shell('Barista', POS_TABS, `
+  <div class="head"><h1>☕ Barista board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
+  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>`);
 }
 
 function vOrders() {
@@ -409,6 +424,8 @@ function vSettings() {
       <div class="field"><label>Pay-first mode</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-tk-payfirst" type="checkbox" ${ST.settings.tkPayFirst ? 'checked' : ''} style="width:auto"> Customers pay when ordering — kitchen ticket prints after payment</label></div>
       <div class="muted" style="font-size:11px;line-height:16px">Pickup tokens run continuously (TK-401, 402 …) and never repeat. Per-item packing fees are set in the menu editor. Phone orders take a pickup time and surface on the kitchen board as it approaches.</div>
+      <div class="field" style="margin-top:12px"><label>Printing</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-kot" type="checkbox" ${ST.settings.kotPrint !== false ? 'checked' : ''} style="width:auto"> Print a KOT when sending to kitchen — one ticket per station (Kitchen + Barista). Off = send to kitchen only, no print.</label></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
@@ -435,7 +452,7 @@ function vFloorsAdmin() {
   }).join('');
 }
 
-const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Bills', '/bills']];
+const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Barista', '/barista'], ['Bills', '/bills']];
 const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Staff', '/admin/staff'], ['Settings', '/admin/settings']];
 
 /* ---------- modals ---------- */
@@ -443,9 +460,8 @@ A_modals = {
   startOrder(tid) {
     const t = ST.tables.find(x => x.id === tid);
     modal(`<h3>Start order · ${t.name}</h3>
-    <div class="field"><label>Waiter handling this table — pick a regular or type a new name</label>
-      <input id="w-name" list="waiter-list-modal" placeholder="e.g. ${esc(ST.settings.staff[0] || 'Karim')} or type any name">
-      <datalist id="waiter-list-modal">${ST.settings.staff.map(w => `<option value="${esc(w)}">`).join('')}</datalist></div>
+    <div class="field"><label>Waiter handling this table — suggestions come from Staff management (call names). Type a new name for a day-hire.</label>
+      <span class="wwrap"><input id="w-name" class="waiter-input" placeholder="Type to search — e.g. W for Wahid, Wasim…" oninput="A.waiterSuggest(this)" autocomplete="off"><div class="wdd"></div></span></div>
     <div class="field"><label>Guests</label>
       <div class="stepper" style="width:110px;justify-content:space-between;padding:8px 12px"><button onclick="A.gstep(-1)">−</button><b id="gval">2</b><button onclick="A.gstep(1)">+</button></div></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.createOrder('${tid}')">Open table →</button></div>`);
@@ -590,6 +606,9 @@ A_modals = {
     <div class="field"><label>Name (Bangla)</label><input id="m-bn" value="${m ? esc(m.bn) : ''}"></div>
     <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
     <div class="field"><label>Parcel fee (৳) — packing charge added when this item is sold as takeaway, 0 = none</label><input id="m-pf" type="number" min="0" value="${m ? (m.parcelFee || 0) : 0}"></div>
+    <div class="field"><label>Goes to — Kitchen = food, Barista = drinks &amp; juice</label><select id="m-station"><option value="kitchen" ${!m || m.station !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${m && m.station === 'barista' ? 'selected' : ''}>Barista (drinks &amp; juice)</option></select></div>
+    <div class="field"><label>Combo components — one per line "Name | kitchen" or "Name | barista". A combo is split across stations when sent (e.g. Indian Biryani Combo: Kacchi | kitchen, Kebab | kitchen, Lassi | barista). Leave empty for normal items.</label>
+      <textarea id="m-comps" rows="2" placeholder="Sweet Lassi | barista">${m && (m.components || []).length ? esc(m.components.map(c => `${c.name} | ${c.station}`).join('\n')) : ''}</textarea></div>
     <div class="field"><label>Description — what's included (optional)</label><textarea id="m-desc" rows="2">${m ? esc(m.desc || '') : ''}</textarea></div>
     <div class="field"><label>Options — customer picks one per group before adding (e.g. Side: Turkish Rice (Basmati) / Naan / 50/50 Rice &amp; Naan). One choice per line; extra price: "Large | +50"</label>
       <div id="optedit">${optEditHTML()}</div>
@@ -605,6 +624,19 @@ function pickChip(o) {
   const mins = Math.round((o.pickupAt - Date.now()) / 60000);
   const [l, c] = mins < 0 ? [`pickup ${-mins}m overdue`, '#FF4B24'] : mins <= 15 ? [`pickup in ${mins}m`, '#E39B00'] : [`pickup in ${mins}m`, '#8A8D96'];
   return `<span class="pickchip" style="background:${c}">${l}</span>`;
+}
+const barTag = i => i && i.station === 'barista' && !(i.components || []).length ? ' <span class="bar-tag">☕</span>' : '';
+function kotLines(o, station) {
+  const out = [];
+  (o.items || []).filter(i => i.sentAt).forEach(i => {
+    const comps = (i.components || []).length ? i.components : [{ name: i.name, station: i.station || 'kitchen' }];
+    comps.forEach((c, ci) => {
+      if ((c.station || 'kitchen') !== station) return;
+      const first = ci === 0;
+      out.push({ qty: i.qty, name: c.name, sel: i.sel || [], note: first ? i.note : null });
+    });
+  });
+  return out;
 }
 
 /* ---------- actions ---------- */
@@ -709,16 +741,25 @@ const A = {
   async guests(oid, d) { const o = ST.orders.find(x => x.id === oid); await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ guests: o.guests + d }) }); await refresh(); },
   async send(oid) {
     const oo = ST.orders.find(x => x.id === oid);
-    const kotItems = oo ? oo.items.filter(i => !i.sentAt).map(i => ({ qty: i.qty, name: i.name, sel: i.sel || [] })) : [];
     const snap = optimistic(oid, o => {
       const t = Date.now();
       o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
       if (o.status !== 'paid') o.status = 'cooking';
     });
-    try { await api(`/api/orders/${oid}/send`, { method: 'POST' }); await refresh(); if (kotItems.length) A.printKOT(oo, kotItems); toast('Sent to kitchen 🔥 · KOT printed'); }
+    try {
+      await api(`/api/orders/${oid}/send`, { method: 'POST' });
+      await refresh();
+      if (ST.settings.kotPrint !== false && oo) {
+        const kl = kotLines(oo, 'kitchen'), bl = kotLines(oo, 'barista');
+        if (kl.length) A.printKOT(oo, kl, 'kitchen');
+        if (bl.length) A.printKOT(oo, bl, 'barista');
+        toast('Sent to kitchen 🔥' + (kl.length || bl.length ? ' · tickets printed' : ''));
+      } else toast('Sent to kitchen 🔥');
+    }
     catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
   },
   async ready(oid) { await api(`/api/orders/${oid}/ready`, { method: 'POST' }); await refresh(); toast('Marked ready ✓'); },
+  async baristaDone(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST' }); await refresh(); toast('☕ Drinks done ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
   orderMenu(oid) { A_modals.orderMenu(oid); },
   async cancelOrder(oid) { confirmModal('This removes the order and frees the table. Nothing has been sent to kitchen yet.', async () => { await api(`/api/orders/${oid}`, { method: 'DELETE' }); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); }, 'Cancel order'); },
@@ -772,18 +813,29 @@ const A = {
       <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
     window.print();
   },
-  printKOT(o, items) {
+  printKOT(o, items, kind) {
     if (!o || !items || !items.length) return;
+    kind = kind || 'kitchen';
     const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
-    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}</span></div>`).join('');
+    const wline = o.waiters && o.waiters.length ? `Waiters: ${esc([o.waiter, ...o.waiters].join(', '))}` : `Waiter: ${esc(o.waiter || '')}`;
+    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span></div>`).join('');
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
-      ${ST.settings.logo ? `<img class="rc-logo" src="${ST.settings.logo}" alt="logo">` : ''}
       <div class="rc-name">${esc(ST.settings.name)}</div>
-      <div class="rc-kot">KITCHEN ORDER TICKET</div>
+      <div class="rc-kot">${kind === 'barista' ? 'BARISTA ORDER TICKET' : 'KITCHEN ORDER TICKET'}</div>
       <div class="rc-sub">${esc(tname)} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div>
+      <div class="rc-sub">${wline}</div>
       <div class="kot-items">${rows}</div>
     </div>`;
     window.print();
+  },
+  reprintKOT(oid) {
+    const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
+    if (!o) return;
+    const kl = kotLines(o, 'kitchen'), bl = kotLines(o, 'barista');
+    if (!kl.length && !bl.length) return toast('⚠ Nothing sent to kitchen yet');
+    if (kl.length) A.printKOT(o, kl, 'kitchen');
+    if (bl.length) A.printKOT(o, bl, 'barista');
+    toast('KOT re-printed ✓');
   },
   async pay(oid, method, paid, mode) {
     try {
@@ -797,6 +849,27 @@ const A = {
   async collect(oid) { try { const o = await api(`/api/orders/${oid}/collect`, { method: 'POST' }); await refresh(); toast(`${o.token ? o.token + ' #' + o.no : 'Order'} collected ✓`); } catch (e) { toast('⚠ ' + e.message); } },
   tabPaid(no) { const b = (ST.todayPaid || []).find(x => x.no === no); if (b) toast(`${b.token || 'Bill #' + b.no} collected · ${fmt(b.total)} (${b.method || 'paid'}) ✓`); },
   waiterAddOpen() { WADD = true; render(); setTimeout(() => { const el = $('#wb-new'); if (el) el.focus(); }, 30); },
+  waiterSuggest(el) {
+    const dd = el.closest('.wwrap') ? el.closest('.wwrap').querySelector('.wdd') : null;
+    if (!dd) return;
+    const q = (el.value || '').trim().toLowerCase();
+    if (!q || !(ST.staffList || []).length) { dd.classList.remove('open'); dd.innerHTML = ''; return; }
+    const hits = ST.staffList.filter(s => s.callName.toLowerCase().startsWith(q) || (s.fullName || '').toLowerCase().startsWith(q)).slice(0, 8);
+    if (hits.length) {
+      dd.innerHTML = hits.map(s => `<div class="wdd-item" data-v="${esc(s.callName)}" onmousedown="event.preventDefault()" onclick="A.waiterPick(this)"><b>${esc(s.callName)}</b><small>${esc(s.fullName || '')} · ${esc(s.dept || '')}</small></div>`).join('');
+    } else {
+      dd.innerHTML = `<div class="wdd-none">No staff match — «${esc(el.value.trim())}» will be used as a temporary name</div>`;
+    }
+    dd.classList.add('open');
+  },
+  waiterPick(item) {
+    const dd = item.closest('.wdd');
+    const el = dd.closest('.wwrap').querySelector('input');
+    el.value = item.dataset.v;
+    dd.classList.remove('open'); dd.innerHTML = '';
+    el.focus();
+    if (el.dataset.oid) A.waiterSave(el.dataset.oid, el);
+  },
   async waiterSave(oid, el) {
     const v = (el.value || '').trim();
     if (!v) return refresh();
@@ -924,7 +997,8 @@ const A = {
   optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   async saveItem(id) {
     optSync();
-    const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, parcelFee: +$('#m-pf').value || 0, opts: parseOpts() };
+    const parseComps = () => ($('#m-comps') ? $('#m-comps').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const parts = l.split('|'); return { name: parts[0].trim().slice(0, 40), station: (parts[1] || 'kitchen').trim() === 'barista' ? 'barista' : 'kitchen' }; }).filter(c => c.name) : []);
+    const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, parcelFee: +$('#m-pf').value || 0, station: $('#m-station') ? $('#m-station').value : 'kitchen', components: parseComps(), opts: parseOpts() };
     if (!body.name || !body.price) return toast('⚠ Name and price required');
     if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
     else await api('/api/menu', { method: 'POST', body: JSON.stringify(body) });
@@ -953,7 +1027,7 @@ const A = {
     if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
     toast('Logo cleared — press Save settings'); },
   async saveSettings() {
-    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
+    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined, kotPrint: $('#s-kot') ? $('#s-kot').checked : undefined };
     if (A._logoDraft != null) body.logo = A._logoDraft;
     await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
     A._logoDraft = null; await refresh(); toast('Settings saved ✓');
@@ -973,6 +1047,7 @@ function viewHTML() {
     case 'takeaway': return vTakeaway();
     case 'order': return vOrder();
     case 'kitchen': return vKitchen();
+    case 'barista': return vBarista();
     case 'orders': return vOrders();
     case 'bills': return vBills();
     case 'dash': return vDash();
@@ -1030,7 +1105,7 @@ async function route() {
   if (seg[0] === 't') { VIEW = { name: 'order', id: seg[1] }; }
   else if (seg[0] === 'admin') { VIEW = { name: seg[1] || 'dash' }; if (VIEW.name === 'dash') await loadSummary(); if (VIEW.name === 'expenses' && !EMO) EMO = null; if (VIEW.name === 'expenses') await loadExpenses();
     if (VIEW.name === 'staff') { VIEW.sub = seg[2] || 'dashboard'; await loadSL(); } }
-  else if (!['tables', 'takeaway', 'orders', 'kitchen', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
+  else if (!['tables', 'takeaway', 'orders', 'kitchen', 'barista', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
   render();
 }
 window.addEventListener('hashchange', route);

@@ -99,7 +99,8 @@ function pickSel(m) {
   return (m.opts || []).map(g => { const c = g.c[rnd(g.c.length)]; return { g: g.g, l: c.l, d: c.d || 0 }; });
 }
 function mkItem(m, qty, note, sentAt, sel) {
-  return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [], pf: m.parcelFee || 0 };
+  return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [], pf: m.parcelFee || 0,
+    station: m.station || 'kitchen', components: (m.components || []).map(c => ({ name: c.name, station: c.station === 'barista' ? 'barista' : 'kitchen' })) };
 }
 function totals(o, rate) {
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
@@ -298,6 +299,8 @@ function state(db) {
       method: o.method, total: o.total, paidAt: o.paidAt || o.earlyPayAt, token: o.token || null,
       customerName: o.customerName || null, customerPhone: o.customerPhone || null, takeaway: !!o.takeaway, collectedAt: o.collectedAt || null }));
   const todayAll = db.orders.filter(settledToday);
+  const staffList = (db.slEmployees || []).filter(e => e.status !== 'inactive')
+    .map(e => ({ id: e.id, callName: e.callName || String(e.fullName || '').split(' ')[0], fullName: e.fullName, dept: e.department })).slice(0, 80);
   const yr = dayKey().slice(0, 4);
   const leave = db.slLeave || [];
   const employees = (db.slEmployees || []).map(e => {
@@ -308,7 +311,7 @@ function state(db) {
       attToday: todayLog ? { status: todayLog.status, clockIn: todayLog.clockIn, clockOut: todayLog.clockOut } : null };
   });
   return { settings: db.settings, cats: db.cats, expCats: db.expCats, menu: db.menu, tables,
-    orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length,
+    orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length, staffList,
     sl: { employees, presets: db.slPresets, rules: db.slRules, leave, audit: (db.slAudit || []).slice(0, 20) } };
 }
 
@@ -442,8 +445,16 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Awadhi Mutton Biryani', 'অবধি মাটন বিরিয়ানি', 540, 'Slow-cooked Lucknowi style'],
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
+/* demo waiters for the waiter-suggestion demo (callName → suggestion text) */
+const DEMO_WAITERS = [
+  ['Wahid', 'Wahid Uddin'], ['Wasim', 'Wasim Akram'], ['Rahim', 'Rahim Miah'], ['Karim', 'Karim Hossain'],
+  ['Sohel', 'Sohel Rana'], ['Ripa', 'Ripa Akter'], ['Nusrat', 'Nusrat Jahan'], ['Tanvir', 'Tanvir Ahmed'],
+  ['Jubayer', 'Jubayer Alam'], ['Munna', 'Munna Mia'], ['Shakib', 'Shakib Hasan'], ['Asif', 'Asif Mahmud'],
+  ['Rana', 'Rana Piyas'], ['Mehedi', 'Mehedi Hasan'], ['Sabbir', 'Sabbir Rahman'], ['Rafi', 'Rafi Ahmed'],
+  ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
+];
 function migrateMenu(db) {
-  if (db.menuVer === 7) return;
+  if (db.menuVer === 8) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -471,8 +482,30 @@ function migrateMenu(db) {
   db.orders.forEach(o => {
     if (!Array.isArray(o.waiters)) o.waiters = [];
     if (o.tableId && !o.tableName) { const t = db.tables.find(x => x.id === o.tableId); o.tableName = t ? t.name : null; }
+    o.items.forEach(i => {
+      if (i.station == null) { const m = db.menu.find(x => x.id === i.menuId); i.station = m ? (m.station || 'kitchen') : 'kitchen'; }
+      if (!Array.isArray(i.components)) { const m = db.menu.find(x => x.id === i.menuId); i.components = m && m.components ? m.components.map(c => ({ name: c.name, station: c.station === 'barista' ? 'barista' : 'kitchen' })) : []; }
+    });
   });
-  db.menuVer = 7;
+  /* v8 — stations (kitchen vs barista), combo components, KOT print toggle, staff call names */
+  db.settings.kotPrint = db.settings.kotPrint !== false;
+  db.menu.forEach(m => {
+    m.station = ['kitchen', 'barista'].includes(m.station) ? m.station : (m.cat === 'Drinks' ? 'barista' : 'kitchen');
+    if (!Array.isArray(m.components)) m.components = [];
+    m.components = m.components.filter(c => c && c.name).map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen' }));
+  });
+  if (!db.menu.find(m => m.name === 'Indian Biryani Combo'))
+    db.menu.push({ id: uid('m_'), cat: 'Bangla', sub: 'Combo', name: 'Indian Biryani Combo', bn: 'ইন্ডিয়ান বিরিয়ানি কম্বো', price: 850,
+      desc: '1× Mutton Kacchi + 1× Chicken Kebab + 1× Sweet Lassi', opts: [], available: true, parcelFee: 0, station: 'kitchen',
+      components: [{ name: 'Mutton Kacchi', station: 'kitchen' }, { name: 'Chicken Kebab', station: 'kitchen' }, { name: 'Sweet Lassi', station: 'barista' }] });
+  (db.slEmployees || []).forEach(e => { if (!e.callName) e.callName = String(e.fullName || '').trim().split(' ')[0] || 'Staff'; });
+  if (!db.slEmployees) db.slEmployees = [];
+  DEMO_WAITERS.forEach(([call, full]) => {
+    if (!db.slEmployees.find(e => e.callName === call))
+      db.slEmployees.push({ id: uid('e_'), fullName: full, callName: call, roleTitle: 'Waiter', department: 'Service', payType: 'monthly',
+        baseRate: 12000, hourlyRate: 58, phone: '', joinDate: dayKey(), paidLeaveAnnual: 12, sickLeaveAnnual: 6, status: 'active', demo: true });
+  });
+  db.menuVer = 8;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

@@ -1,5 +1,15 @@
 /* Floors + waiters + searches + KOT + bill logo UI test (non-destructive: cleans up after itself). */
 const { chromium } = require('playwright');
+
+/* fetch tap: node side */
+const __nodeTap = [];
+const __of = globalThis.fetch;
+globalThis.fetch = function (u, o = {}) {
+  const url = String(u);
+  if (url.includes('/api/tables') || url.includes('/api/floors')) __nodeTap.push({ m: (o.method || 'GET'), url, body: o.body || null });
+  return __of.apply(this, arguments);
+};
+
 const B = 'http://localhost:3000';
 let P = 0, F = 0, fatal = null;
 const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++; console.log('  \u2717 FAIL ' + m); } };
@@ -8,10 +18,26 @@ const TS = Date.now().toString().slice(-5);
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  /* fetch tap: record every tables/floors API call (browser side) */
+  await page.addInitScript(() => {
+    window.__tap = [];
+    const push = r => window.__tap.push({ m: r.m, url: r.url, body: r.body });
+    const of = window.fetch;
+    window.fetch = function (u, o = {}) {
+      const url = String(u);
+      if (url.includes('/api/tables') || url.includes('/api/floors')) push({ m: (o.method || 'GET'), url, body: o.body || null });
+      return of.apply(this, arguments);
+    };
+    const X = XMLHttpRequest.prototype;
+    const oOpen = X.open, oSend = X.send;
+    X.open = function (m, u) { this.__rec = { m, url: String(u), body: null }; return oOpen.apply(this, arguments); };
+    X.send = function (b) { if (this.__rec && (this.__rec.url.includes('/api/tables') || this.__rec.url.includes('/api/floors'))) { this.__rec.body = b == null ? null : String(b); push(this.__rec); } return oSend.apply(this, arguments); };
+  });
   page.on('dialog', d => d.dismiss().catch(() => {}));
   await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
+  let oid = null; // hoisted for the finally-cleanup
 
   try {
     await page.goto(B + '/#/tables', { waitUntil: 'networkidle' });
@@ -28,12 +54,15 @@ const TS = Date.now().toString().slice(-5);
     const freeTile = page.locator('.tc.free').first();
     await freeTile.click();
     await page.waitForSelector('#w-name');
-    ok(await page.locator('#waiter-list-modal option').count() === (await page.evaluate(() => ST.settings.staff.length)), 'waiter suggestions = registered staff');
+    await page.fill('#w-name', 'w');
+    await page.waitForSelector('.wdd.open .wdd-item', { timeout: 5000 });
+    const wHits = await page.evaluate(() => [...document.querySelectorAll('.wdd-item b')].map(b => b.textContent));
+    ok(wHits.includes('Wahid') && wHits.includes('Wasim'), 'waiter suggestions = staff call names (prefix w)');
     await page.fill('#w-name', 'Jashim dayhire ' + TS);
     await page.locator('#gval').evaluate ? null : null;
     await page.locator('#modal-root .macts .btn', { hasText: 'Open table' }).click();
     await page.waitForSelector('.wbox', { timeout: 10000 });
-    const oid = await page.evaluate(() => location.hash.split('/').pop());
+    oid = await page.evaluate(() => location.hash.split('/').pop());
     ok((await page.inputValue('.wb-main')) === 'Jashim dayhire ' + TS, 'manual waiter name saved + shown in box under bill');
     ok((await page.locator('.head .sub').innerText()).includes('Waiter: Jashim dayhire'), 'header shows waiter');
 
@@ -110,19 +139,24 @@ const TS = Date.now().toString().slice(-5);
     await page.fill('#tk-q', '');
     await page.waitForTimeout(300);
 
-    /* ---- 9. settings floors & tables card — only ever touches a throwaway floor ---- */
+    /* ---- 9. settings floors & tables card — only ever touches a throwaway floor ----
+       NOTE: never target floors by DOM position (.last()) — the client renders from inline
+       ST which can be stale and omit the just-created floor. Target by the throwaway chip. */
     await fetch(B + '/api/tables', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ floor: 'Test Floor ' + TS, name: 'TF' + TS, seats: 4 }) });
     await page.evaluate(() => A.go('/admin/settings'));
+    await page.evaluate(() => refresh(true));
     await page.waitForSelector('.floorblk');
+    const tsBlock = page.locator('.floorblk', { hasText: 'TF' + TS });
+    ok(await tsBlock.count() === 1, 'throwaway floor block rendered (ST synced)');
     const floorsNow = await page.evaluate(() => [...new Set(ST.tables.map(t => t.floor))].length);
     ok(await page.locator('.floorblk').count() === floorsNow, `floors card lists ${floorsNow} floors`);
-    // rename the throwaway floor (its block is last)
-    await page.locator('.fname').last().fill('Renamed ' + TS);
-    await page.locator('.fname').last().dispatchEvent('change');
+    // rename the throwaway floor via ITS OWN block
+    await tsBlock.locator('.fname').fill('Renamed ' + TS);
+    await tsBlock.locator('.fname').dispatchEvent('change');
     await page.waitForFunction(f => [...new Set(ST.tables.map(t => t.floor))].includes('Renamed ' + f), TS, { timeout: 8000 });
     ok(true, `floor renamed to "Renamed ${TS}"`);
     // add table via modal
-    await page.locator('.floorblk').last().locator('.tchip.add').click();
+    await tsBlock.locator('.tchip.add').click();
     await page.waitForSelector('#t-name');
     await page.fill('#t-name', 'TX' + TS);
     await page.fill('#t-seats', '7');
@@ -148,18 +182,16 @@ const TS = Date.now().toString().slice(-5);
     await page.locator('.floorblk').last().locator('.tchip', { hasText: 'RT' + TS }).click();
     await page.waitForSelector('#modal-root');
     await page.locator('#modal-root .btn', { hasText: 'Delete' }).click();
-    await page.locator('button', { hasText: 'Delete table' }).last().click();
+    await page.locator('#modal-root button', { hasText: 'Delete table' }).first().click();
     await page.waitForFunction(ts => !ST.tables.find(x => x.name === 'RT' + ts), TS, { timeout: 8000 });
     ok(true, 'table deleted via confirm');
-    // delete both throwaway floors via confirm
-    await page.locator('.fdel').last().click();
-    await page.locator('button', { hasText: 'Delete floor' }).last().click();
-    await page.waitForFunction(ts => [...new Set(ST.tables.map(t => t.floor))].filter(f => f.includes(ts)).length === 1, TS, { timeout: 8000 });
-    ok(true, 'floor deleted');
-    await page.locator('.fdel').last().click();
-    await page.locator('button', { hasText: 'Delete floor' }).last().click();
+    // delete the throwaway floor via ITS OWN block's delete button (never .last())
+    await tsBlock.locator('.fdel').click();
+    await page.locator('#modal-root button', { hasText: 'Delete floor' }).first().click();
     await page.waitForFunction(ts => ![...new Set(ST.tables.map(t => t.floor))].some(f => f.includes(ts)), TS, { timeout: 8000 });
-    ok(true, 'second floor deleted');
+    ok(true, 'throwaway floor deleted');
+    const baseFloors = await page.evaluate(() => [...new Set(ST.tables.map(t => t.floor))]);
+    ok(baseFloors.includes('Ground floor') && baseFloors.includes('First floor') && baseFloors.includes('Family cabin'), 'base floors intact after floor ops');
 
     /* ---- 10. dashboard: no emoji before takeaway row + 26px gap + top10 ---- */
     await page.evaluate(() => A.go('/admin'));
@@ -177,18 +209,27 @@ const TS = Date.now().toString().slice(-5);
   finally {
     /* cleanup: close the test order + any leftover tables/floors */
     try {
-      await page.evaluate(async ts => {
+      const cabRes = await page.evaluate(async ([ts, OID]) => {
         const st = await (await fetch('/api/state')).json();
         for (const o of st.orders.filter(o => o.waiter && o.waiter.includes('dayhire ' + ts) && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+        /* the test renames the waiter to Ripa mid-flow, so also drop THIS run's own open order by id */
+        if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE' });
         for (const t of st.tables.filter(t => t.name.includes(ts))) await fetch('/api/tables/' + t.id, { method: 'DELETE' });
         for (const f of [...new Set(st.tables.map(t => t.floor))].filter(f => f.includes(ts))) await fetch('/api/floors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: f, op: 'delete' }) });
         const st2 = await (await fetch('/api/state')).json();
         const cab = [...new Set(st2.tables.map(t => t.floor))];
-        return cab;
-      }, TS);
+        return { cab, n: st2.tables.length };
+      }, [TS, oid]);
+      const cab2 = cabRes.cab || [];
+      ok(cabRes.n === 20 && cab2.includes('Ground floor') && cab2.includes('First floor') && cab2.includes('Family cabin'), `seed floor parity intact (${cabRes.n} tables)`);
       ok(true, 'cleanup done');
     } catch (e) { ok(false, 'cleanup failed: ' + String(e).slice(0, 60)); }
     ok(errors.length === 0, `no page errors ${errors.length ? '· ' + errors.join(' | ').slice(0, 200) : ''}`);
+    const tap = await page.evaluate(() => window.__tap || []).catch(e => [{ m: 'TAPFAIL', url: String(e).slice(0, 80), body: null }]);
+    console.log('--- tables/floors API calls (browser) ---');
+    for (const t of tap) console.log(String(t.m).padEnd(7), String(t.url).replace(/^https?:\/\/[^/]+/, ''), t.body || '');
+    console.log('--- tables/floors API calls (node) ---');
+    for (const t of __nodeTap) console.log(String(t.m).padEnd(7), String(t.url).replace(/^https?:\/\/[^/]+/, ''), t.body || '');
     await browser.close();
     if (fatal) { console.error('FATAL', fatal); process.exit(2); }
     console.log(`\nRESULT: ${P} pass, ${F} fail`);
