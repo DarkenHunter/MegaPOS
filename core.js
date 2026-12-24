@@ -276,7 +276,7 @@ function summary(db, day) {
   const todayDom = +day.slice(8);
   const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
   return { day, collected, bills: paid.length, avgBill: paid.length ? Math.round(collected / paid.length) : 0,
-    byMethod, cashExpToday, cuisine: byCuisine, top: Object.entries(qty).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, q]) => ({ name, qty: q })),
+    byMethod, cashExpToday, cuisine: byCuisine, top: Object.entries(qty).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, q]) => ({ name, qty: q })),
     tk: { tkN: tkOrders.length, tkTotal: tkOrders.reduce((s, o) => s + o.total, 0), dineN: dineOrders.length, dineTotal: dineOrders.reduce((s, o) => s + o.total, 0) },
     sales30, yTotal, yCuisine, month: { key: mk, expTotal, byCat, buckets, salesNet, profit: salesNet - expTotal, comingUp } };
 }
@@ -294,7 +294,7 @@ function state(db) {
   const settledToday = o => (o.status === 'paid' && dayKey(o.paidAt) === day) || (o.paidEarly && o.status !== 'paid' && dayKey(o.earlyPayAt) === day);
   const todayPaid = db.orders.filter(settledToday)
     .sort((a, b) => (b.paidAt || b.earlyPayAt) - (a.paidAt || a.earlyPayAt)).slice(0, 80)
-    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? (db.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token : '') : (db.tables.find(t => t.id === o.tableId) || {}).name || 'Takeaway',
+    .map(o => ({ id: o.id, no: o.no, table: o.takeaway ? (db.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token : '') : o.tableName || (db.tables.find(t => t.id === o.tableId) || {}).name || 'Table',
       method: o.method, total: o.total, paidAt: o.paidAt || o.earlyPayAt, token: o.token || null,
       customerName: o.customerName || null, customerPhone: o.customerPhone || null, takeaway: !!o.takeaway, collectedAt: o.collectedAt || null }));
   const todayAll = db.orders.filter(settledToday);
@@ -443,7 +443,7 @@ const NEW_V2 = [
   ['Indian', 'Biryani', 'Vegetable Biryani', 'ভেজিটেবল বিরিয়ানি', 260, ''],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 6) return;
+  if (db.menuVer === 7) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -467,7 +467,12 @@ function migrateMenu(db) {
   });
   /* v6 — takeaway tokens: T- prefix (was TK-), same continuous sequence */
   db.orders.forEach(o => { if (o.token && o.token.startsWith('TK-')) o.token = 'T-' + o.token.slice(3); });
-  db.menuVer = 6;
+  /* v7 — multiple waiters per order + table name snapshots (floors/table management) */
+  db.orders.forEach(o => {
+    if (!Array.isArray(o.waiters)) o.waiters = [];
+    if (o.tableId && !o.tableName) { const t = db.tables.find(x => x.id === o.tableId); o.tableName = t ? t.name : null; }
+  });
+  db.menuVer = 7;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

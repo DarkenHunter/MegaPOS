@@ -320,3 +320,48 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .tk-tab .pickchip{margin-top:4px}
 
 /* ---------- takeaway bill-row buttons (image-27: grey send pill, white bill pill, circular print) ---------- */
+
+/* ---------- searches (menu / takeaway / orders) ---------- */
+.msearch{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:12px;height:40px;padding:0 12px;margin-bottom:9px}
+.msearch input{flex:1;border:0;outline:none;font-size:13px;background:transparent;color:var(--ink)}
+.searchrow{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:12px;height:42px;padding:0 12px;margin:12px 0 4px}
+.searchrow input{flex:1;border:0;outline:none;font-size:13.5px;background:transparent;color:var(--ink)}
+.msearch .clear,.searchrow .clear{border:0;background:#F1F2F4;border-radius:8px;width:24px;height:24px;font-size:11px;color:var(--muted);cursor:pointer}
+
+/* ---------- waiter box under the bill ---------- */
+.wbox{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px;background:#FAFBFC}
+.wb-h{font-size:10px;font-weight:650;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.wb-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.wb-main{height:34px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:12.5px;background:#fff;color:var(--ink);outline:none;min-width:170px}
+.wb-main:focus{border-color:var(--purple)}
+.wb-chip{display:inline-flex;align-items:center;gap:5px;background:#F1EDFF;border:1px solid #DCD3FF;color:#4F2EDC;font-size:11.5px;font-weight:550;padding:5px 8px 5px 10px;border-radius:9999px}
+.wb-chip button{border:0;background:rgba(79,46,220,.12);color:#4F2EDC;width:16px;height:16px;border-radius:50%;font-size:9px;cursor:pointer;line-height:1}
+.wb-plus{border:1px dashed var(--line);background:#fff;color:var(--muted);font-size:11.5px;border-radius:9999px;padding:5px 11px;cursor:pointer}
+.wb-add{display:inline-flex;gap:5px;align-items:center}
+.wb-add input{height:30px;border:1px solid var(--line);border-radius:9px;padding:0 9px;font-size:12px;outline:none;width:130px}
+.wb-add .mini{height:30px}
+
+/* ---------- floors & tables admin ---------- */
+.floorblk{border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-top:10px}
+.frow{display:flex;align-items:center;gap:9px}
+.fname{flex:1;height:34px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:13px;font-weight:600;outline:none;color:var(--ink);background:#fff}
+.fname:focus{border-color:var(--purple)}
+.fcount{font-size:11px;color:var(--muted);white-space:nowrap}
+.fdel{border:0;background:#FDECEC;color:var(--red);font-size:11px;font-weight:600;border-radius:9px;padding:7px 10px;cursor:pointer;white-space:nowrap}
+.tchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.tchip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 11px;font-size:12px;font-weight:550;color:var(--ink);cursor:pointer}
+.tchip i{font-style:normal;font-size:10px;color:var(--muted);background:#F3F4F6;border-radius:6px;padding:2px 5px}
+.tchip.add{border-style:dashed;color:var(--muted);font-weight:500}
+.flooradd{display:flex;gap:8px;margin-top:12px}
+.flooradd input{flex:1;height:38px;border:1px solid var(--line);border-radius:11px;padding:0 12px;font-size:13px;outline:none}
+
+/* ---------- dashboard: air under paycard ---------- */
+.paycard{margin-bottom:26px}
+
+/* ---------- receipt: logo + KOT ---------- */
+.rc-logo{display:block;width:88px;height:88px;object-fit:contain;margin:0 auto 6px}
+.rcpt.kot .rc-name{font-size:15px}
+.rc-kot{text-align:center;font-size:13px;font-weight:750;letter-spacing:.5px;border:1.5px dashed #333;border-radius:4px;padding:5px 0;margin:6px 0}
+.kot-items{border-top:1px dashed #999;margin-top:6px;padding-top:4px}
+.kot-row{display:flex;gap:8px;font-size:13.5px;font-weight:650;line-height:22px}
+.kot-row .kot-qty{width:26px;flex:0 0 26px}

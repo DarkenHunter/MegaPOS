@@ -102,6 +102,50 @@ async function handle(req, res) {
         return { code: 400, body: { error: 'Unknown op' } };
       });
     }
+    /* ---------- floors & tables management ---------- */
+    if (p === '/api/tables' && m === 'POST') {
+      return run(db => {
+        const floor = String(body.floor || '').trim().slice(0, 30);
+        if (!floor) return { code: 400, body: { error: 'Floor name required' } };
+        let n = 1; db.tables.forEach(t => { const mm = String(t.name).match(/^(?:T|t)(\d+)$/); if (mm) n = Math.max(n, +mm[1] + 1); });
+        const t = { id: core.uid('t_') + n, name: String(body.name || '').trim().slice(0, 20) || ('T' + n), seats: Math.max(1, Math.min(30, Math.round(+body.seats || 4))), floor };
+        if (db.tables.find(x => x.name === t.name)) return { code: 409, body: { error: 'A table named ' + t.name + ' already exists' } };
+        db.tables.push(t);
+        return { code: 200, body: { ok: 1, table: t } };
+      });
+    }
+    if ((mt = p.match(/^\/api\/tables\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
+      return run(db => {
+        const t = db.tables.find(x => x.id === mt[1]);
+        if (!t) return { code: 404, body: { error: 'No table' } };
+        if (m === 'DELETE') {
+          if (db.orders.find(o => o.tableId === t.id && o.status !== 'paid')) return { code: 409, body: { error: t.name + ' has an open order — close it first' } };
+          db.tables = db.tables.filter(x => x.id !== t.id);
+          return { code: 200, body: { ok: 1 } };
+        }
+        if ('name' in body) { const nm = String(body.name).trim().slice(0, 20); if (!nm) return { code: 400, body: { error: 'Name required' } }; if (db.tables.find(x => x.name === nm && x.id !== t.id)) return { code: 409, body: { error: 'A table named ' + nm + ' already exists' } }; t.name = nm; }
+        if ('seats' in body) t.seats = Math.max(1, Math.min(30, Math.round(+body.seats || t.seats)));
+        db.orders.forEach(o => { if (o.tableId === t.id) o.tableName = t.name; });
+        return { code: 200, body: { ok: 1, table: t } };
+      });
+    }
+    if (p === '/api/floors' && m === 'POST') {
+      return run(db => {
+        const from = String(body.from || '').trim().slice(0, 30);
+        const to = String(body.to || '').trim().slice(0, 30);
+        const list = [...new Set(db.tables.map(t => t.floor))];
+        if (!list.includes(from)) return { code: 404, body: { error: 'No floor named ' + from } };
+        if (body.op === 'delete') {
+          if (db.orders.find(o => { const t = db.tables.find(x => x.id === o.tableId); return t && t.floor === from && o.status !== 'paid'; })) return { code: 409, body: { error: 'Floor has tables with open orders' } };
+          db.tables = db.tables.filter(t => t.floor !== from);
+          return { code: 200, body: { ok: 1 } };
+        }
+        if (!to || list.includes(to)) return { code: 400, body: { error: to ? 'Floor "' + to + '" already exists' : 'New floor name required' } };
+        db.tables.forEach(t => { if (t.floor === from) t.floor = to; });
+        return { code: 200, body: { ok: 1 } };
+      });
+    }
+
     /* ---------- ShiftLoop staff module ---------- */
     const slDb = async () => { const db = await store.read(); core.slEnsurePayroll(db, core.monthKey()); return db; };
     const todayStr = () => core.dayKey();
@@ -408,13 +452,17 @@ async function handle(req, res) {
       return run(db => {
         if (tableId && db.orders.find(o => o.tableId === tableId && o.status !== 'paid')) return { code: 409, body: { error: 'Table busy' } };
         const tk = !tableId;
-        const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, takeaway: tk, orderType: tk ? 'takeaway' : 'dine',
+        const wname = String(body.waiter || '').trim().slice(0, 40);
+        const t0 = tableId ? db.tables.find(t => t.id === tableId) : null;
+        const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, tableName: t0 ? t0.name : null, takeaway: tk, orderType: tk ? 'takeaway' : 'dine',
           guests: tk ? 1 : guests, token: tk ? 'T-' + (++db.settings.tkSeq) : null,
+          waiter: wname || db.settings.staff[db.orders.length % db.settings.staff.length],
+          waiters: Array.isArray(body.waiters) ? [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6) : [],
           customerName: tk ? String(body.customerName || '').trim().slice(0, 60) || null : null,
           customerPhone: tk ? String(body.customerPhone || '').trim().slice(0, 24) || null : null,
           pickupAt: tk && +body.pickupAt > 0 ? +body.pickupAt : null,
           parcelFlat: tk ? Math.max(0, Math.round(+db.settings.tkParcelFee || 0)) : 0,
-          waiter: db.settings.staff[db.orders.length % db.settings.staff.length], items: [], status: 'open',
+          items: [], status: 'open',
           createdAt: Date.now(), sentAt: null, readyAt: null, paidAt: null, method: null, served: false,
           paidEarly: false, earlyPayAt: null, collectedAt: null, collectedBy: null, sub: 0, vat: 0, total: 0 };
         Object.assign(o, core.totals(o, db.settings.vatRate));
@@ -431,6 +479,8 @@ async function handle(req, res) {
           if ('discType' in body) o.discType = ['pct', 'amt'].includes(body.discType) ? body.discType : null;
           if ('discVal' in body) o.discVal = Math.max(0, Math.round(+body.discVal || 0));
           if (o.discType == null) o.discVal = 0;
+          if ('waiter' in body && String(body.waiter || '').trim()) o.waiter = String(body.waiter).trim().slice(0, 40);
+          if ('waiters' in body && Array.isArray(body.waiters)) o.waiters = [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
           if (o.takeaway && o.status !== 'paid' && !o.paidEarly) {
             if ('customerName' in body) o.customerName = String(body.customerName || '').trim().slice(0, 60) || null;
             if ('customerPhone' in body) o.customerPhone = String(body.customerPhone || '').trim().slice(0, 24) || null;
