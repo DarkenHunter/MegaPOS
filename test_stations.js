@@ -75,7 +75,16 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(pr.includes('CAFE ORDER TICKET'), 'last ticket is cafe BOT');
     ok(!pr.includes('rc-logo'), 'no logo on KOT');
     ok(pr.includes('Waiter: Wahid'), 'KOT carries waiter name');
-    await page.evaluate(id => A.printKOT(ST.orders.find(x => x.id === id), kotLines(ST.orders.find(x => x.id === id), 'kitchen'), 'kitchen'), oid);
+    await page.evaluate(id => A.printKOT(ST.orders.find(x => x.id === id), kotGroups(ST.orders.find(x => x.id === id), 'kitchen'), 'kitchen'), oid);
+    await page.waitForTimeout(300);
+    const kstruct = await page.evaluate(() => ({
+      kids: [...document.querySelectorAll('#print-root .kot-kid')].map(k => k.innerText.trim()),
+      meta: (document.querySelector('#print-root .kot-meta') || {}).innerText || '',
+      hasDash: !!document.querySelector('#print-root .kot-dash')
+    }));
+    ok(kstruct.kids.length === 2 && kstruct.kids.some(k => k.includes('Mutton Kacchi')) && kstruct.kids.some(k => k.includes('Chicken Kebab')), 'kitchen ticket: combo children indented under plate name');
+    ok(kstruct.meta.includes('#') && kstruct.meta.includes('Waiter: Wahid'), 'ticket meta line: table · #orderNo · time · waiter');
+    ok(kstruct.hasDash, 'dashed divider under meta line');
     await page.waitForTimeout(400);
     const kot = await page.evaluate(() => document.getElementById('print-root').innerHTML);
     ok(kot.includes('KITCHEN ORDER TICKET'), 'kitchen KOT title');
@@ -130,14 +139,13 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(await page.evaluate(() => window.__printed) === p1 + 2 && clOnly.includes('CAFE ORDER TICKET') && !clOnly.includes('KITCHEN ORDER TICKET'), 'cafe button prints ONLY the drinks ticket');
     ok(clOnly.includes('Sweet Lassi') || clOnly.includes('Fresh Lime Soda'), 'cafe ticket carries the drinks');
 
-    /* ---- 7. settings: KOT print toggle off → send without printing ---- */
+    /* ---- 7. settings: KOT Print Settings OFF / ALL / SPLIT ---- */
     await page.evaluate(() => A.go('/admin/settings'));
-    await page.waitForSelector('#s-kot');
-    ok(await page.locator('#s-kot').isChecked(), 'KOT print toggle on by default');
-    await page.uncheck('#s-kot');
-    await page.locator('.card .btn', { hasText: 'Save' }).first().click();
-    await page.waitForTimeout(800);
-    ok(await page.evaluate(() => ST.settings.kotPrint === false), 'kotPrint saved off');
+    await page.waitForSelector('#s-kot-seg');
+    ok(await page.evaluate(() => ST.settings.kotMode === 'split'), 'SPLIT is the default mode (migrated from kotPrint on)');
+    await page.locator('#s-kot-seg button', { hasText: 'ALL' }).click();
+    await page.waitForFunction(() => ST.settings.kotMode === 'all', undefined, { timeout: 8000 });
+    ok(true, 'ALL mode saved instantly');
     await page.evaluate(() => A.go('/takeaway'));
     await page.waitForSelector('.tk-tab');
     const before = await page.evaluate(() => window.__printed || 0);
@@ -146,12 +154,44 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.fill('#tk-n', 'Barista probe');
     await page.locator('#modal-root .macts .btn', { hasText: 'Create' }).click();
     await page.waitForSelector('.tkbar', { timeout: 8000 });
-    await page.locator('.menu .mi', { hasText: 'Fresh Lime Soda' }).click();
-    await page.waitForTimeout(500);
+    const pid = await page.evaluate(() => location.hash.split('/').pop());
+    await page.locator('.menu .mi', { hasText: 'Indian Biryani Combo' }).click();
+    await page.waitForTimeout(400);
     await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
     await page.waitForTimeout(900);
     const after = await page.evaluate(() => window.__printed || 0);
-    ok(after === before, 'no printing when KOT print is off');
+    ok(after === before + 1, 'ALL mode: send prints exactly ONE ticket');
+    const allTk = await page.evaluate(() => document.getElementById('print-root').innerText);
+    ok(allTk.includes('ORDER TICKET — ALL') && allTk.includes('Mutton Kacchi') && allTk.includes('Sweet Lassi'), 'ALL ticket carries food AND drinks together');
+    await page.evaluate(() => A.go('/admin/settings'));
+    await page.waitForSelector('#s-kot-seg');
+    await page.locator('#s-kot-seg button', { hasText: 'OFF' }).click();
+    await page.waitForFunction(() => ST.settings.kotMode === 'off', undefined, { timeout: 8000 });
+    ok(true, 'OFF mode saved instantly');
+    await page.evaluate(id => { location.hash = '#/t/' + id; }, pid);
+    await page.waitForSelector('.menu .mi');
+    const b2 = await page.evaluate(() => window.__printed || 0);
+    await page.locator('.menu .mi', { hasText: 'Mineral Water' }).click();
+    await page.waitForTimeout(400);
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForTimeout(900);
+    ok(await page.evaluate(() => window.__printed || 0) === b2, 'OFF mode: send prints nothing');
+    await page.evaluate(() => A.go('/admin/settings'));
+    await page.waitForSelector('#s-kot-seg');
+    await page.locator('#s-kot-seg button', { hasText: 'SPLIT' }).click();
+    await page.waitForFunction(() => ST.settings.kotMode === 'split', undefined, { timeout: 8000 });
+    ok(true, 'SPLIT mode restored');
+    /* ---- 7b. admin menu search ---- */
+    await page.evaluate(() => A.go('/admin/menu'));
+    await page.waitForSelector('#adm-q');
+    const total = await page.evaluate(() => ST.menu.length);
+    await page.fill('#adm-q', 'kacchi');
+    await page.waitForTimeout(500);
+    const hits = await page.locator('.card .mrow').count();
+    ok(hits > 0 && hits < total, `admin menu search filters (${hits}/${total})`);
+    await page.fill('#adm-q', '');
+    await page.waitForTimeout(400);
+    ok(await page.locator('.card .mrow').count() === total, 'clearing search restores all rows');
     /* ---- 9. HANDLED BY chips model: optional waiter, promote, guests stepper ---- */
     const nw = await page.evaluate(async () => {
       const st = await (await fetch('/api/state')).json();
@@ -212,7 +252,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForSelector('#compedit', { state: 'attached' });
     ok((await page.locator('#compedit .optedit').count()) === 0, 'new item starts with zero component rows');
     await page.evaluate(() => A.compAdd());
-    await page.fill('#mc-0', 'Test Comp A');
+    await page.fill('#mc-0', 'Test Comp A | 3');
     await page.evaluate(() => A.compAdd());
     await page.fill('#mc-1', 'Test Comp B');
     await page.selectOption('#mcs-1', 'barista');
@@ -242,8 +282,14 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       return { k: kotLines(o, 'kitchen').map(l => l.name + '|' + l.sel.map(s => s.l).join(',')), b: kotLines(o, 'barista').map(l => l.name) };
     }, oid2);
     ok(routed.k.length === 1 && routed.k[0] === 'Test Comp A|', 'kitchen line = kitchen component; barista option excluded from kitchen sel — got ' + JSON.stringify(routed));
-    const standalone = await page.evaluate(() => kotLines({ items: [{ sentAt: 1, name: 'Platter', station: 'kitchen', components: [], sel: [{ g: 'Drink', l: 'Lassi', d: 0, station: 'barista' }] }] }, 'barista').map(l => l.name));
-    ok(standalone.includes('Drink: Lassi'), 'barista option with NO barista component = standalone BOT line');
+    const standalone = await page.evaluate(() => kotGroups({ items: [{ sentAt: 1, name: 'Platter', station: 'kitchen', components: [], sel: [{ g: 'Drink', l: 'Lassi', d: 0, station: 'barista' }] }] }, 'barista').map(l => l.name));
+    ok(standalone.includes('Drink: Lassi'), 'barista option with NO barista component = standalone line');
+    const gqty = await page.evaluate(async oid2 => {
+      const st = await (await fetch('/api/state')).json();
+      const o = st.orders.find(x => x.id === oid2);
+      return kotGroups(o, 'kitchen').map(l => l.name + ':' + (l.children || []).map(k => k.qty + '×' + k.name).join(','));
+    }, oid2);
+    ok(gqty.join(';').includes('3×Test Comp A'), 'component qty "| 3" parsed → recipe child 3× — got ' + JSON.stringify(gqty));
     await page.evaluate(async ([oid2, mid]) => {
       await fetch('/api/orders/' + oid2 + '?force=1', { method: 'DELETE' });
       await fetch('/api/menu/' + mid, { method: 'DELETE' });
@@ -255,9 +301,9 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       const st = await (await fetch('/api/state')).json();
       for (const o of st.orders.filter(o => o.customerName === 'Barista probe' && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
       if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE' });
-      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotPrint: true }) });
+      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split' }) });
     }, oid);
-    ok(await page.evaluate(async () => (await (await fetch('/api/state')).json()).settings.kotPrint) === true, 'kotPrint restored');
+    ok(await page.evaluate(async () => (await (await fetch('/api/state')).json()).settings.kotMode) === 'split', 'kotMode restored to split');
 
     /* ---- 8. bill logo circle 44px ---- */
     await page.evaluate(id => A.printBill(id), oid);

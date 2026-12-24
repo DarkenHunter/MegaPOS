@@ -380,8 +380,11 @@ function vExpenses() {
   </div>`, true);
 }
 
+let ADMQ = '';
 function vMenuAdmin() {
-  const rows = ST.menu.map(m => `<div class="mrow">
+  const q = (ADMQ || '').trim().toLowerCase();
+  const list = q ? ST.menu.filter(m => (m.name + ' ' + (m.bn || '') + ' ' + m.cat + ' ' + (m.sub || '')).toLowerCase().includes(q)) : ST.menu;
+  const rows = list.map(m => `<div class="mrow">
     <span class="cp" style="min-width:104px"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}</span>
     <span class="mn">${esc(m.name)}</span><span class="mb">${esc(m.bn)}</span>
     <span style="min-width:70px;text-align:right"><span class="cur">৳</span>${m.price}</span>
@@ -389,7 +392,8 @@ function vMenuAdmin() {
     <button class="mini" onclick="A.itemModal('${m.id}')">Edit</button></div>`).join('');
   return shell('Menu', ADMIN_TABS, `
   <div class="head"><h1>Menu</h1><button class="btn" onclick="A.itemModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></div>
-  <div class="card" style="margin-top:14px;padding:6px 12px">${rows}</div>
+  <div class="msearch" style="margin-top:12px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="adm-q" placeholder="Search the menu — name, Bangla name, category or subcategory" value="${esc(ADMQ)}" oninput="A.menuSearch(this.value)">${ADMQ ? `<button class="clear" onclick="A.menuSearch('')">✕</button>` : ''}</div>
+  <div class="card" style="margin-top:14px;padding:6px 12px">${rows || '<div class="empty" style="padding:14px">No menu items match.</div>'}</div>
   <p class="muted" style="font-size:11px;margin-top:10px">Toggle availability when a dish runs out — waiters can't order it and the kitchen doesn't see it.</p>`, true);
 }
 
@@ -430,7 +434,13 @@ function vSettings() {
         <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-tk-payfirst" type="checkbox" ${ST.settings.tkPayFirst ? 'checked' : ''} style="width:auto"> Customers pay when ordering — kitchen ticket prints after payment</label></div>
       <div class="muted" style="font-size:11px;line-height:16px">Pickup tokens run continuously (TK-401, 402 …) and never repeat. Per-item packing fees are set in the menu editor. Phone orders take a pickup time and surface on the kitchen board as it approaches.</div>
       <div class="field" style="margin-top:12px"><label>Printing</label>
-        <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-kot" type="checkbox" ${ST.settings.kotPrint !== false ? 'checked' : ''} style="width:auto"> Print a KOT when sending to kitchen — one ticket per station (Kitchen + Cafe). Off = send to kitchen only, no print.</label></div>
+        <div class="field" style="margin-top:14px"><label>KOT Print Settings — what prints when an order is sent</label>
+          <div class="seg3" id="s-kot-seg">
+            <button type="button" class="${(ST.settings.kotMode || 'split') === 'off' ? 'on' : ''}" onclick="A.kotModeSet('off')">OFF</button>
+            <button type="button" class="${(ST.settings.kotMode || 'split') === 'all' ? 'on' : ''}" onclick="A.kotModeSet('all')">ALL</button>
+            <button type="button" class="${(ST.settings.kotMode || 'split') === 'split' ? 'on' : ''}" onclick="A.kotModeSet('split')">SPLIT</button>
+          </div>
+          <div class="seg3-lbl"><span>Off</span><span>ALL ORDERS<br>IN ONE KOT</span><span>Separate ORDERS<br>IN Separate KOT</span></div></div></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
@@ -613,7 +623,7 @@ A_modals = {
     <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
     <div class="field"><label>Parcel fee (৳) — packing charge added when this item is sold as takeaway, 0 = none</label><input id="m-pf" type="number" min="0" value="${m ? (m.parcelFee || 0) : 0}"></div>
     <div class="field"><label>Goes to — Kitchen = food, Cafe = drinks &amp; juice</label><select id="m-station"><option value="kitchen" ${!m || m.station !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${m && m.station === 'barista' ? 'selected' : ''}>Cafe (drinks &amp; juice)</option></select></div>
-    <div class="field"><label>Combo components — each row goes to ONE station, one component per line (e.g. row Kitchen: Mutton Kacchi / Chicken Kebab, row Cafe: Sweet Lassi). “＋ Add Items” adds another station row. Leave empty for normal items.</label>
+    <div class="field"><label>Combo components — each row goes to ONE station, one per line; quantity with “| 6” (e.g. Wings | 6). “＋ Add Items” adds another station row. Leave empty for normal items.</label>
       <div id="compedit">${compsEditHTML()}</div>
       <button class="mini" onclick="A.compAdd()">＋ Add Items</button></div>
     <div class="field"><label>Description — what's included (optional)</label><textarea id="m-desc" rows="2">${m ? esc(m.desc || '') : ''}</textarea></div>
@@ -641,10 +651,39 @@ function kotLines(o, station) {
     /* selected options route by THEIR OWN station — a barista option on a food item rides the BOT */
     const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
     if (inSt.length) {
-      inSt.forEach((c, ci) => out.push({ qty: i.qty, name: c.name, sel: ci === 0 ? selHere : [], note: ci === 0 ? i.note : null }));
+      inSt.forEach((c, ci) => out.push({ qty: c.qty || 1, name: c.name, sel: ci === 0 ? selHere : [], note: ci === 0 ? i.note : null }));
     } else if (selHere.length) {
       selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, sel: [], note: null }));
     }
+  });
+  return out;
+}
+
+/* ticket groups: parent plate lines with their components as children (recipe qty — never multiplied by order qty) */
+function kotGroups(o, station) {
+  const out = [];
+  (o.items || []).filter(i => i.sentAt).forEach(i => {
+    const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
+    const comps = (i.components || []).length ? i.components : null;
+    if (comps) {
+      const inSt = comps.filter(c => (c.station || 'kitchen') === station);
+      if (!inSt.length) {
+        selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null }));
+        return;
+      }
+      out.push({ qty: i.qty, name: i.name, children: inSt.map(c => ({ qty: c.qty || 1, name: c.name })), sel: selHere, note: i.note });
+    } else {
+      if ((i.station || 'kitchen') === station) out.push({ qty: i.qty, name: i.name, children: [], sel: selHere, note: i.note });
+      else selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null }));
+    }
+  });
+  return out;
+}
+function kotGroupsAll(o) {
+  const out = [];
+  (o.items || []).filter(i => i.sentAt).forEach(i => {
+    const comps = (i.components || []).length ? i.components : [];
+    out.push({ qty: i.qty, name: i.name, children: comps.map(c => ({ qty: c.qty || 1, name: c.name })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
   });
   return out;
 }
@@ -653,7 +692,7 @@ function kotLines(o, station) {
 let OPTEDIT = [];
 let COMPS = []; // combo-component rows: {raw: names one per line, station: 'kitchen'|'barista'}
 function compsEditHTML() {
-  return COMPS.map((r, i) => `<div class="optedit crow"><textarea id="mc-${i}" rows="2" placeholder="Component name — one per line (e.g. Sweet Lassi)">${esc(r.raw || '')}</textarea>
+  return COMPS.map((r, i) => `<div class="optedit crow"><textarea id="mc-${i}" rows="2" placeholder="Component name — one per line; quantity: Wings | 6">${esc(r.raw || '')}</textarea>
     <select id="mcs-${i}" class="stsel" title="Where these components go"><option value="kitchen" ${(r.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${r.station === 'barista' ? 'selected' : ''}>Cafe (drinks &amp; juice)</option></select>
     <button class="del" title="Remove row" onclick="A.compRm(${i})">✕</button></div>`).join('');
 }
@@ -775,11 +814,18 @@ const A = {
     try {
       await api(`/api/orders/${oid}/send`, { method: 'POST' });
       await refresh();
-      if (ST.settings.kotPrint !== false && oo) {
-        const kl = kotLines(oo, 'kitchen'), bl = kotLines(oo, 'barista');
-        if (kl.length) A.printKOT(oo, kl, 'kitchen');
-        if (bl.length) A.printKOT(oo, bl, 'barista');
-        toast('Sent to kitchen 🔥' + (kl.length || bl.length ? ' · tickets printed' : ''));
+      const mode = ST.settings.kotMode || 'split';
+      if (mode !== 'off' && oo) {
+        if (mode === 'all') {
+          const all = kotGroupsAll(oo);
+          if (all.length) A.printKOT(oo, all, 'all');
+          toast('Sent to kitchen 🔥 · 1 ticket printed');
+        } else {
+          const kl = kotGroups(oo, 'kitchen'), bl = kotGroups(oo, 'barista');
+          if (kl.length) A.printKOT(oo, kl, 'kitchen');
+          if (bl.length) A.printKOT(oo, bl, 'barista');
+          toast('Sent to kitchen 🔥' + (kl.length || bl.length ? ' · tickets printed' : ''));
+        }
       } else toast('Sent to kitchen 🔥');
     }
     catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
@@ -845,12 +891,14 @@ const A = {
     const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
     const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean);
     const wline = `Waiter: ${esc(wl.length ? wl.join(', ') : '—')}`;
-    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span></div>`).join('');
+    const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${i.cafe ? '<span class="kot-cafe">☕</span> ' : ''}<b>${esc(i.name)}</b>${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}</div>`).join('')}</div>` : ''}</span></div>`).join('');
+    const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'ORDER TICKET — ALL' : 'KITCHEN ORDER TICKET';
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
-      <div class="rc-kot">${kind === 'barista' ? 'CAFE ORDER TICKET' : 'KITCHEN ORDER TICKET'}</div>
-      <div class="rc-sub">${esc(tname)} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div>
-      <div class="rc-sub">${wline}</div>
+      <div class="rc-kot">${title}</div>
+      <div class="kot-meta"><span>${esc(tname)}${o.takeaway ? '' : ' · #' + o.no} &nbsp; ${when}</span><span>${wline}</span></div>
+      <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
     </div>`;
     window.print();
@@ -858,7 +906,7 @@ const A = {
   reprintKOT(oid) {
     const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
     if (!o) return;
-    const kl = kotLines(o, 'kitchen');
+    const kl = kotGroups(o, 'kitchen');
     if (!kl.length) return toast('⚠ Nothing sent to the kitchen yet');
     A.printKOT(o, kl, 'kitchen');
     toast('Kitchen KOT re-printed ✓');
@@ -866,7 +914,7 @@ const A = {
   reprintCafe(oid) {
     const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
     if (!o) return;
-    const bl = kotLines(o, 'barista');
+    const bl = kotGroups(o, 'barista');
     if (!bl.length) return toast('⚠ Nothing sent to the cafe yet');
     A.printKOT(o, bl, 'barista');
     toast('Cafe KOT re-printed ✓');
@@ -1030,13 +1078,14 @@ const A = {
   },
   /* menu admin */
   itemModal(id) { A_modals.item(id); },
+  menuSearch(q) { ADMQ = q; render(); const el = $('#adm-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
   optAdd() { optSync(); OPTEDIT.push({ g: '', raw: '', station: 'kitchen' }); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   compAdd() { compSync(); COMPS.push({ raw: '', station: 'kitchen' }); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
   compRm(i) { compSync(); COMPS.splice(i, 1); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
   optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   async saveItem(id) {
     optSync();
-    const parseComps = () => { compSync(); return COMPS.flatMap(r => (r.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(name => ({ name: name.slice(0, 40), station: r.station === 'barista' ? 'barista' : 'kitchen' }))); };
+    const parseComps = () => { compSync(); return COMPS.flatMap(r => (r.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const mm = l.match(/^(.*?)\s*\|\s*(\d{1,2})\s*$/); return { name: (mm ? mm[1] : l).trim().slice(0, 40), qty: mm ? Math.max(1, +mm[2]) : 1, station: r.station === 'barista' ? 'barista' : 'kitchen' }; }).filter(c => c.name)); };
     const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, parcelFee: +$('#m-pf').value || 0, station: $('#m-station') ? $('#m-station').value : 'kitchen', components: parseComps(), opts: parseOpts() };
     if (!body.name || !body.price) return toast('⚠ Name and price required');
     if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -1065,8 +1114,9 @@ const A = {
   logoClear() { A._logoDraft = ''; const p = document.getElementById('logo-prev');
     if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
     toast('Logo cleared — press Save settings'); },
+  async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
-    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined, kotPrint: $('#s-kot') ? $('#s-kot').checked : undefined };
+    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
     if (A._logoDraft != null) body.logo = A._logoDraft;
     await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
     A._logoDraft = null; await refresh(); toast('Settings saved ✓');

@@ -65,7 +65,7 @@ async function handle(req, res) {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
     }
     const saneComps = arr => (Array.isArray(arr) ? arr : []).filter(c => c && String(c.name || '').trim())
-      .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen' })).slice(0, 8);
+      .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen', qty: Math.max(1, Math.min(99, Math.round(+c.qty || 1))) })).slice(0, 8);
     const saneStation = s => ['kitchen', 'barista'].includes(s) ? s : 'kitchen';
     if (p === '/api/menu' && m === 'POST') {
       const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)), station: saneStation(body.station), components: saneComps(body.components) };
@@ -97,7 +97,7 @@ async function handle(req, res) {
         if ('tkLabel' in body) db.settings.tkLabel = String(body.tkLabel || '').trim().slice(0, 20) || 'Takeaway';
         if ('tkParcelFee' in body) db.settings.tkParcelFee = Math.max(0, Math.round(+body.tkParcelFee || 0));
         if ('tkPayFirst' in body) db.settings.tkPayFirst = !!body.tkPayFirst;
-        if ('kotPrint' in body) db.settings.kotPrint = !!body.kotPrint;
+        if ('kotMode' in body) db.settings.kotMode = ['off', 'all', 'split'].includes(body.kotMode) ? body.kotMode : 'split';
         return { code: 200, body: db.settings };
       });
     }

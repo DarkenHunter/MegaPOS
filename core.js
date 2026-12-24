@@ -100,7 +100,7 @@ function pickSel(m) {
 }
 function mkItem(m, qty, note, sentAt, sel) {
   return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [], pf: m.parcelFee || 0,
-    station: m.station || 'kitchen', components: (m.components || []).map(c => ({ name: c.name, station: c.station === 'barista' ? 'barista' : 'kitchen' })) };
+    station: m.station || 'kitchen', components: (m.components || []).map(c => ({ name: c.name, station: c.station === 'barista' ? 'barista' : 'kitchen', qty: Math.max(1, Math.min(99, Math.round(+c.qty || 1))) })) };
 }
 function totals(o, rate) {
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
@@ -454,7 +454,7 @@ const DEMO_WAITERS = [
   ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 8) return;
+  if (db.menuVer === 9) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -505,7 +505,11 @@ function migrateMenu(db) {
       db.slEmployees.push({ id: uid('e_'), fullName: full, callName: call, roleTitle: 'Waiter', department: 'Service', payType: 'monthly',
         baseRate: 12000, hourlyRate: 58, phone: '', joinDate: dayKey(), paidLeaveAnnual: 12, sickLeaveAnnual: 6, status: 'active', demo: true });
   });
-  db.menuVer = 8;
+  /* v9 — KOT print mode (off | all | split) replaces the kotPrint bool; component quantities */
+  db.settings.kotMode = ['off', 'all', 'split'].includes(db.settings.kotMode) ? db.settings.kotMode : (db.settings.kotPrint === false ? 'off' : 'split');
+  delete db.settings.kotPrint;
+  db.menu.forEach(m => { (m.components || []).forEach(cc => { cc.qty = Math.max(1, Math.min(99, Math.round(+cc.qty || 1))); }); });
+  db.menuVer = 9;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
