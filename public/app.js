@@ -954,7 +954,7 @@ const A = {
         ${o.takeaway ? '' : `<div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>`}
         ${o.takeaway && o.customerName ? `<div>CUSTOMER: ${esc(o.customerName).toUpperCase()}</div>` : ''}
         ${!o.takeaway && (o.customerName || o.customerPhone) ? `<div>${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
-        ${o.takeaway && o.pickupAt && !paid ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
+        ${o.takeaway && o.pickupAt ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       </div>
       <div class="r-dash"></div>
       <div class="r-items">${rows1 || '<div class="r-it"><span class="nm">NO ITEMS</span></div>'}</div>
@@ -976,7 +976,7 @@ const A = {
       ${o.takeaway ? `<div class="rc-tk">${esc(tkLbl2).toUpperCase()}</div>` : ''}
       <div class="rc-sub">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
       ${o.takeaway && o.customerName ? `<div class="rc-sub">CUSTOMER: ${esc(o.customerName)}</div>` : ''}
-      ${o.takeaway && o.pickupAt && !paid ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
+      ${o.takeaway && o.pickupAt ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + o.guests + ' guests · ' + (() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
       <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
       <div class="rc-t"><span>Subtotal</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
@@ -1026,11 +1026,13 @@ const A = {
       ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
       <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
       <div class="r-title">${title}${o.takeaway ? '' : ' · #' + o.no}</div>
+      ${o.takeaway ? `<div class="r-no">#${o.no}</div>` : ''}
       <div class="r-dash"></div>
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-        <div>${o.takeaway ? '🥡 ' + esc(tname) : 'TABLE: ' + esc(tname.replace(/^Table /, ''))}</div>
+        ${o.takeaway ? '' : `<div>TABLE: ${esc(tname.replace(/^Table /, ''))}</div>`}
         ${o.takeaway ? '' : `<div>${wline}</div>`}
+        ${o.takeaway ? `<div class="r-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : ''}
       </div>
       <div class="r-dash"></div>
       <div class="r-items">${html1}</div></div>`;
@@ -1038,7 +1040,8 @@ const A = {
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
-      <div class="kot-meta"><span>${esc(tname)}${o.takeaway ? '' : ' · #' + o.no} &nbsp; ${when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
+      ${o.takeaway ? `<div class="rc-sub">#${o.no}</div><div class="rc-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : ''}
+      <div class="kot-meta"><span>${o.takeaway ? when : esc(tname) + ' · #' + o.no + ' &nbsp; ' + when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
       <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
     </div>`;

@@ -15,6 +15,12 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
   /* pre-clean: known settings state + drop leftover empty test takeaways */
   await fetch(B + '/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tkParcelFee: 0, tkPayFirst: false, tkLabel: 'Takeaway' }) });
   try {
+    /* purge residue takeaways from any previously crashed run */
+    await page.evaluate(async () => {
+      const st = await (await fetch(B + '/api/state')).json();
+      const s = st._state || st;
+      for (const o of (s.orders || []).filter(x => x.takeaway && /Karim UI test/.test(x.customerName || ''))) await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+    });
     const st0 = await (await fetch(B + '/api/state')).json();
     for (const o of st0.orders.filter(x => x.takeaway && ((x.status === 'open' && !x.items.length) || (x.paidEarly && x.status !== 'paid'))))
       await fetch(B + '/api/orders/' + o.id, { method: 'DELETE' });
@@ -54,6 +60,11 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForFunction(() => document.querySelector('.sum .g') && /\d/.test(document.querySelector('.sum .g').textContent), { timeout: 8000 });
     ok(/VAT 5%/.test(await page.locator('.sum').innerText()), 'VAT line present');
     ok(await page.locator('.acts .btn', { hasText: 'Bill' }).count() === 1, 'bill button present');
+    await page.waitForFunction(() => (window.__printed || 0) >= 1, undefined, { timeout: 8000 }).catch(() => {}); /* send's auto-KOT has landed */
+    await page.evaluate(t => A.printBill(ST.orders.find(x => x.token === t).id), tokPayLater);
+    await page.waitForTimeout(500);
+    const puTxt = await page.evaluate(() => document.getElementById('print-root').innerText);
+    ok(puTxt.includes('PICKUP:') && puTxt.indexOf('CUSTOMER:') < puTxt.indexOf('PICKUP:'), 'pickup time prints right after CUSTOMER on the takeaway bill');
 
     /* 3b. image-27 button restyle: grey send pill, white bill pill, circular print */
     const sendBg = await page.evaluate(() => getComputedStyle(document.querySelector('.acts .btn:not(.light):not(.purple)')).backgroundColor);
@@ -184,6 +195,10 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       await page.waitForTimeout(300);
       const ktNw = await page.evaluate(() => document.getElementById('print-root').innerText);
       ok(!ktNw.toLowerCase().includes('waiter') && ktNw.length > 20, 'takeaway KOT has NO waiter line');
+      const tkNo = await page.evaluate(t => ST.orders.find(x => x.token === t).no, tkTok);
+      const tkLabel = page.locator('#print-root .r-tk, #print-root .rc-tk').first();
+      ok(ktNw.includes('#' + tkNo) && await tkLabel.count() === 1 && (await tkLabel.evaluate(el => { const s = getComputedStyle(el); return s.textAlign === 'center' && +s.fontWeight >= 700 && s.textTransform === 'uppercase'; })), 'takeaway KOT: #orderNo under title + TAKEAWAY centered bold caps');
+      ok(!ktNw.includes('🥡'), 'no parcel icon on takeaway KOT');
       await page.evaluate(() => A.go('/kitchen'));
       const tkCard = page.locator('.kcard', { hasText: tkTok }).first();
       await tkCard.waitFor({ timeout: 10000 });
