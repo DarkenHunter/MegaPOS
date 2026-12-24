@@ -90,6 +90,8 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       hasDash: !!(document.querySelector('#print-root .kot-dash') || document.querySelector('#print-root .r-dash'))
     }));
     ok(kstruct.kids.length === 2 && kstruct.kids.some(k => k.includes('Mutton Kacchi')) && kstruct.kids.some(k => k.includes('Chicken Kebab')), 'kitchen ticket: combo children indented under plate name');
+    const tlabel = await page.evaluate(oid => { const el = document.querySelector('#print-root .r-tk, #print-root .rc-tk'); const o = ST.orders.find(x => x.id === oid); const want = ((o.takeaway ? '' : o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '')).replace(/^Table /, '').toUpperCase(); return el ? { txt: el.innerText.trim().toUpperCase(), want, st: (s => ({ a: s.textAlign, w: +s.fontWeight, caps: s.textTransform }))(getComputedStyle(el)) } : null; }, oid);
+    ok(tlabel && tlabel.txt === tlabel.want && tlabel.txt !== '' && tlabel.st.a === 'center' && tlabel.st.w >= 700 && tlabel.st.caps === 'uppercase', `table KOT: table number centered bold caps under title (${tlabel && tlabel.txt} vs ${tlabel && tlabel.want})`);
     ok((kstruct.meta + ' ' + kstruct.title).includes('#') && kstruct.meta.toLowerCase().includes('waiter: wahid'), 'ticket meta line: table · #orderNo · time · waiter');
     ok(kstruct.hasDash, 'dashed divider under meta line');
     await page.waitForTimeout(400);

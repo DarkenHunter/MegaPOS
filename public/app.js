@@ -1030,7 +1030,7 @@ const A = {
       <div class="r-dash"></div>
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-        ${o.takeaway ? '' : `<div>TABLE: ${esc(tname.replace(/^Table /, ''))}</div>`}
+        ${o.takeaway ? '' : `<div class="r-tk">${esc(tname.replace(/^Table /, '')).toUpperCase()}</div>`}
         ${o.takeaway ? '' : `<div>${wline}</div>`}
         ${o.takeaway ? `<div class="r-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : ''}
       </div>
@@ -1040,8 +1040,8 @@ const A = {
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
-      ${o.takeaway ? `<div class="rc-sub">#${o.no}</div><div class="rc-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : ''}
-      <div class="kot-meta"><span>${o.takeaway ? when : esc(tname) + ' · #' + o.no + ' &nbsp; ' + when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
+      ${o.takeaway ? `<div class="rc-sub">#${o.no}</div><div class="rc-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : `<div class="rc-tk">${esc(tname.replace(/^Table /, '')).toUpperCase()}</div>`}
+      <div class="kot-meta"><span>${o.takeaway ? when : '#' + o.no + ' &nbsp; ' + when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
       <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
     </div>`;
