@@ -945,7 +945,7 @@ const A = {
       <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
       ${ST.settings.addr ? `<div class="r-addr">${esc(ST.settings.addr)}</div>` : ''}
       ${ST.settings.phone ? `<div class="r-addr">${esc(ST.settings.phone)}</div>` : ''}
-      <div class="r-title">${paid ? 'PAID BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
+      <div class="r-title">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
       <div class="r-dash"></div>
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
@@ -971,7 +971,7 @@ const A = {
     document.getElementById('print-root').innerHTML = `<div class="rcpt">
       ${ST.settings.logo ? `<img class="rc-logo" src="${ST.settings.logo}" alt="logo">` : ''}
       <div class="rc-name">${esc(ST.settings.name)}</div>
-      <div class="rc-sub">${paid ? 'PAID BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no} · ${o.takeaway ? '🥡 ' + esc(tname) : esc(tname)}</div>
+      <div class="rc-sub">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no} · ${o.takeaway ? '🥡 ' + esc(tname) : esc(tname)}</div>
       ${o.takeaway && (o.customerName || o.customerPhone) ? `<div class="rc-sub">${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
       ${o.takeaway && o.pickupAt && !paid ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + o.guests + ' guests · ' + (() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>

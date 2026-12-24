@@ -198,6 +198,9 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
         return { closed: !st.orders.find(x => x.token === t), bill: st.todayPaid.find(b => b.token === t) };
       }, tkTok);
       ok(gone.closed, 'pay-first order closed after collect');
+      const fin = await page.evaluate(async t => { const st = await (await fetch('/api/state')).json(); const b = (st._state || st).todayPaid.find(x => x.token === t); return b; }, tkTok);
+      if (fin && fin.id) { await page.evaluate(id => A.printBill(id), fin.id); await page.waitForTimeout(300);
+        ok((await page.evaluate(() => document.getElementById('print-root').innerText)).includes('FINAL BILL'), 'paid bill prints titled FINAL BILL'); }
       ok(!!gone.bill, 'collected token appears in bills today');
       await page.evaluate(() => A.go('/takeaway'));
       await page.waitForSelector('.tk-tab');
