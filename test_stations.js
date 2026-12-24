@@ -131,6 +131,87 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(true, 'cafe Served marks baristaServedAt, order status untouched');
     ok(await page.evaluate(no => ![...document.querySelectorAll('.kcard')].some(c => c.innerText.includes('#' + no)), ordNo), 'cafe card leaves the board after drinks served');
 
+    /* ---- 5b. kitchen batches: add-on while cooking -> 'new' divider; after ready -> both columns + 'cooked earlier' ---- */
+    await page.evaluate(oid => { location.hash = '#/t/' + oid; }, oid);
+    await page.waitForSelector('.menu .mi');
+    await page.locator('.menu .mi', { hasText: 'Butter Naan' }).first().click();
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.length > 0 && o.items.every(i => i.sentAt); }, ordNo, { timeout: 8000 });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => A.go('/kitchen'));
+    await page.waitForSelector('.kcard');
+    const cookCard = page.locator('.kcard', { hasText: '#' + ordNo });
+    ok(await cookCard.count() === 1, 'cooking add-on: one kitchen card (cooking col)');
+    ok((await cookCard.locator('.kdiv span.new').count()) === 1 && (await cookCard.locator('.kdiv span.new').innerText()).toLowerCase() === 'new', 'divider with corner label NEW between batches');
+    const lastB = await cookCard.locator('.ki').last().innerText();
+    ok(lastB.includes('Butter Naan'), 'new batch sits UNDER the original items');
+    await cookCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.kstatus === 'cooked'); }, ordNo, { timeout: 8000 });
+    const rdCard = page.locator('.kcard', { hasText: '#' + ordNo });
+    ok(await rdCard.count() === 1 && (await rdCard.getAttribute('class')).includes('ready'), 'card moved to Ready col');
+    ok((await rdCard.locator('.ktag.kc').count()) >= 2, 'lines tagged purple COOKED');
+    /* add-on sent AFTER ready: new cooking card + ready card both present */
+    await page.evaluate(oid => { location.hash = '#/t/' + oid; }, oid);
+    await page.waitForSelector('.menu .mi');
+    await page.locator('.menu .mi', { hasText: 'Plain Rice' }).first().click();
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.length > 0 && o.items.every(i => i.sentAt); }, ordNo, { timeout: 8000 });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => A.go('/kitchen'));
+    await page.waitForSelector('.kcard');
+    ok(await page.locator('.kcard', { hasText: '#' + ordNo }).count() === 2, 'order shows in BOTH columns (cooked meal waiting + add-on cooking)');
+    const firstLine = await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.ki').first().innerText();
+    ok(firstLine.includes('Plain Rice'), 'new batch ON TOP of the cooking card');
+    ok((await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.kdiv span.old').last().innerText()).toLowerCase() === 'cooked earlier', 'divider says COOKED EARLIER above the old batch');
+    /* serve the cooked meal: ready card leaves, cooking card keeps served lines in green */
+    await page.locator('.kcard.ready', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Served' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.status === 'served'; }, ordNo, { timeout: 8000 });
+    ok(await page.locator('.kcard.ready', { hasText: '#' + ordNo }).count() === 0, 'ready card leaves after Served');
+    ok(await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).count() === 1, 'cooking card STAYS (add-on still cooking)');
+    const servDiv = (await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.kdiv span.old').first().innerText()).toLowerCase();
+    ok(servDiv === 'served earlier' && (await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.ktag.ks').count()) >= 2, 'old batch tagged green SERVED under SERVED EARLIER divider');
+    /* finish the add-on: mark ready -> cooking card leaves, ready card returns; serve -> board clear */
+    await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Mark ready' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.kstatus !== 'cooking'); }, ordNo, { timeout: 8000 });
+    ok(await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).count() === 0, 'cooking card leaves when nothing is cooking');
+    await page.locator('.kcard.ready', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Served' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.kstatus === 'served'); }, ordNo, { timeout: 8000 });
+    ok(await page.locator('.kcard', { hasText: '#' + ordNo }).count() === 0, 'kitchen board clear once everything is served');
+
+    /* ---- 5c. cafe batches: same divider/tag display driven by drinks ---- */
+    await page.evaluate(oid => { location.hash = '#/t/' + oid; }, oid);
+    await page.waitForSelector('.menu .mi');
+    await page.locator('.menu .mi', { hasText: 'Fresh Lime Soda' }).first().click();
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.length > 0 && o.items.every(i => i.sentAt); }, ordNo, { timeout: 8000 });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => A.go('/barista'));
+    await page.waitForSelector('.kcard');
+    const cCard = page.locator('.kcard', { hasText: '#' + ordNo });
+    ok(await cCard.count() === 1, 'cafe preparing card for the new drink');
+    await cCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.cstatus === 'cooked' || i.cstatus === 'served'); }, ordNo, { timeout: 8000 });
+    ok((await page.locator('.kcard', { hasText: '#' + ordNo }).locator('.ktag.kc').count()) >= 1, 'cafe ready card shows COOKED tag on the drink');
+    await page.evaluate(oid => { location.hash = '#/t/' + oid; }, oid);
+    await page.waitForSelector('.menu .mi');
+    await page.locator('.menu .mi', { hasText: 'Sweet Lassi' }).first().click();
+    await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.length > 0 && o.items.every(i => i.sentAt); }, ordNo, { timeout: 8000 });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => A.go('/barista'));
+    await page.waitForSelector('.kcard');
+    ok(await page.locator('.kcard', { hasText: '#' + ordNo }).count() === 2, 'cafe: drinks in both columns (ready drink waiting + new one preparing)');
+    const prepCard = page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo });
+    ok((await prepCard.locator('.ki').first().innerText()).includes('lassi') || (await prepCard.locator('.ki').first().innerText()).includes('Lassi'), 'new drink on top of preparing card');
+    await page.locator('.kcard.ready', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Served' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.cstatus !== 'cooked'); }, ordNo, { timeout: 8000 });
+    ok((await prepCard.locator('.kdiv span.old').first().innerText()).toLowerCase() === 'served earlier', 'cafe divider SERVED EARLIER above the served drink');
+    await prepCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.cstatus !== 'cooking'); }, ordNo, { timeout: 8000 });
+    await page.locator('.kcard.ready', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Served' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.cstatus === 'served'); }, ordNo, { timeout: 8000 });
+    ok(await page.locator('.kcard', { hasText: '#' + ordNo }).count() === 0, 'cafe board clear after final serve');
+
     /* ---- 6. KOT reprint buttons: kitchen (black utensils) + cafe (cup, drinks only) ---- */
     await page.evaluate(id => { location.hash = '#/t/' + id; }, oid);
     await page.waitForSelector('.kotrow');

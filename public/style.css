@@ -169,6 +169,14 @@ svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .kcard .ki .note{font-size:10px!important;font-weight:450}
 .kcard .kibar{font-size:10px!important;padding:5px 9px!important}
 .kcard .kbtn{margin-top:10px;height:42px;font-size:12px;border-radius:21px}
+.kcard .kdiv{position:relative;border-top:2px dashed #C9CCD4;margin-top:9px}
+.kcard .kdiv span{position:absolute;right:0;top:-7px;background:#fff;padding:0 8px;font-size:9px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#8A8D96}
+.kcard .kdiv span.new{color:#744CFF}
+.kcard .kdiv span.old{color:#B07800}
+.kcard .ktag{font-size:9px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;border-radius:9999px;padding:2px 8px;margin-left:6px;vertical-align:1px}
+.kcard .ktag.kc{background:#F1EDFF;color:#744CFF}
+.kcard .ktag.ks{background:#E7F8F0;color:#0E9F5D}
+.kcard .kid{padding-left:16px;font-weight:450;color:#3A3D47;font-size:12px;line-height:1.45}
 .kcard .ki .note{margin-left:6px}
 
 .list{margin-top:14px;display:flex;flex-direction:column;gap:8px}

@@ -548,25 +548,28 @@ async function handle(req, res) {
         if (act === 'send') {
           const pend = o.items.filter(i => !i.sentAt);
           if (!pend.length) return { code: 400, body: { error: 'Nothing new to send' } };
-          const t = Date.now(); pend.forEach(i => i.sentAt = t); o.sentAt = t;
+          const t = Date.now(); pend.forEach(i => { i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; }); o.sentAt = t;
           if (o.status !== 'paid') o.status = 'cooking';
         } else if (act === 'ready') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'ready'; o.readyAt = Date.now();
+          o.items.forEach(i => { if (i.sentAt && i.kstatus === 'cooking') i.kstatus = 'cooked'; });
         } else if (act === 'bill') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'bill';
         } else if (act === 'served') {
           o.status = 'served'; o.served = true; o.servedAt = Date.now();
+          o.items.forEach(i => { if (i.sentAt && i.kstatus === 'cooked') i.kstatus = 'served'; });
           if (o.takeaway && !o.collectedAt) { o.collectedAt = Date.now(); o.collectedBy = o.waiter; }
         } else if (act === 'barista') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           /* cafe board is a separate entity from kitchen: done = drinks ready, served = drinks handed over (order status untouched) */
-          if (body && body.serve) { if (!o.baristaDoneAt) o.baristaDoneAt = Date.now(); o.baristaServedAt = Date.now(); }
-          else if (!o.baristaDoneAt) o.baristaDoneAt = Date.now();
+          if (body && body.serve) { if (!o.baristaDoneAt) o.baristaDoneAt = Date.now(); o.baristaServedAt = Date.now(); o.items.forEach(i => { if (i.sentAt && i.cstatus === 'cooked') i.cstatus = 'served'; }); }
+          else { if (!o.baristaDoneAt) o.baristaDoneAt = Date.now(); o.items.forEach(i => { if (i.sentAt && i.cstatus === 'cooking') i.cstatus = 'cooked'; }); }
         } else if (act === 'collect') {
           if (!o.takeaway) return { code: 400, body: { error: 'Collect is for takeaway orders' } };
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
+          o.items.forEach(i => { if (i.sentAt) { if (i.kstatus === 'cooking' || i.kstatus === 'cooked') i.kstatus = 'served'; if (i.cstatus === 'cooking' || i.cstatus === 'cooked') i.cstatus = 'served'; } });
           if (o.paidEarly) { o.status = 'paid'; o.paidAt = Date.now(); }
           else { o.status = 'served'; o.served = true; o.servedAt = Date.now(); }
           o.collectedAt = Date.now(); o.collectedBy = o.waiter;
@@ -576,7 +579,7 @@ async function handle(req, res) {
           if (o.paidEarly || o.status === 'paid') return { code: 400, body: { error: 'Already paid' } };
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           const t = Date.now();
-          o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
+          o.items.forEach(i => { if (!i.sentAt) { i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; } });
           o.sentAt = t;
           if (o.status === 'open' || o.status === 'bill') o.status = 'cooking';
           o.paidEarly = true; o.earlyPayAt = t;
@@ -587,7 +590,7 @@ async function handle(req, res) {
         else if (act === 'pay') {
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
-          o.items.forEach(i => { if (!i.sentAt) i.sentAt = o.sentAt || o.paidAt; });
+          o.items.forEach(i => { if (!i.sentAt) { const t = o.sentAt || o.paidAt || Date.now(); i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; } });
           Object.assign(o, core.totals(o, db.settings.vatRate));
           o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
           o.change = Math.max(0, o.paidAmt - o.total);

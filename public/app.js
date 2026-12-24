@@ -158,40 +158,66 @@ function vOrder() {
 }
 
 let KT_SEEN = null;
+/* board cards render per-send BATCHES: newest cooking batch flows under the older one (divider "new");
+   once cooked/served, batches sort cooked/served first with "cooked earlier" / "served earlier" dividers */
+function ktier(st) { return st === 'cooking' ? 0 : st === 'cooked' ? 1 : 2; }
+function kbatchSt(gs, bt) { const ls = gs.filter(g => g.bt === bt); return ls.some(g => g.st === 'served') ? 'served' : ls.some(g => g.st === 'cooked') ? 'cooked' : 'cooking'; }
+function kline(g) {
+  return `${g.qty}× ${esc(g.name)}${(g.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${g.note ? `<span class="note">· ${esc(g.note)}</span>` : ''}${g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : ''}`;
+}
+function kbatchHTML(o, station, keep) {
+  const gs = kotGroups(o, station).filter(g => keep(g.st));
+  if (!gs.length) return '';
+  const tag = g => g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : '';
+  /* cafe cards show the drink lines flat — a combo's food parent name never appears on the cafe board */
+  const line = g => (station === 'barista' && (g.children || []).length)
+    ? g.children.map(c => `${c.qty || 1}× ${esc(c.name)}${tag(g)}`).join('<br>')
+    : kline(g) + (g.children || []).map(c => `<div class="kid">${c.qty || 1}× ${esc(c.name)}</div>`).join('');
+  const bts = [...new Set(gs.map(g => g.bt))].sort((a, b) => { const ta = ktier(kbatchSt(gs, a)), tb = ktier(kbatchSt(gs, b)); return ta !== tb ? ta - tb : (ta === 0 ? a - b : b - a); });
+  return bts.map((bt, bi) => {
+    const lines = gs.filter(g => g.bt === bt);
+    const html = `<div class="ki">${lines.map(line).join('<br>')}</div>`;
+    if (bi === 0) return html;
+    const st = kbatchSt(gs, bt);
+    return `<div class="kdiv"><span class="${st === 'cooking' ? 'new' : 'old'}">${st === 'cooking' ? 'new' : st === 'cooked' ? 'cooked earlier' : 'served earlier'}</span></div>` + html;
+  }).join('');
+}
 function vKitchen() {
+  const kg = o => kotGroups(o, 'kitchen');
   const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'kitchen').length);
-  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready');
+  const cooking = act.filter(o => kg(o).some(g => g.st === 'cooking')), ready = act.filter(o => kg(o).some(g => g.st === 'cooked'));
   const unsent = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => !i.sentAt));
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
-  const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar"></span>
+  const card = (o, mode) => `<div class="kcard ${mode === 'ready' ? 'ready' : ''} ${mode === 'cooking' && isNew(o.id) ? 'pop' : ''}"><span class="bar"></span>
     <div class="kh"><span>${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     ${o.takeaway && o.pickupAt ? `<div style="margin:-4px 0 6px">${pickChip(o)}</div>` : ''}
-    <div class="ki">${kotLines(o, 'kitchen').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
+    ${kbatchHTML(o, 'kitchen', mode === 'cooking' ? (st => true) : (st => st !== 'cooking'))}
     ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Cafe: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
-    ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
+    ${mode === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Kitchen', POS_TABS, `
   <div class="head"><h1>Kitchen board</h1><span class="sub">Food only — drinks live on the Cafe board (separate)</span></div>
   ${unsent.length ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?')} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
-  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
-  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
+  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(o => card(o, 'cooking')).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
   KT_SEEN = act.map(o => o.id);
 }
 
 function vBarista() {
   /* cafe board is a separate entity: its columns follow the DRINKS (baristaDoneAt), not the order/kitchen status */
+  const cg = o => kotGroups(o, 'barista');
   const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'barista').length);
-  const cooking = act.filter(o => !o.baristaDoneAt), ready = act.filter(o => o.baristaDoneAt && !o.baristaServedAt);
+  const cooking = act.filter(o => cg(o).some(g => g.st === 'cooking')), ready = act.filter(o => cg(o).some(g => g.st === 'cooked'));
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
-  const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
+  const card = (o, mode) => `<div class="kcard ${mode === 'ready' ? 'ready' : ''} ${mode === 'cooking' && isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
     <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
-    <div class="ki">${kotLines(o, 'barista').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
-    ${!o.baristaDoneAt ? `<button class="btn kbtn" onclick="A.baristaReady('${o.id}')">Mark ready</button>`
+    ${kbatchHTML(o, 'barista', mode === 'cooking' ? (st => true) : (st => st !== 'cooking'))}
+    ${mode === 'cooking' ? `<button class="btn kbtn" onclick="A.baristaReady('${o.id}')">Mark ready</button>`
       : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>`
       : `<button class="btn purple kbtn" onclick="A.baristaServed('${o.id}')">✓ Served</button>`}</div>`;
   return shell('Cafe', POS_TABS, `
   <div class="head"><h1>☕ Cafe board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
-  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
-  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>`);
+  <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(o => card(o, 'cooking')).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>`);
 }
 
 function vOrders() {
@@ -677,19 +703,20 @@ function kotLines(o, station) {
 /* ticket groups: parent plate lines with their components as children (recipe qty — never multiplied by order qty) */
 function kotGroups(o, station) {
   const out = [];
+  const meta = i => ({ bt: i.batch || i.sentAt, st: (station === 'barista' ? i.cstatus : i.kstatus) || 'cooking' });
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
     const comps = (i.components || []).length ? i.components : null;
     if (comps) {
       const inSt = comps.filter(c => (c.station || 'kitchen') === station);
       if (!inSt.length) {
-        selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null }));
+        selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, ...meta(i) }));
         return;
       }
-      out.push({ qty: i.qty, name: i.name, children: inSt.map(c => ({ qty: c.qty || 1, name: c.name })), sel: selHere, note: i.note });
+      out.push({ qty: i.qty, name: i.name, children: inSt.map(c => ({ qty: c.qty || 1, name: c.name })), sel: selHere, note: i.note, ...meta(i) });
     } else {
-      if ((i.station || 'kitchen') === station) out.push({ qty: i.qty, name: i.name, children: [], sel: selHere, note: i.note });
-      else selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null }));
+      if ((i.station || 'kitchen') === station) out.push({ qty: i.qty, name: i.name, children: [], sel: selHere, note: i.note, ...meta(i) });
+      else selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, ...meta(i) }));
     }
   });
   return out;

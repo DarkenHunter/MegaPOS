@@ -454,7 +454,7 @@ const DEMO_WAITERS = [
   ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 9) return;
+  if (db.menuVer === 10) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -510,6 +510,20 @@ function migrateMenu(db) {
   delete db.settings.kotPrint;
   db.menu.forEach(m => { (m.components || []).forEach(cc => { cc.qty = Math.max(1, Math.min(99, Math.round(+cc.qty || 1))); }); });
   db.menuVer = 9;
+  /* v10 — per-line batch & status for the kitchen/cafe boards (separate entities, batch tags) */
+  (db.orders || []).forEach(o => {
+    const kst = o.status === 'served' || o.status === 'paid' ? 'served' : (o.status === 'ready' || o.status === 'bill' ? 'cooked' : 'cooking');
+    const cst = o.baristaServedAt ? 'served' : (o.baristaDoneAt ? 'cooked' : 'cooking');
+    (o.items || []).forEach(i => {
+      if (!i.sentAt) return;
+      if (!i.batch) i.batch = i.sentAt;
+      const hasK = (i.station || 'kitchen') !== 'barista' || (i.components || []).some(cc => (cc.station || 'kitchen') !== 'barista');
+      const hasC = (i.station || 'kitchen') === 'barista' || (i.components || []).some(cc => (cc.station || 'kitchen') === 'barista');
+      if (hasK && !i.kstatus) i.kstatus = kst;
+      if (hasC && !i.cstatus) i.cstatus = cst;
+    });
+  });
+  db.menuVer = 10;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
