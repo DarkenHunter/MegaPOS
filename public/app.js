@@ -163,7 +163,8 @@ let KT_SEEN = null;
 function ktier(st) { return st === 'cooking' ? 0 : st === 'cooked' ? 1 : 2; }
 function kbatchSt(gs, bt) { const ls = gs.filter(g => g.bt === bt); return ls.some(g => g.st === 'served') ? 'served' : ls.some(g => g.st === 'cooked') ? 'cooked' : 'cooking'; }
 function kline(g) {
-  return `${g.qty}× ${esc(g.name)}${(g.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${g.note ? `<span class="note">· ${esc(g.note)}</span>` : ''}${g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : ''}`;
+  const main = `${g.qty}× ${esc(g.name)}${(g.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${g.note ? `<span class="note">· ${esc(g.note)}</span>` : ''}`;
+  return `${g.st === 'served' ? `<span class="kstrike">${main}</span>` : main}${g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : ''}`;
 }
 function kbatchHTML(o, station, keep) {
   const gs = kotGroups(o, station).filter(g => keep(g.st));
@@ -171,8 +172,8 @@ function kbatchHTML(o, station, keep) {
   const tag = g => g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : '';
   /* cafe cards show the drink lines flat — a combo's food parent name never appears on the cafe board */
   const line = g => (station === 'barista' && (g.children || []).length)
-    ? g.children.map(c => `${c.qty || 1}× ${esc(c.name)}${tag(g)}`).join('<br>')
-    : kline(g) + (g.children || []).map(c => `<div class="kid">${c.qty || 1}× ${esc(c.name)}</div>`).join('');
+    ? g.children.map(c => `${g.st === 'served' ? `<span class="kstrike">${c.qty || 1}× ${esc(c.name)}</span>` : `${c.qty || 1}× ${esc(c.name)}`}${tag(g)}`).join('<br>')
+    : kline(g) + (g.children || []).map(c => `<div class="kid${g.st === 'served' ? ' kstrike' : ''}">${c.qty || 1}× ${esc(c.name)}</div>`).join('');
   const bts = [...new Set(gs.map(g => g.bt))].sort((a, b) => { const ta = ktier(kbatchSt(gs, a)), tb = ktier(kbatchSt(gs, b)); return ta !== tb ? ta - tb : (ta === 0 ? a - b : b - a); });
   return bts.map((bt, bi) => {
     const lines = gs.filter(g => g.bt === bt);

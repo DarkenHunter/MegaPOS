@@ -170,6 +170,8 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).count() === 1, 'cooking card STAYS (add-on still cooking)');
     const servDiv = (await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.kdiv span.old').first().innerText()).toLowerCase();
     ok(servDiv === 'served earlier' && (await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.ktag.ks').count()) >= 2, 'old batch tagged green SERVED under SERVED EARLIER divider');
+    const ksEl = await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('span.kstrike').first();
+    ok(await ksEl.count() === 1 && (await ksEl.evaluate(el => getComputedStyle(el).textDecorationLine)).includes('line-through'), 'served items STRUCK THROUGH (line-through + muted)');
     /* finish the add-on: mark ready -> cooking card leaves, ready card returns; serve -> board clear */
     await page.locator('.kcard:not(.ready)', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Mark ready' }).click();
     await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && o.items.every(i => !i.sentAt || i.kstatus !== 'cooking'); }, ordNo, { timeout: 8000 });

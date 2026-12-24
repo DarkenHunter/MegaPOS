@@ -176,6 +176,8 @@ svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .kcard .ktag{font-size:9px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;border-radius:9999px;padding:2px 8px;margin-left:6px;vertical-align:1px}
 .kcard .ktag.kc{background:#F1EDFF;color:#744CFF}
 .kcard .ktag.ks{background:#E7F8F0;color:#0E9F5D}
+.kcard .kstrike{text-decoration:line-through;color:#9A9DA6}
+.kcard .kid.kstrike{text-decoration:line-through;color:#9A9DA6}
 .kcard .kid{padding-left:16px;font-weight:450;color:#3A3D47;font-size:12px;line-height:1.45}
 .kcard .ki .note{margin-left:6px}
 
