@@ -153,8 +153,8 @@ svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 /* ---------- kitchen / lists ---------- */
 .kgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
 @media(max-width:800px){.kgrid{grid-template-columns:1fr}}
-.kcol h2{font-size:21px;font-weight:700;display:flex;gap:10px;align-items:center;margin-bottom:12px}
-.kcol h2 b{width:12px;height:12px;border-radius:50%;display:inline-block}
+.kcol h2{font-size:13px;font-weight:700;display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.kcol h2 b{width:8px;height:8px;border-radius:50%;display:inline-block}
 .kcard{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:12px;position:relative;overflow:hidden}
 .kcard.pop{animation:pop .3s ease}
 @keyframes pop{from{transform:scale(.98);opacity:.4}to{transform:scale(1);opacity:1}}
@@ -162,13 +162,13 @@ svg.i{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .kcard .bar{background:var(--purple)}
 .kcard.ready .bar{background:#E39B00}
 .kcard.served{opacity:.55}
-.kcard .kh{display:flex;justify-content:space-between;align-items:center;font-size:19px;font-weight:650;letter-spacing:-.2px}
-.kcard .kh .muted{font-size:14px!important;font-weight:450}
-.kcard .ki{font-size:25px;line-height:1.55;margin-top:10px;color:#101217;font-weight:650;letter-spacing:-.2px}
-.kcard .ki .selchip{font-size:15px;padding:3px 10px;vertical-align:2px}
-.kcard .ki .note{font-size:16px!important;font-weight:450}
-.kcard .kibar{font-size:16px!important;padding:8px 12px!important}
-.kcard .kbtn{margin-top:14px;height:54px;font-size:19px;border-radius:27px}
+.kcard .kh{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:650;letter-spacing:-.1px}
+.kcard .kh .muted{font-size:10.5px!important;font-weight:450}
+.kcard .ki{font-size:15px;line-height:1.5;margin-top:7px;color:#101217;font-weight:650;letter-spacing:-.1px}
+.kcard .ki .selchip{font-size:10px;padding:2px 7px;vertical-align:1px}
+.kcard .ki .note{font-size:10px!important;font-weight:450}
+.kcard .kibar{font-size:10px!important;padding:5px 9px!important}
+.kcard .kbtn{margin-top:10px;height:42px;font-size:12px;border-radius:21px}
 .kcard .ki .note{margin-left:6px}
 
 .list{margin-top:14px;display:flex;flex-direction:column;gap:8px}

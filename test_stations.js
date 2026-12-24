@@ -111,7 +111,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(btxt.includes('Fresh Lime Soda') && btxt.includes('Sweet Lassi'), 'barista board shows drinks incl. combo lassi');
     const kiSize = await page.locator('.kcard .ki').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     const khSize = await page.locator('.kcard .kh').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
-    ok(kiSize >= 23 && khSize >= 17, `board text scaled up for readability (items ${kiSize}px, header ${khSize}px)`);
+    ok(kiSize >= 14 && kiSize <= 16 && khSize >= 11 && khSize <= 13, `board text at reduced size (items ${kiSize}px, header ${khSize}px)`);
     ok(!btxt.includes('Mutton Kacchi'), 'barista board hides food');
     const ordNo = await page.evaluate(oid => ST.orders.find(x => x.id === oid).no, oid);
     const myCard = page.locator('.kcard', { hasText: '#' + ordNo });
