@@ -950,7 +950,7 @@ const A = {
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
         <div>${o.takeaway ? '🥡 ' + esc(tname) : 'TABLE: ' + esc(tname.replace(/^Table /, '')) + ' · ' + (o.guests || 0) + ' GUESTS'}</div>
-        <div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>
+        ${o.takeaway ? '' : `<div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>`}
         ${o.takeaway && (o.customerName || o.customerPhone) ? `<div>${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
         ${o.takeaway && o.pickupAt && !paid ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       </div>
@@ -974,7 +974,7 @@ const A = {
       <div class="rc-sub">${paid ? 'PAID BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no} · ${o.takeaway ? '🥡 ' + esc(tname) : esc(tname)}</div>
       ${o.takeaway && (o.customerName || o.customerPhone) ? `<div class="rc-sub">${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
       ${o.takeaway && o.pickupAt && !paid ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
-      <div class="rc-sub">${when} · ${o.takeaway ? '' : o.guests + ' guests · '}${(() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
+      <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + o.guests + ' guests · ' + (() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
       <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
       <div class="rc-t"><span>Subtotal</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
       ${o.parcel ? `<div class="rc-t"><span>Parcel packing</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
@@ -1027,7 +1027,7 @@ const A = {
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
         <div>${o.takeaway ? '🥡 ' + esc(tname) : 'TABLE: ' + esc(tname.replace(/^Table /, ''))}</div>
-        <div>${wline}</div>
+        ${o.takeaway ? '' : `<div>${wline}</div>`}
       </div>
       <div class="r-dash"></div>
       <div class="r-items">${html1}</div></div>`;
@@ -1035,7 +1035,7 @@ const A = {
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
-      <div class="kot-meta"><span>${esc(tname)}${o.takeaway ? '' : ' · #' + o.no} &nbsp; ${when}</span><span>${wline}</span></div>
+      <div class="kot-meta"><span>${esc(tname)}${o.takeaway ? '' : ' · #' + o.no} &nbsp; ${when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
       <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
     </div>`;

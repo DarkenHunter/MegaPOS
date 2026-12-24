@@ -169,10 +169,15 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       ok(pr.includes('🥡') && /T-\d+ #\d+/.test(pr), 'receipt header has parcel + token + order no');
       ok(pr.toLowerCase().includes('parcel packing'), 'receipt parcel line');
       ok(pr.includes('Karim UI test') && pr.includes('01812345678'), 'receipt shows customer name + phone');
+      ok(!pr.toLowerCase().includes('waiter'), 'takeaway bill has NO waiter line');
 
       /* 9b. kitchen: Mark ready → order view Collect & close → paid + token in bills */
       const tkTok = await page.evaluate(() => { const o = ST.orders.find(x => x.paidEarly && x.status !== 'paid'); return o ? o.token : null; });
       ok(!!tkTok, `pay-first order identified (${tkTok})`);
+      await page.evaluate(t => { const o = ST.orders.find(x => x.token === t); A.printKOT(o, kotGroups(o, 'kitchen'), 'kitchen'); }, tkTok);
+      await page.waitForTimeout(300);
+      const ktNw = await page.evaluate(() => document.getElementById('print-root').innerText);
+      ok(!ktNw.toLowerCase().includes('waiter') && ktNw.length > 20, 'takeaway KOT has NO waiter line');
       await page.evaluate(() => A.go('/kitchen'));
       const tkCard = page.locator('.kcard', { hasText: tkTok }).first();
       await tkCard.waitFor({ timeout: 10000 });
