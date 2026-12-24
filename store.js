@@ -7,7 +7,7 @@ const core = require('./core');
 
 const DB_FILE = path.join(__dirname, 'data', 'db.json');
 const CLOUD = !!process.env.DATABASE_URL;
-let pool = null, localChain = Promise.resolve();
+let pool = null, localChain = Promise.resolve(), tableReady = false;
 
 function getPool() {
   if (!pool) {
@@ -15,7 +15,7 @@ function getPool() {
     pool = new Pool({
       connectionString: process.env.DATABASE_URL,
       max: 1,
-      idleTimeoutMillis: 10000,
+      idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 15000,
       ssl: /sslmode=(require|verify)/.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined,
     });
@@ -69,7 +69,10 @@ async function mutate(fn) {
   const c = await p.connect();
   try {
     await c.query('BEGIN');
-    await c.query('CREATE TABLE IF NOT EXISTS megapos_state (id int PRIMARY KEY, data bytea NOT NULL)');
+    if (!tableReady) {
+      await c.query('CREATE TABLE IF NOT EXISTS megapos_state (id int PRIMARY KEY, data bytea NOT NULL)');
+      tableReady = true;
+    }
     const r = await c.query('SELECT data FROM megapos_state WHERE id = 1 FOR UPDATE');
     let db = r.rows.length ? JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8')) : core.seed();
     core.migrateMenu(db); core.prune(db);
@@ -79,6 +82,7 @@ async function mutate(fn) {
     await c.query('COMMIT');
     return { db, result };
   } catch (e) {
+    if (String(e.code) === '42P01') tableReady = false;
     try { await c.query('ROLLBACK'); } catch {}
     throw e;
   } finally { c.release(); }

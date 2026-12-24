@@ -40,7 +40,13 @@ async function handle(req, res) {
 
     /* ---------- mutating endpoints (atomic) ---------- */
     let mt;
-    const run = fn => store.mutate(fn).then(({ result }) => json(res, result.code, result.body));
+    const withState = req.headers['x-with-state'] === '1' || url.searchParams.get('state') === '1';
+    const run = fn => store.mutate(fn).then(({ db, result }) => {
+      if (withState && result.code === 200 && result.body && typeof result.body === 'object' && !Array.isArray(result.body)) {
+        return json(res, result.code, { ...result.body, _state: { ...core.state(db), meta: { cloud: store.CLOUD } } });
+      }
+      return json(res, result.code, result.body);
+    });
 
     if ((mt = p.match(/^\/api\/orders\/([\w-]+)$/)) && m === 'GET') {
       const db = await store.read();

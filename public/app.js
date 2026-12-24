@@ -1,5 +1,5 @@
 /* Spice Route POS — frontend (vanilla JS, no build step) */
-let ST = null, SUM = null, EXP = null;
+let ST = null, SUM = null, EXP = null, ST_SYNCED = false, IN_FLIGHT = 0;
 let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false, BILLQ = '', EXPQ = '';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -11,9 +11,22 @@ const catColor = c => (ST.cats.find(x => x[0] === c) || ['', '#999'])[1];
 const expColor = c => (ST.expCats.find(x => x[0] === c) || ['', '#999'])[1];
 
 async function api(p, opts = {}) {
-  const r = await fetch(p, { headers: { 'Content-Type': 'application/json' }, ...opts });
-  if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw new Error(e.error || ('HTTP ' + r.status)); }
-  return r.json();
+  const isMut = opts.method && opts.method !== 'GET';
+  const headers = { 'Content-Type': 'application/json', ...(isMut ? { 'X-With-State': '1' } : {}), ...(opts.headers || {}) };
+  if (isMut) IN_FLIGHT++;
+  try {
+    const r = await fetch(p, { ...opts, headers });
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw new Error(e.error || ('HTTP ' + r.status)); }
+    const data = await r.json();
+    if (data && data._state) {
+      const st = data._state;
+      delete data._state;
+      if (!isMut || IN_FLIGHT === 1) { ST = st; ST_SYNCED = true; }
+    }
+    return data;
+  } finally {
+    if (isMut) IN_FLIGHT = Math.max(0, IN_FLIGHT - 1);
+  }
 }
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
 function modal(html, cls) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl${cls ? ' ' + cls : ''}" onclick="if(event.target===this)A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); }
@@ -607,7 +620,18 @@ const A = {
     if (groups.length) return A_modals.choose(oid, m, groups);
     A._addItem(oid, mid, []);
   },
-  async _addItem(oid, mid, sel) { try { await api(`/api/orders/${oid}/items`, { method: 'POST', body: JSON.stringify({ menuId: mid, qty: 1, sel }) }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
+  async _addItem(oid, mid, sel) {
+    const snap = optimistic(oid, o => {
+      const mi = ST.menu.find(x => x.id === mid);
+      if (!mi) return;
+      const same = a => JSON.stringify(a || []);
+      const ex = o.items.find(i => i.menuId === mi.id && !i.sentAt && !i.note && same(i.sel) === same(sel));
+      if (ex) ex.qty += 1;
+      else o.items.push({ id: 'tmp_' + Date.now(), menuId: mi.id, name: mi.name, price: mi.price, pf: mi.parcelFee || 0, qty: 1, note: null, sel: sel || [], sentAt: null });
+    });
+    try { await api(`/api/orders/${oid}/items`, { method: 'POST', body: JSON.stringify({ menuId: mid, qty: 1, sel }) }); await refresh(); }
+    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+  },
   pickOpt(g, l, btn) {
     const w = btn.closest('.optg');
     w.querySelectorAll('.optc').forEach(b => b.classList.remove('sel'));
@@ -620,12 +644,31 @@ const A = {
     const sel = [...document.querySelectorAll('#modal-root .optg')].map(w => ({ g: w.dataset.g, l: w.querySelector('.optc.sel').dataset.l }));
     closeModalFn(); A._addItem(oid, mid, sel);
   },
-  async qty(oid, iid, q) { try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ qty: q }) }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
-  async rmItem(oid, iid) { try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' }); await refresh(); } catch (e) { toast('⚠ ' + e.message); } },
+  async qty(oid, iid, q) {
+    const snap = optimistic(oid, o => {
+      if (q <= 0) o.items = o.items.filter(i => i.id !== iid);
+      else { const it = o.items.find(i => i.id === iid); if (it) it.qty = q; }
+    });
+    try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ qty: q }) }); await refresh(); }
+    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+  },
+  async rmItem(oid, iid) {
+    const snap = optimistic(oid, o => { o.items = o.items.filter(i => i.id !== iid); });
+    try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' }); await refresh(); }
+    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+  },
   noteModal(oid, iid) { A_modals.note(oid, iid); },
   async saveNote(oid, iid) { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ note: $('#note-input').value }) }); closeModalFn(); await refresh(); toast('Note saved'); },
   async guests(oid, d) { const o = ST.orders.find(x => x.id === oid); await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ guests: o.guests + d }) }); await refresh(); },
-  async send(oid) { try { await api(`/api/orders/${oid}/send`, { method: 'POST' }); await refresh(); toast('Sent to kitchen 🔥'); } catch (e) { toast('⚠ ' + e.message); } },
+  async send(oid) {
+    const snap = optimistic(oid, o => {
+      const t = Date.now();
+      o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
+      if (o.status !== 'paid') o.status = 'cooking';
+    });
+    try { await api(`/api/orders/${oid}/send`, { method: 'POST' }); await refresh(); toast('Sent to kitchen 🔥'); }
+    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+  },
   async ready(oid) { await api(`/api/orders/${oid}/ready`, { method: 'POST' }); await refresh(); toast('Marked ready ✓'); },
   async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
   orderMenu(oid) { A_modals.orderMenu(oid); },
@@ -806,7 +849,37 @@ function render() {
   $('#app').innerHTML = viewHTML();
   $$('[data-sc]').forEach((el, i) => { if (sc[i] != null) el.scrollTop = sc[i]; });
 }
-async function refresh() { ST = await api('/api/state'); if (!MODAL_OPEN) render(); }
+function recalcOrder(o) {
+  const rate = (ST && ST.settings && ST.settings.vatRate) || 0;
+  const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
+  let disc = 0;
+  if (o.discType === 'pct') disc = Math.round(sub * Math.min(100, Math.max(0, +o.discVal || 0)) / 100);
+  else if (o.discType === 'amt') disc = Math.min(sub, Math.max(0, Math.round(+o.discVal || 0)));
+  const parcel = o.takeaway ? Math.max(0, Math.round(+o.parcelFlat || 0)) + o.items.reduce((s, i) => s + (i.pf || 0) * i.qty, 0) : 0;
+  const vat = Math.round((sub + parcel - disc) * rate / 100);
+  Object.assign(o, { sub, parcel, disc, vat, total: sub + parcel - disc + vat });
+}
+function optimistic(oid, fn) {
+  const idx = ST && ST.orders ? ST.orders.findIndex(x => x.id === oid) : -1;
+  if (idx < 0) return null;
+  const snap = JSON.parse(JSON.stringify(ST.orders[idx]));
+  fn(ST.orders[idx]);
+  recalcOrder(ST.orders[idx]);
+  if (!MODAL_OPEN) render();
+  return snap;
+}
+function rollbackOrder(oid, snap) {
+  if (!snap || !ST || !ST.orders) return;
+  const idx = ST.orders.findIndex(x => x.id === oid);
+  if (idx >= 0) ST.orders[idx] = snap;
+  if (!MODAL_OPEN) render();
+}
+async function refresh(force = false) {
+  if (!force && ST_SYNCED) { ST_SYNCED = false; if (IN_FLIGHT === 0 && !MODAL_OPEN) render(); return; }
+  ST_SYNCED = false;
+  ST = await api('/api/state');
+  if (!MODAL_OPEN) render();
+}
 async function loadExpenses() { EXP = await api('/api/expenses' + (EMO ? '?month=' + EMO : '')); EMO = EXP.month; }
 async function loadSummary() { SUM = await api('/api/summary'); }
 
@@ -824,7 +897,7 @@ window.addEventListener('hashchange', route);
 
 let prevKOT = null;
 async function poll() {
-  if (document.hidden || MODAL_OPEN || !ST) return;
+  if (document.hidden || MODAL_OPEN || !ST || IN_FLIGHT > 0) return;
   try {
     if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     const kotIds = VIEW.name === 'kitchen' ? () => ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt)).map(o => o.id) : null;
