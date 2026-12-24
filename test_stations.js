@@ -161,6 +161,20 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === '' && (o.waiters || []).length === 0; }, undefined, { timeout: 8000 });
     ok(true, 'removing last chip -> waiter-less again, box stays');
     ok((await page.locator('.wb-none').count()) === 1, 'No-waiter-yet state returns');
+    // add-input UX: suggestion click fills, cancel ✕ restores empty state, no-match shows temporary hint
+    await page.locator('.wb-plus').click();
+    await page.waitForSelector('#wb-new');
+    ok((await page.locator('.wb-none').count()) === 0, 'typing mode replaces the No-waiter-yet text');
+    await page.fill('#wb-new', 'zzq');
+    await page.waitForSelector('.wb-add .wdd-none', { timeout: 5000 });
+    ok((await page.locator('.wb-add .wdd-none').innerText()).includes('temporary'), 'no-match hint in add-input');
+    await page.fill('#wb-new', 'Jub');
+    await page.waitForSelector('.wb-add .wdd-item', { timeout: 5000 });
+    await page.locator('.wb-add .wdd-item').first().click();
+    ok((await page.inputValue('#wb-new')) !== '', 'clicking suggestion fills the add-input');
+    await page.locator('.wb-x').click();
+    await page.waitForSelector('.wb-none', { timeout: 5000 });
+    ok(await page.evaluate(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && !o.waiter && !(o.waiters || []).length; }), 'cancel ✕ leaves the order waiter-less');
     // KOT with no waiter prints Waiter: —
     await page.evaluate(id => {
       const o = ST.orders.find(x => x.id === id);

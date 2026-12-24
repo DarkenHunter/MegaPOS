@@ -145,8 +145,8 @@ function vOrder() {
       ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow"><button class="btn light print" title="Print KOT again — kitchen + barista tickets" onclick="A.reprintKOT('${o.id}')">🍴</button></div>` : ''}
     </div>
     ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
-      <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : `<span class="wb-none">No waiter yet</span>`}
-        ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button></span>`
+      <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : (WADD ? '' : `<span class="wb-none">No waiter yet</span>`)}
+        ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name — suggestions from Staff call names" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button><button class="wb-x" title="Cancel" onclick="A.waiterAddClose()">✕</button></span>`
           : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
       </div></div>` : ''}
     </div>
@@ -873,6 +873,7 @@ const A = {
   async collect(oid) { try { const o = await api(`/api/orders/${oid}/collect`, { method: 'POST' }); await refresh(); toast(`${o.token ? o.token + ' #' + o.no : 'Order'} collected ✓`); } catch (e) { toast('⚠ ' + e.message); } },
   tabPaid(no) { const b = (ST.todayPaid || []).find(x => x.no === no); if (b) toast(`${b.token || 'Bill #' + b.no} collected · ${fmt(b.total)} (${b.method || 'paid'}) ✓`); },
   waiterAddOpen() { WADD = true; render(); setTimeout(() => { const el = $('#wb-new'); if (el) el.focus(); }, 30); },
+  waiterAddClose() { WADD = false; render(); },
   waiterSuggest(el) {
     const dd = el.closest('.wwrap') ? el.closest('.wwrap').querySelector('.wdd') : null;
     if (!dd) return;
