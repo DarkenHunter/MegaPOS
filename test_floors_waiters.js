@@ -63,8 +63,8 @@ const TS = Date.now().toString().slice(-5);
     await page.locator('#modal-root .macts .btn', { hasText: 'Open table' }).click();
     await page.waitForSelector('.wbox', { timeout: 10000 });
     oid = await page.evaluate(() => location.hash.split('/').pop());
-    ok((await page.inputValue('.wb-main')) === 'Jashim dayhire ' + TS, 'manual waiter name saved + shown in box under bill');
-    ok((await page.locator('.head .sub').innerText()).includes('Waiter: Jashim dayhire'), 'header shows waiter');
+    ok((await page.locator('.wb-chips').innerText()).includes('Jashim dayhire ' + TS), 'manual waiter saved + shown as chip in sidebar box');
+    ok((await page.locator('.head .sub').innerText()).includes('Waiters: Jashim dayhire'), 'header shows waiter');
 
     /* ---- 2. add additional waiter via chip flow ---- */
     await page.locator('.wb-plus').click();
@@ -72,14 +72,20 @@ const TS = Date.now().toString().slice(-5);
     await page.fill('#wb-new', 'Karim');
     await page.locator('.wb-add .mini', { hasText: 'Add' }).click();
     await page.waitForSelector('.wb-chip', { timeout: 8000 });
-    ok((await page.locator('.wb-chip').innerText()).includes('Karim'), 'additional waiter chip added');
-    ok((await page.locator('.head .sub').innerText()).includes('Waiters: Jashim dayhire ' + TS + ', Karim'), 'header shows both waiters');
+    ok((await page.locator('.wb-chips').innerText()).includes('Karim'), 'additional waiter chip added');
+    await page.waitForFunction(ts => { const el = document.querySelector('.head .sub'); return el && el.innerText.includes('Waiters: Jashim dayhire ' + ts + ', Karim'); }, TS, { timeout: 8000 });
+    ok(true, 'header shows both waiters');
 
-    /* ---- 3. edit primary waiter inline ---- */
-    await page.fill('.wb-main', 'Ripa');
-    await page.dispatchEvent('.wb-main', 'change');
-    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Ripa'; }, { timeout: 8000 });
-    ok(true, 'primary waiter edited inline');
+    /* ---- 3. chips model: add Ripa, drop the day-hire primary -> Karim promotes ---- */
+    await page.locator('.wb-plus').click();
+    await page.waitForSelector('#wb-new');
+    await page.fill('#wb-new', 'Ripa');
+    await page.locator('.wb-add .mini', { hasText: 'Add' }).click();
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && (o.waiters || []).length === 2; }, undefined, { timeout: 8000 });
+    ok(true, 'waiter chip Ripa added');
+    await page.locator('.wb-chip button').first().click();
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Karim' && (o.waiters || []).join() === 'Ripa'; }, undefined, { timeout: 8000 });
+    ok(true, 'removing first chip promotes the next waiter');
 
     /* ---- 4. KOT printed on send + receipt has logo + both waiters ---- */
     await page.locator('.menu .mi').first().click();
@@ -97,7 +103,7 @@ const TS = Date.now().toString().slice(-5);
     await page.waitForTimeout(400);
     const rc = await page.evaluate(() => document.getElementById('print-root').innerHTML);
     ok(rc.includes('rc-logo') && (await page.evaluate(() => !!ST.settings.logo)), 'bill header has logo');
-    ok(rc.includes('Waiters: Ripa, Karim'), 'receipt lists both waiters');
+    ok(rc.includes('Waiters: Karim, Ripa'), 'receipt lists both waiters (post-promotion order)');
     // KOT only name+qty: check current print-root (receipt now) then re-KOT shape already asserted
 
     /* ---- 5. menu search on POS order screen ---- */
@@ -110,8 +116,8 @@ const TS = Date.now().toString().slice(-5);
 
     /* ---- 6. remove extra waiter chip ---- */
     await page.locator('.wb-chip button').first().click();
-    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiters.length === 0; }, { timeout: 8000 });
-    ok(true, 'additional waiter removed');
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiters.length === 0 && o.waiter === 'Ripa'; }, undefined, { timeout: 8000 });
+    ok(true, 'additional waiter removed; Ripa promoted to primary');
 
     /* ---- 7. orders page search ---- */
     await page.evaluate(() => A.go('/orders'));

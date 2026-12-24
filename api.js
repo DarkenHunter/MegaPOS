@@ -463,7 +463,7 @@ async function handle(req, res) {
         const t0 = tableId ? db.tables.find(t => t.id === tableId) : null;
         const o = { id: core.uid('o_'), no: db.settings.seq++, tableId, tableName: t0 ? t0.name : null, takeaway: tk, orderType: tk ? 'takeaway' : 'dine',
           guests: tk ? 1 : guests, token: tk ? 'T-' + (++db.settings.tkSeq) : null,
-          waiter: wname || db.settings.staff[db.orders.length % db.settings.staff.length],
+          waiter: wname, // optional — blank = no waiter yet (Handled-by box stays for later assignment)
           waiters: Array.isArray(body.waiters) ? [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6) : [],
           customerName: tk ? String(body.customerName || '').trim().slice(0, 60) || null : null,
           customerPhone: tk ? String(body.customerPhone || '').trim().slice(0, 24) || null : null,
@@ -473,6 +473,7 @@ async function handle(req, res) {
           createdAt: Date.now(), sentAt: null, readyAt: null, paidAt: null, method: null, served: false,
           paidEarly: false, earlyPayAt: null, collectedAt: null, collectedBy: null, sub: 0, vat: 0, total: 0 };
         Object.assign(o, core.totals(o, db.settings.vatRate));
+        if (!o.waiter && o.waiters.length) o.waiter = o.waiters.shift(); // chips invariant on create too
         db.orders.push(o);
         return { code: 200, body: o };
       });
@@ -486,8 +487,10 @@ async function handle(req, res) {
           if ('discType' in body) o.discType = ['pct', 'amt'].includes(body.discType) ? body.discType : null;
           if ('discVal' in body) o.discVal = Math.max(0, Math.round(+body.discVal || 0));
           if (o.discType == null) o.discVal = 0;
-          if ('waiter' in body && String(body.waiter || '').trim()) o.waiter = String(body.waiter).trim().slice(0, 40);
+          if ('waiter' in body) o.waiter = String(body.waiter || '').trim().slice(0, 40); // '' clears — all-chips model
           if ('waiters' in body && Array.isArray(body.waiters)) o.waiters = [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
+          /* chips invariant: a waiter-less order promotes its first additional waiter */
+          if (!o.waiter && o.waiters.length) o.waiter = o.waiters.shift();
           if (o.takeaway && o.status !== 'paid' && !o.paidEarly) {
             if ('customerName' in body) o.customerName = String(body.customerName || '').trim().slice(0, 60) || null;
             if ('customerPhone' in body) o.customerPhone = String(body.customerPhone || '').trim().slice(0, 24) || null;

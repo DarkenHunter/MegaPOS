@@ -97,8 +97,9 @@ function vOrder() {
     ? ST.menu.filter(m => m.available !== false && (m.name.toLowerCase().includes(q) || (m.bn || '').includes(q) || (m.sub || '').toLowerCase().includes(q)))
     : catItems.filter(m => SUB === 'All' || (SUB === 'Other' ? !m.sub : m.sub === SUB));
   const inOrder = {}; o.items.forEach(i => inOrder[i.menuId] = (inOrder[i.menuId] || 0) + i.qty);
+  const wAll = [o.waiter, ...(o.waiters || [])].filter(Boolean);
   return shell('Tables', POS_TABS, `
-  <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">${o.takeaway ? `Order #${o.no} · ${o.waiters.length ? 'Waiters: ' + esc([o.waiter, ...o.waiters].join(', ')) + ' · placed ' : 'Waiter: ' + esc(o.waiter) + ' · placed '}${minsAgo(o.createdAt)} min` : `Order #${o.no} · ${o.guests} guests · ${o.waiters.length ? 'Waiters: ' + esc([o.waiter, ...o.waiters].join(', ')) + ' · seated ' : 'Waiter: ' + esc(o.waiter) + ' · seated '}${minsAgo(o.createdAt)} min`}${o.paidEarly ? ' · <b style="color:var(--green)">Paid early ✓</b>' : ''}</span>
+  <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">${o.takeaway ? `Order #${o.no} · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · placed ' : 'placed '}${minsAgo(o.createdAt)} min` : `Order #${o.no} · ${o.guests} guests · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · seated ' : 'seated '}${minsAgo(o.createdAt)} min`}${o.paidEarly ? ' · <b style="color:var(--green)">Paid early ✓</b>' : ''}</span>
     ${!o.takeaway ? `<span class="stepper" style="margin-left:14px">${USERS}<button onclick="A.guests('${o.id}',-1)">−</button><b>${o.guests}</b><button onclick="A.guests('${o.id}',1)">+</button></span>` : ''}</div>
     <div class="fl">${chip(lb, col)}${pickChip(o)}<button class="btn light" onclick="A.go('${o.takeaway ? '/takeaway' : '/tables'}')">← ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') : 'All tables'}</button></div></div>
   ${o.takeaway ? `<div class="tkbar"><input id="tk-name" placeholder="Customer name (optional)" value="${esc(o.customerName || '')}">
@@ -116,6 +117,7 @@ function vOrder() {
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
     </div>
+    <div class="rcol">
     <div class="card ticket" data-sc>
       <div class="ch"><span>${o.takeaway ? esc(o.token ? o.token + ' #' + o.no : '#' + o.no) + ' · parcel' : 'Order #' + o.no}</span>${chip(lb, col)}</div>
       ${sent.length ? `<div class="sec"><span>Sent to kitchen${o.sentAt ? ' · ' + new Date(o.sentAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span>🔒</span></div>
@@ -142,13 +144,13 @@ function vOrder() {
         <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
       ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow"><button class="btn light print" title="Print KOT again — kitchen + barista tickets" onclick="A.reprintKOT('${o.id}')">🍴</button></div>` : ''}
     </div>
-  </div>
-  ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
-    <div class="wb-row"><span class="wwrap"><input class="wb-main waiter-input" value="${esc(o.waiter)}" data-oid="${o.id}" onchange="A.waiterSave('${o.id}', this)" oninput="A.waiterSuggest(this)" placeholder="Waiter name"><div class="wdd"></div></span></div>
-    ${o.waiters.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('')}
-    ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button></span>`
-      : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
-  </div>` : ''}`);
+    ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
+      <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : `<span class="wb-none">No waiter yet</span>`}
+        ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button></span>`
+          : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
+      </div></div>` : ''}
+    </div>
+  </div>`);
 }
 
 let KT_SEEN = null;
@@ -460,7 +462,7 @@ A_modals = {
   startOrder(tid) {
     const t = ST.tables.find(x => x.id === tid);
     modal(`<h3>Start order · ${t.name}</h3>
-    <div class="field"><label>Waiter handling this table — suggestions come from Staff management (call names). Type a new name for a day-hire.</label>
+    <div class="field"><label>Waiter — optional, can be added later from the Handled by box. Suggestions come from Staff management (call names); a new name is a day-hire.</label>
       <span class="wwrap"><input id="w-name" class="waiter-input" placeholder="Type to search — e.g. W for Wahid, Wasim…" oninput="A.waiterSuggest(this)" autocomplete="off"><div class="wdd"></div></span></div>
     <div class="field"><label>Guests</label>
       <div class="stepper" style="width:110px;justify-content:space-between;padding:8px 12px"><button onclick="A.gstep(-1)">−</button><b id="gval">2</b><button onclick="A.gstep(1)">+</button></div></div>
@@ -596,6 +598,7 @@ A_modals = {
   item(editId) {
     const m = editId ? ST.menu.find(x => x.id === editId) : null;
     OPTEDIT = JSON.parse(JSON.stringify(m ? (m.opts || []) : []));
+    COMPS = ['kitchen', 'barista'].map(st => ({ raw: ((m && m.components) || []).filter(c => (c.station || 'kitchen') === st).map(c => c.name).join('\n'), station: st })).filter(r => r.raw);
     const allSubs = [...new Set(ST.menu.map(x => x.sub).filter(Boolean))];
     modal(`<h3>${m ? 'Edit' : 'Add'} menu item</h3>
     <div class="field"><label>Category</label><select id="m-cat">${ST.cats.map(([c]) => `<option ${m && m.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
@@ -607,8 +610,9 @@ A_modals = {
     <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
     <div class="field"><label>Parcel fee (৳) — packing charge added when this item is sold as takeaway, 0 = none</label><input id="m-pf" type="number" min="0" value="${m ? (m.parcelFee || 0) : 0}"></div>
     <div class="field"><label>Goes to — Kitchen = food, Barista = drinks &amp; juice</label><select id="m-station"><option value="kitchen" ${!m || m.station !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${m && m.station === 'barista' ? 'selected' : ''}>Barista (drinks &amp; juice)</option></select></div>
-    <div class="field"><label>Combo components — one per line "Name | kitchen" or "Name | barista". A combo is split across stations when sent (e.g. Indian Biryani Combo: Kacchi | kitchen, Kebab | kitchen, Lassi | barista). Leave empty for normal items.</label>
-      <textarea id="m-comps" rows="2" placeholder="Sweet Lassi | barista">${m && (m.components || []).length ? esc(m.components.map(c => `${c.name} | ${c.station}`).join('\n')) : ''}</textarea></div>
+    <div class="field"><label>Combo components — each row goes to ONE station, one component per line (e.g. row Kitchen: Mutton Kacchi / Chicken Kebab, row Barista: Sweet Lassi). “＋ Add Items” adds another station row. Leave empty for normal items.</label>
+      <div id="compedit">${compsEditHTML()}</div>
+      <button class="mini" onclick="A.compAdd()">＋ Add Items</button></div>
     <div class="field"><label>Description — what's included (optional)</label><textarea id="m-desc" rows="2">${m ? esc(m.desc || '') : ''}</textarea></div>
     <div class="field"><label>Options — customer picks one per group before adding (e.g. Side: Turkish Rice (Basmati) / Naan / 50/50 Rice &amp; Naan). One choice per line; extra price: "Large | +50"</label>
       <div id="optedit">${optEditHTML()}</div>
@@ -630,32 +634,51 @@ function kotLines(o, station) {
   const out = [];
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const comps = (i.components || []).length ? i.components : [{ name: i.name, station: i.station || 'kitchen' }];
-    comps.forEach((c, ci) => {
-      if ((c.station || 'kitchen') !== station) return;
-      const first = ci === 0;
-      out.push({ qty: i.qty, name: c.name, sel: i.sel || [], note: first ? i.note : null });
-    });
+    const inSt = comps.filter(c => (c.station || 'kitchen') === station);
+    /* selected options route by THEIR OWN station — a barista option on a food item rides the BOT */
+    const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
+    if (inSt.length) {
+      inSt.forEach((c, ci) => out.push({ qty: i.qty, name: c.name, sel: ci === 0 ? selHere : [], note: ci === 0 ? i.note : null }));
+    } else if (selHere.length) {
+      selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, sel: [], note: null }));
+    }
   });
   return out;
 }
 
 /* ---------- actions ---------- */
 let OPTEDIT = [];
+let COMPS = []; // combo-component rows: {raw: names one per line, station: 'kitchen'|'barista'}
+function compsEditHTML() {
+  return COMPS.map((r, i) => `<div class="optedit crow"><textarea id="mc-${i}" rows="2" placeholder="Component name — one per line (e.g. Sweet Lassi)">${esc(r.raw || '')}</textarea>
+    <select id="mcs-${i}" class="stsel" title="Where these components go"><option value="kitchen" ${(r.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${r.station === 'barista' ? 'selected' : ''}>Barista (drinks &amp; juice)</option></select>
+    <button class="del" title="Remove row" onclick="A.compRm(${i})">✕</button></div>`).join('');
+}
+function compSync() {
+  document.querySelectorAll('#compedit .optedit').forEach((el, i) => {
+    if (!COMPS[i]) return;
+    const ta = el.querySelector('textarea'), sel = el.querySelector('select');
+    if (ta) COMPS[i].raw = ta.value;
+    if (sel) COMPS[i].station = sel.value;
+  });
+}
 function optEditHTML() {
   return OPTEDIT.map((g, i) => `<div class="optedit"><input id="og-${i}" value="${esc(g.g)}" placeholder="Group name (e.g. Side)">
-    <textarea id="oc-${i}" rows="2" placeholder="Turkish Rice (Basmati)&#10;Naan&#10;50/50 Rice &amp; Naan">${esc(g.c ? g.c.map(c => c.l + (c.d ? ` | +${c.d}` : '')).join('\n') : (g.raw || ''))}</textarea>
+    <div class="crow"><textarea id="oc-${i}" rows="2" placeholder="Turkish Rice (Basmati)&#10;Naan&#10;Large | +50">${esc(g.c ? g.c.map(c => c.l + (c.d ? ` | +${c.d}` : '')).join('\n') : (g.raw || ''))}</textarea>
+    <select id="os-${i}" class="stsel" title="Where this option goes"><option value="kitchen" ${(g.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${g.station === 'barista' ? 'selected' : ''}>Barista (drinks)</option></select></div>
     <button class="del" onclick="A.optRm(${i})">✕ Remove group</button></div>`).join('');
 }
 function optSync() {
   document.querySelectorAll('#optedit .optedit').forEach((el, i) => {
     if (!OPTEDIT[i]) return;
-    const gn = el.querySelector('input'), gt = el.querySelector('textarea');
+    const gn = el.querySelector('input'), gt = el.querySelector('textarea'), st = el.querySelector('select');
     if (gn) OPTEDIT[i].g = gn.value;
     if (gt) OPTEDIT[i].raw = gt.value;
+    if (st) OPTEDIT[i].station = st.value;
   });
 }
 function parseOpts() {
-  return OPTEDIT.map(g => ({ g: (g.g || '').trim(), c: (g.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+  return OPTEDIT.map(g => ({ g: (g.g || '').trim(), station: g.station === 'barista' ? 'barista' : 'kitchen', c: (g.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
     const mm = l.match(/^(.*?)\s*\|\s*\+(\d+)\s*$/);
     return mm ? { l: mm[1].trim(), d: +mm[2] } : { l: l, d: 0 };
   }) })).filter(g => g.g && g.c.length);
@@ -799,7 +822,7 @@ const A = {
       <div class="rc-sub">${paid ? 'PAID BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no} · ${o.takeaway ? '🥡 ' + esc(tname) : esc(tname)}</div>
       ${o.takeaway && (o.customerName || o.customerPhone) ? `<div class="rc-sub">${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
       ${o.takeaway && o.pickupAt && !paid ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
-      <div class="rc-sub">${when} · ${o.takeaway ? '' : o.guests + ' guests · '}${o.waiters && o.waiters.length ? 'Waiters: ' + esc([o.waiter, ...o.waiters].join(', ')) : 'Waiter: ' + esc(o.waiter)}</div>
+      <div class="rc-sub">${when} · ${o.takeaway ? '' : o.guests + ' guests · '}${(() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
       <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
       <div class="rc-t"><span>Subtotal</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
       ${o.parcel ? `<div class="rc-t"><span>Parcel packing</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
@@ -817,7 +840,8 @@ const A = {
     if (!o || !items || !items.length) return;
     kind = kind || 'kitchen';
     const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
-    const wline = o.waiters && o.waiters.length ? `Waiters: ${esc([o.waiter, ...o.waiters].join(', '))}` : `Waiter: ${esc(o.waiter || '')}`;
+    const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+    const wline = `Waiter: ${esc(wl.length ? wl.join(', ') : '—')}`;
     const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span></div>`).join('');
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
@@ -887,9 +911,11 @@ const A = {
   },
   async waiterRm(oid, i) {
     const o = ST.orders.find(x => x.id === oid); if (!o) return;
-    const next = (o.waiters || []).filter((_, idx) => idx !== i);
-    try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiters: next }) }); await refresh(); }
-    catch (e) { toast('⚠ ' + e.message); }
+    const all = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+    const rest = all.filter((_, idx) => idx !== i);
+    /* combined-chips model: chip 0 is the primary — removing it promotes the next one */
+    try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiter: rest[0] || '', waiters: rest.slice(1) }) }); await refresh(); }
+    catch (e) { toast('⚠ ' + e.message); await refresh(); }
   },
   async tkSave(oid) {
     const t = document.getElementById('tk-time').value;
@@ -993,11 +1019,13 @@ const A = {
   },
   /* menu admin */
   itemModal(id) { A_modals.item(id); },
-  optAdd() { optSync(); OPTEDIT.push({ g: '', raw: '' }); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
+  optAdd() { optSync(); OPTEDIT.push({ g: '', raw: '', station: 'kitchen' }); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
+  compAdd() { compSync(); COMPS.push({ raw: '', station: 'kitchen' }); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
+  compRm(i) { compSync(); COMPS.splice(i, 1); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
   optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   async saveItem(id) {
     optSync();
-    const parseComps = () => ($('#m-comps') ? $('#m-comps').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const parts = l.split('|'); return { name: parts[0].trim().slice(0, 40), station: (parts[1] || 'kitchen').trim() === 'barista' ? 'barista' : 'kitchen' }; }).filter(c => c.name) : []);
+    const parseComps = () => { compSync(); return COMPS.flatMap(r => (r.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(name => ({ name: name.slice(0, 40), station: r.station === 'barista' ? 'barista' : 'kitchen' }))); };
     const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, parcelFee: +$('#m-pf').value || 0, station: $('#m-station') ? $('#m-station').value : 'kitchen', components: parseComps(), opts: parseOpts() };
     if (!body.name || !body.price) return toast('⚠ Name and price required');
     if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });

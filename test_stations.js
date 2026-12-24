@@ -5,6 +5,7 @@ let P = 0, F = 0, fatal = null;
 const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++; console.log('  \u2717 FAIL ' + m); } };
 
 (async () => {
+  const TS = Date.now().toString().slice(-5);
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('dialog', d => d.dismiss().catch(() => {}));
@@ -40,15 +41,18 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok((await page.inputValue('#w-name')) === 'Wahid', 'clicking suggestion fills call name');
     await page.locator('#modal-root .macts .btn', { hasText: 'Open table' }).click();
     await page.waitForSelector('.wbox', { timeout: 10000 });
-    ok((await page.inputValue('.wb-main')) === 'Wahid', 'order created with Wahid as waiter');
+    ok(await page.evaluate(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Wahid'; }), 'order created with Wahid as waiter');
+    ok((await page.locator('.wb-chips').innerText()).includes('Wahid'), 'waiter chip shown in Handled by');
     const oid = await page.evaluate(() => location.hash.split('/').pop());
 
     /* ---- 2. wbox is a separate box under the order/bill card ---- */
     const pos = await page.evaluate(() => {
-      const wb = document.querySelector('.wbox'), og = document.querySelector('.ogrid');
-      return wb && og ? wb.getBoundingClientRect().top >= og.getBoundingClientRect().bottom - 4 : false;
+      const wb = document.querySelector('.wbox'), tk = document.querySelector('.card.ticket');
+      if (!wb || !tk) return false;
+      const a = wb.getBoundingClientRect(), b = tk.getBoundingClientRect();
+      return a.top >= b.bottom - 6 && Math.abs(a.left - b.left) < 8 && Math.abs(a.width - b.width) < 10;
     });
-    ok(pos, 'Handled by box renders below the order/bill card');
+    ok(pos, 'Handled by box sits directly under the order card in the sidebar (same column, same width)');
     ok(await page.evaluate(() => !document.querySelector('.ticket .wbox')), 'wbox no longer inside ticket card');
 
     /* ---- 3. combo ordering: add Indian Biryani Combo + a drink ---- */
@@ -131,6 +135,90 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForTimeout(900);
     const after = await page.evaluate(() => window.__printed || 0);
     ok(after === before, 'no printing when KOT print is off');
+    /* ---- 9. HANDLED BY chips model: optional waiter, promote, guests stepper ---- */
+    const nw = await page.evaluate(async () => {
+      const st = await (await fetch('/api/state')).json();
+      const busy = new Set(st.orders.filter(o => o.status !== 'paid').map(o => o.tableId));
+      const ft = st.tables.find(t => !busy.has(t.id));
+      const r = await (await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: ft.id, guests: 2, waiter: '' }) })).json();
+      return r.id;
+    });
+    ok(!!nw, 'order opened without waiter (optional)');
+    await page.evaluate(id => { location.hash = '#/t/' + id; }, nw);
+    await page.waitForSelector('.wbox');
+    ok((await page.locator('.wb-none').innerText()).includes('No waiter yet'), 'wbox shows No-waiter-yet empty state');
+    await page.locator('.wb-plus').click();
+    await page.waitForSelector('#wb-new');
+    await page.fill('#wb-new', 'Roman');
+    await page.locator('.wb-add .mini', { hasText: 'Add' }).click();
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Roman'; }, undefined, { timeout: 8000 });
+    ok(true, 'added waiter becomes primary chip');
+    const g0 = await page.evaluate(() => ST.orders.find(x => x.id === location.hash.split('/').pop()).guests);
+    await page.evaluate(id => A.guests(id, 1), nw);
+    await page.waitForFunction(g0 => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.guests === g0 + 1; }, g0, { timeout: 8000 });
+    ok(true, 'guests stepper updates the order');
+    await page.locator('.wb-chip button').first().click();
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === '' && (o.waiters || []).length === 0; }, undefined, { timeout: 8000 });
+    ok(true, 'removing last chip -> waiter-less again, box stays');
+    ok((await page.locator('.wb-none').count()) === 1, 'No-waiter-yet state returns');
+    // KOT with no waiter prints Waiter: —
+    await page.evaluate(id => {
+      const o = ST.orders.find(x => x.id === id);
+      A.printKOT(o, [{ qty: 1, name: 'Probe item', sel: [], note: null }], 'kitchen');
+    }, nw);
+    await page.waitForTimeout(300);
+    ok((await page.evaluate(() => document.getElementById('print-root').innerText)).includes('Waiter: —'), 'waiter-less KOT prints Waiter: —');
+    await page.evaluate(id => api(`/api/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ waiter: 'Ripa', waiters: ['Karim'] }) }), nw);
+    await page.waitForTimeout(500);
+    await page.locator('.wb-chip button').first().click();
+    await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Karim' && (o.waiters || []).length === 0; }, undefined, { timeout: 8000 });
+    ok(true, 'removing first chip promotes the next waiter');
+    await page.evaluate(async id => { await fetch('/api/orders/' + id + '?force=1', { method: 'DELETE' }); }, nw);
+    ok(true, 'section-9 order cleaned up');
+
+    /* ---- 10. menu editor: component rows per station + station-tagged options ---- */
+    await page.evaluate(() => A_modals.item(null));
+    await page.waitForSelector('#compedit', { state: 'attached' });
+    ok((await page.locator('#compedit .optedit').count()) === 0, 'new item starts with zero component rows');
+    await page.evaluate(() => A.compAdd());
+    await page.fill('#mc-0', 'Test Comp A');
+    await page.evaluate(() => A.compAdd());
+    await page.fill('#mc-1', 'Test Comp B');
+    await page.selectOption('#mcs-1', 'barista');
+    await page.evaluate(() => A.optAdd());
+    await page.fill('#og-0', 'Drinks');
+    await page.fill('#oc-0', 'Cola');
+    await page.selectOption('#os-0', 'barista');
+    await page.fill('#m-name', '#TE Combo Rows ' + TS);
+    await page.fill('#m-price', '120');
+    await page.evaluate(() => A.saveItem(null));
+    await page.waitForTimeout(700);
+    const mi = await page.evaluate(ts => { const m = ST.menu.find(x => x.name === '#TE Combo Rows ' + ts); return m ? { id: m.id, comps: m.components, opts: m.opts } : null; }, TS);
+    ok(mi && (mi.comps || []).length === 2 && mi.comps[0].station === 'kitchen' && mi.comps[1].station === 'barista', 'component rows saved with per-row stations');
+    ok(mi && (mi.opts || []).length === 1 && mi.opts[0].station === 'barista' && mi.opts[0].c[0].l === 'Cola', 'option group saved with station');
+    const oid2 = await page.evaluate(async mid => {
+      const st = await (await fetch('/api/state')).json();
+      const busy = new Set(st.orders.filter(o => o.status !== 'paid').map(o => o.tableId));
+      const ft = st.tables.find(t => !busy.has(t.id));
+      const r = await (await fetch('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: ft.id, guests: 2, waiter: 'Roman' }) })).json();
+      await fetch(`/api/orders/${r.id}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ menuId: mid, qty: 1, sel: [{ g: 'Drinks', l: 'Cola' }] }) });
+      await fetch(`/api/orders/${r.id}/send`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      return r.id;
+    }, mi.id);
+    const routed = await page.evaluate(async oid2 => {
+      const st = await (await fetch('/api/state')).json();
+      const o = st.orders.find(x => x.id === oid2);
+      return { k: kotLines(o, 'kitchen').map(l => l.name + '|' + l.sel.map(s => s.l).join(',')), b: kotLines(o, 'barista').map(l => l.name) };
+    }, oid2);
+    ok(routed.k.length === 1 && routed.k[0] === 'Test Comp A|', 'kitchen line = kitchen component; barista option excluded from kitchen sel — got ' + JSON.stringify(routed));
+    const standalone = await page.evaluate(() => kotLines({ items: [{ sentAt: 1, name: 'Platter', station: 'kitchen', components: [], sel: [{ g: 'Drink', l: 'Lassi', d: 0, station: 'barista' }] }] }, 'barista').map(l => l.name));
+    ok(standalone.includes('Drink: Lassi'), 'barista option with NO barista component = standalone BOT line');
+    await page.evaluate(async ([oid2, mid]) => {
+      await fetch('/api/orders/' + oid2 + '?force=1', { method: 'DELETE' });
+      await fetch('/api/menu/' + mid, { method: 'DELETE' });
+    }, [oid2, mi.id]);
+    ok(true, 'section-10 order + test item cleaned up');
+
     // cleanup probe + restore toggle
     await page.evaluate(async OID => {
       const st = await (await fetch('/api/state')).json();

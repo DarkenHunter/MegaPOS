@@ -96,7 +96,7 @@ const MENU = [
 
 /* ---------- order helpers ---------- */
 function pickSel(m) {
-  return (m.opts || []).map(g => { const c = g.c[rnd(g.c.length)]; return { g: g.g, l: c.l, d: c.d || 0 }; });
+  return (m.opts || []).map(g => { const c = g.c[rnd(g.c.length)]; return { g: g.g, l: c.l, d: c.d || 0, station: g.station === 'barista' ? 'barista' : 'kitchen' }; });
 }
 function mkItem(m, qty, note, sentAt, sel) {
   return { id: uid('i_'), menuId: m.id, name: m.name, bn: m.bn, price: m.price, cat: m.cat, qty, note: note || null, sentAt: sentAt || null, sel: sel || [], pf: m.parcelFee || 0,
@@ -120,7 +120,7 @@ function mkOrder(no, tableId, takeaway, guests, waiter, items, status, minsAgo, 
 function saneOpts(opts) {
   if (!Array.isArray(opts)) return [];
   return opts.filter(g => g && typeof g.g === 'string' && g.g.trim() && Array.isArray(g.c))
-    .map(g => ({ g: g.g.trim().slice(0, 40), c: g.c.filter(c => c && typeof c.l === 'string' && c.l.trim())
+    .map(g => ({ g: g.g.trim().slice(0, 40), station: g.station === 'barista' ? 'barista' : 'kitchen', c: g.c.filter(c => c && typeof c.l === 'string' && c.l.trim())
       .map(c => ({ l: c.l.trim().slice(0, 80), d: Math.max(0, Math.round(+c.d || 0)) })) }))
     .filter(g => g.c.length);
 }
@@ -133,7 +133,7 @@ function validateSel(m, sel) {
     let c = ch ? g.c.find(x => x.l === ch.l) : null;
     if (!c && g.c.length === 1) c = g.c[0];
     if (!c) return null; // missing choice
-    out.push({ g: g.g, l: c.l, d: c.d || 0 });
+    out.push({ g: g.g, l: c.l, d: c.d || 0, station: g.station === 'barista' ? 'barista' : 'kitchen' });
   }
   return out;
 }
