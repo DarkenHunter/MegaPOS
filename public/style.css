@@ -429,3 +429,49 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .kotrow .btn.aa{grid-column:1;grid-row:1;font-weight:700;letter-spacing:.5px}
 .kotrow .btn.kk{grid-column:3;grid-row:1}
 .kotrow .btn.cc{grid-column:2;grid-row:1}
+
+/* ---------- print style 1: new thermal-mono design (Roboto Mono, bundled) ---------- */
+@font-face{font-family:'Roboto Mono';font-style:normal;font-weight:400;font-display:swap;src:url('fonts/robotomono-400.woff2') format('woff2')}
+@font-face{font-family:'Roboto Mono';font-style:normal;font-weight:600;font-display:swap;src:url('fonts/robotomono-600.woff2') format('woff2')}
+@font-face{font-family:'Roboto Mono';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/robotomono-700.woff2') format('woff2')}
+@font-face{font-family:'Roboto';font-style:normal;font-weight:700;font-display:swap;src:url('fonts/roboto-700.woff2') format('woff2')}
+@font-face{font-family:'Roboto';font-style:normal;font-weight:800;font-display:swap;src:url('fonts/roboto-800.woff2') format('woff2')}
+#print-root .rcpt1{font-family:'Roboto Mono',ui-monospace,'Courier New',monospace;color:#000;background:#fff}
+#print-root .rcpt1 .r-logo{display:block;width:44px;height:44px;object-fit:contain;margin:0 auto 8px;border-radius:50%}
+#print-root .rcpt1 .r-name{font-family:'Roboto',sans-serif;font-weight:800;font-size:14px;text-align:center;letter-spacing:.6px}
+#print-root .rcpt1 .r-addr{font-size:9.5px;text-align:center;line-height:1.5;letter-spacing:.4px}
+#print-root .rcpt1 .r-title{font-size:11.5px;font-weight:700;text-align:center;margin:9px 0 2px;letter-spacing:.6px}
+#print-root .rcpt1 .r-dash{border-top:1.5px dashed #999;margin:7px 0;position:relative}
+#print-root .rcpt1 .r-dash span{position:absolute;right:0;top:-7px;background:#fff;padding:0 6px;font-size:8.5px;font-weight:700;letter-spacing:.8px;color:#B07800}
+#print-root .rcpt1 .r-meta{font-size:10px;line-height:1.8;letter-spacing:.2px}
+#print-root .rcpt1 .r-meta .two{display:flex;justify-content:space-between}
+/* items — gap +50% (6.2px padding vs 4.1px base) */
+#print-root .rcpt1 .r-it{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 6px;font-size:10px;font-weight:600;letter-spacing:.2px;padding:6.2px 0}
+#print-root .rcpt1 .r-it .nm{flex:1;min-width:0}
+#print-root .rcpt1 .r-it .pr{white-space:nowrap}
+#print-root .rcpt1 .r-sub{flex-basis:100%;font-size:8.5px;font-weight:400;padding-left:10px;color:#000}
+#print-root .rcpt1 .r-note{font-weight:400;font-size:9px}
+#print-root .rcpt1 .r-chip{font-size:8.5px;font-weight:500;border:1px solid #999;border-radius:6px;padding:0 3px;vertical-align:1px}
+#print-root .rcpt1 .r-kid{font-size:9.5px;font-weight:400;padding-left:12px;line-height:1.5;padding-top:4.4px;padding-bottom:4.4px}
+#print-root .rcpt1 .r-it.kot-row{justify-content:flex-start}
+#print-root .rcpt1 .kot-qty{flex:0 0 auto;margin-right:6px}
+#print-root .rcpt1 .kot-kids{margin-top:2px}
+#print-root .rcpt1 .r-tot{display:flex;justify-content:space-between;font-size:10.5px;font-weight:600;padding:2.5px 0}
+#print-root .rcpt1 .r-total{display:flex;justify-content:space-between;font-family:'Roboto',sans-serif;font-weight:800;font-size:15px;margin-top:5px}
+#print-root .rcpt1 .r-unpaid{text-align:center;font-size:9.5px;margin-top:9px}
+#print-root .rcpt1 .r-thanks{text-align:center;font-size:10px;font-weight:700;margin-top:9px}
+#print-root .rcpt1 .r-foot{text-align:center;font-size:8px;margin-top:5px;line-height:1.6}
+#print-root .rcpt1 .cupmark{width:8px;height:8px;vertical-align:-1px}
+/* 80 mm roll: style 1 scales up */
+#print-root.roll80 .rcpt1 .r-name{font-size:17px}
+#print-root.roll80 .rcpt1 .r-addr{font-size:10.5px}
+#print-root.roll80 .rcpt1 .r-title{font-size:13px}
+#print-root.roll80 .rcpt1 .r-meta{font-size:11px}
+#print-root.roll80 .rcpt1 .r-it{font-size:12px;padding:8px 0}
+#print-root.roll80 .rcpt1 .r-sub{font-size:10px}
+#print-root.roll80 .rcpt1 .r-kid{font-size:11px}
+#print-root.roll80 .rcpt1 .r-tot{font-size:12px}
+#print-root.roll80 .rcpt1 .r-total{font-size:18px}
+#print-root.roll80 .rcpt1 .r-unpaid{font-size:11px}
+#print-root.roll80 .rcpt1 .r-thanks{font-size:11.5px}
+#print-root.roll80 .rcpt1 .r-foot{font-size:9px}

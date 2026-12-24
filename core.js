@@ -454,7 +454,7 @@ const DEMO_WAITERS = [
   ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 10) return;
+  if (db.menuVer === 11) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -524,6 +524,12 @@ function migrateMenu(db) {
     });
   });
   db.menuVer = 10;
+  /* v11 — print styles (bill/kot: '1' thermal-mono | '2' previous design) + restaurant location/phone */
+  db.settings.billStyle = db.settings.billStyle === '2' ? '2' : '1';
+  db.settings.kotStyle = db.settings.kotStyle === '2' ? '2' : '1';
+  if (typeof db.settings.addr !== 'string') db.settings.addr = '';
+  if (typeof db.settings.phone !== 'string') db.settings.phone = '';
+  db.menuVer = 11;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */

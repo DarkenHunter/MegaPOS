@@ -167,7 +167,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       ok(await page.evaluate(() => window.__printed >= 1), 'receipt printed via pay-first');
       const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
       ok(pr.includes('🥡') && /T-\d+ #\d+/.test(pr), 'receipt header has parcel + token + order no');
-      ok(pr.includes('Parcel packing'), 'receipt parcel line');
+      ok(pr.toLowerCase().includes('parcel packing'), 'receipt parcel line');
       ok(pr.includes('Karim UI test') && pr.includes('01812345678'), 'receipt shows customer name + phone');
 
       /* 9b. kitchen: Mark ready → order view Collect & close → paid + token in bills */

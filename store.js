@@ -28,7 +28,7 @@ async function read() {
   if (!CLOUD) {
     try {
       const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-      if (db.menuVer !== 10) { await mutate(() => null); return read(); } // runs migration
+      if (db.menuVer !== 11) { await mutate(() => null); return read(); } // runs migration
       return db;
     } catch { return initLocal(); }
   }
@@ -37,7 +37,7 @@ async function read() {
     const r = await p.query('SELECT data FROM megapos_state WHERE id = 1');
     if (!r.rows.length) { await mutate(() => null); return read(); }
     const db = JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8'));
-    if (db.menuVer !== 10) { await mutate(() => null); return read(); } // runs migration
+    if (db.menuVer !== 11) { await mutate(() => null); return read(); } // runs migration
     return db;
   } catch (e) {
     if (String(e.code) === '42P01') { await mutate(() => null); return read(); } // table missing yet

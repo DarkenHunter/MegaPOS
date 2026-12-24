@@ -435,6 +435,8 @@ function vSettings() {
     <div class="card" style="padding:16px">
       <div class="ch">Restaurant</div>
       <div class="field" style="margin-top:14px"><label>Restaurant name</label><input id="s-name" value="${esc(ST.settings.name)}"></div>
+      <div class="field"><label>Restaurant location — prints on thermal bills</label><input id="s-addr" value="${esc(ST.settings.addr || '')}" placeholder="e.g. Gulshan 2, Dhaka 1212"></div>
+      <div class="field"><label>Mobile number — prints on thermal bills</label><input id="s-phone" value="${esc(ST.settings.phone || '')}" placeholder="e.g. 01712-345678"></div>
       <div class="field"><label>VAT rate (%) — default 5% for restaurants</label><input id="s-vat" type="number" min="0" max="99" step="0.5" value="${ST.settings.vatRate}"></div>
       <div class="field"><label>Restaurant logo — shows on the Staff dashboard card</label>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -483,6 +485,20 @@ function vSettings() {
         <button type="button" class="${ST.settings.rollSize !== '80' ? 'on' : ''}" onclick="A.rollSet('57')">57 mm</button>
         <button type="button" class="${ST.settings.rollSize === '80' ? 'on' : ''}" onclick="A.rollSet('80')">80 mm</button>
       </div>
+    </div>
+    <div class="card" style="padding:16px">
+      <div class="ch">Print style</div>
+      <div class="muted" style="font-size:11.5px;margin-top:10px">Ticket look — Style 1 is the new thermal-mono layout (Roboto Mono, spaced items); Style 2 is the previous design.</div>
+      <div class="field" style="margin-top:12px"><label>Bill print style</label>
+        <div class="seg2" id="s-bstyle-seg" style="margin-top:8px">
+          <button type="button" class="${ST.settings.billStyle !== '2' ? 'on' : ''}" onclick="A.billStyleSet('1')">Style 1</button>
+          <button type="button" class="${ST.settings.billStyle === '2' ? 'on' : ''}" onclick="A.billStyleSet('2')">Style 2</button>
+        </div></div>
+      <div class="field" style="margin-top:12px"><label>KOT print style</label>
+        <div class="seg2" id="s-kstyle-seg" style="margin-top:8px">
+          <button type="button" class="${ST.settings.kotStyle !== '2' ? 'on' : ''}" onclick="A.kotStyleSet('1')">Style 1</button>
+          <button type="button" class="${ST.settings.kotStyle === '2' ? 'on' : ''}" onclick="A.kotStyleSet('2')">Style 2</button>
+        </div></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
@@ -728,7 +744,7 @@ function kotGroupsAll(o) {
   const out = [];
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const comps = (i.components || []).length ? i.components : [];
-    out.push({ qty: i.qty, name: i.name, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
+    out.push({ qty: i.qty, name: i.name, bt: i.batch || i.sentAt, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
   });
   return out;
 }
@@ -913,6 +929,45 @@ const A = {
     const tname = o.takeaway ? tkLbl2 : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?');
     const when = new Date(o.paidAt || o.earlyPayAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
     const rows = o.items.map(i => `<tr><td class="q">${i.qty}×</td><td>${esc(i.name)}${(i.sel || []).map(x => `<div class="rc-sel">${esc(x.l)}</div>`).join('')}${i.note ? `<div class="rc-note">Note: ${esc(i.note)}</div>` : ''}</td><td class="a">৳${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}</td></tr>`).join('');
+    if (ST.settings.billStyle !== '2') {
+      /* print style 1 — new thermal-mono design (Roboto Mono, items gap +50%) */
+      const dt = new Date(o.paidAt || o.earlyPayAt || Date.now());
+      const dstr = dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short' }).toUpperCase();
+      const tstr = dt.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
+      const wl1 = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+      const rows1 = o.items.map(i => {
+        const amt = ((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN');
+        const subs = (i.sel || []).map(x => esc(x.l)).concat(i.note ? ['Note: ' + esc(i.note)] : []);
+        return `<div class="r-it"><span class="nm">${i.qty}× ${esc(i.name).toUpperCase()}</span><span class="pr">৳${amt}</span>${subs.length ? `<div class="r-sub">${subs.join(' · ')}</div>` : ''}</div>`;
+      }).join('');
+      document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1">
+      ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
+      <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
+      ${ST.settings.addr ? `<div class="r-addr">${esc(ST.settings.addr)}</div>` : ''}
+      ${ST.settings.phone ? `<div class="r-addr">${esc(ST.settings.phone)}</div>` : ''}
+      <div class="r-title">${paid ? 'PAID BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
+      <div class="r-dash"></div>
+      <div class="r-meta">
+        <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
+        <div>${o.takeaway ? '🥡 ' + esc(tname) : 'TABLE: ' + esc(tname.replace(/^Table /, '')) + ' · ' + (o.guests || 0) + ' GUESTS'}</div>
+        <div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>
+        ${o.takeaway && (o.customerName || o.customerPhone) ? `<div>${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
+        ${o.takeaway && o.pickupAt && !paid ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
+      </div>
+      <div class="r-dash"></div>
+      <div class="r-items">${rows1 || '<div class="r-it"><span class="nm">NO ITEMS</span></div>'}</div>
+      <div class="r-dash"></div>
+      <div class="r-tot"><span>SUBTOTAL</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
+      ${o.parcel ? `<div class="r-tot"><span>PARCEL PACKING</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
+      ${o.disc ? `<div class="r-tot"><span>DISCOUNT${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span>−৳${o.disc.toLocaleString('en-IN')}</span></div>` : ''}
+      <div class="r-tot"><span>VAT ${ST.settings.vatRate}%</span><span>৳${(o.vat || 0).toLocaleString('en-IN')}</span></div>
+      <div class="r-total"><span>TOTAL</span><span>৳${(o.total || 0).toLocaleString('en-IN')}</span></div>
+      ${o.paidAmt ? `<div class="r-tot"><span>CUSTOMER PAID (${esc((o.method || 'Cash').toUpperCase())})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
+      ${o.change ? `<div class="r-tot"><span>RETURNED</span><span>৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
+      ${paid ? '' : '<div class="r-unpaid">Not paid yet</div>'}
+      <div class="r-thanks">Thank you — please visit again!</div>
+      <div class="r-foot">MegaPOS · bill #${o.no}<br>one stop solution for restaurant management</div></div>`;
+    } else {
     document.getElementById('print-root').innerHTML = `<div class="rcpt">
       ${ST.settings.logo ? `<img class="rc-logo" src="${ST.settings.logo}" alt="logo">` : ''}
       <div class="rc-name">${esc(ST.settings.name)}</div>
@@ -931,6 +986,7 @@ const A = {
       ${paid ? '' : '<div class="rc-sub">Not paid yet</div>'}
       <div class="rc-thanks">Thank you — please visit again!</div>
       <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
+    }
     window.print();
   },
   rollCss() {
@@ -951,6 +1007,31 @@ const A = {
     const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`).join('');
     const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
+    if (ST.settings.kotStyle !== '2') {
+      /* print style 1 — new thermal-mono KOT (no prices, batch dividers, cup marks) */
+      const dt = new Date();
+      const dstr = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
+      const tstr = dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true });
+      const row1 = i => `<div class="r-it kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`;
+      const bts = [...new Set(items.map(i => i.bt || 0))];
+      let html1 = '';
+      bts.forEach((bt, bi) => {
+        if (bi > 0) html1 += `<div class="r-dash r-bdiv"><span>NEW</span></div>`;
+        html1 += items.filter(i => (i.bt || 0) === bt).map(row1).join('');
+      });
+      document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1 kot">
+      ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
+      <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
+      <div class="r-title">${title}${o.takeaway ? '' : ' · #' + o.no}</div>
+      <div class="r-dash"></div>
+      <div class="r-meta">
+        <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
+        <div>${o.takeaway ? '🥡 ' + esc(tname) : 'TABLE: ' + esc(tname.replace(/^Table /, ''))}</div>
+        <div>${wline}</div>
+      </div>
+      <div class="r-dash"></div>
+      <div class="r-items">${html1}</div></div>`;
+    } else {
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
@@ -958,6 +1039,7 @@ const A = {
       <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
     </div>`;
+    }
     window.print();
   },
   reprintKOT(oid) {
@@ -1180,9 +1262,11 @@ const A = {
     if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
     toast('Logo cleared — press Save settings'); },
   async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
+  async billStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ billStyle: v }) }); await refresh(); toast('Bill print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
+  async kotStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotStyle: v }) }); await refresh(); toast('KOT print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
-    const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
+    const body = { name: $('#s-name').value, addr: $('#s-addr') ? $('#s-addr').value : undefined, phone: $('#s-phone') ? $('#s-phone').value : undefined, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
     if (A._logoDraft != null) body.logo = A._logoDraft;
     await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
     A._logoDraft = null; await refresh(); toast('Settings saved ✓');

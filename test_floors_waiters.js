@@ -102,8 +102,8 @@ const TS = Date.now().toString().slice(-5);
     await page.evaluate(id => A.printBill(id), oid);
     await page.waitForTimeout(400);
     const rc = await page.evaluate(() => document.getElementById('print-root').innerHTML);
-    ok(rc.includes('rc-logo') && (await page.evaluate(() => !!ST.settings.logo)), 'bill header has logo');
-    ok(rc.includes('Waiters: Karim, Ripa'), 'receipt lists both waiters (post-promotion order)');
+    ok((rc.includes('rc-logo') || rc.includes('r-logo')) && (await page.evaluate(() => !!ST.settings.logo)), 'bill header has logo');
+    ok(rc.toLowerCase().includes('waiters: karim, ripa'), 'receipt lists both waiters (post-promotion order)');
     // KOT only name+qty: check current print-root (receipt now) then re-KOT shape already asserted
 
     /* ---- 5. menu search on POS order screen ---- */

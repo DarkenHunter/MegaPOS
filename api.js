@@ -99,6 +99,10 @@ async function handle(req, res) {
         if ('tkPayFirst' in body) db.settings.tkPayFirst = !!body.tkPayFirst;
         if ('kotMode' in body) db.settings.kotMode = ['off', 'all', 'split'].includes(body.kotMode) ? body.kotMode : 'split';
         if ('rollSize' in body) db.settings.rollSize = body.rollSize === '80' ? '80' : '57';
+        if ('billStyle' in body) db.settings.billStyle = body.billStyle === '2' ? '2' : '1';
+        if ('kotStyle' in body) db.settings.kotStyle = body.kotStyle === '2' ? '2' : '1';
+        if ('addr' in body) db.settings.addr = String(body.addr || '').trim().slice(0, 120);
+        if ('phone' in body) db.settings.phone = String(body.phone || '').trim().slice(0, 30);
         return { code: 200, body: db.settings };
       });
     }

@@ -18,7 +18,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForSelector('.tc');
     /* normalize print settings — a previously aborted run must never cascade */
     await page.evaluate(async () => {
-      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', rollSize: '57' }) });
+      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', rollSize: '57', billStyle: '1', kotStyle: '1', addr: '', phone: '' }) });
       await refresh(true);
     });
     await page.waitForTimeout(400);
@@ -79,17 +79,18 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(printed === 2, `two tickets printed (kitchen + barista): ${printed}`);
     const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
     ok(pr.includes('CAFE ORDER TICKET'), 'last ticket is cafe BOT');
-    ok(!pr.includes('rc-logo'), 'no logo on KOT');
+    ok(!pr.includes('rc-logo'), 'no old-style logo markup on KOT (style 1 uses r-logo)');
     ok(pr.includes('Waiter: Wahid'), 'KOT carries waiter name');
     await page.evaluate(id => A.printKOT(ST.orders.find(x => x.id === id), kotGroups(ST.orders.find(x => x.id === id), 'kitchen'), 'kitchen'), oid);
     await page.waitForTimeout(300);
     const kstruct = await page.evaluate(() => ({
       kids: [...document.querySelectorAll('#print-root .kot-kid')].map(k => k.innerText.trim()),
-      meta: (document.querySelector('#print-root .kot-meta') || {}).innerText || '',
-      hasDash: !!document.querySelector('#print-root .kot-dash')
+      meta: ((document.querySelector('#print-root .kot-meta') || document.querySelector('#print-root .r-meta')) || {}).innerText || '',
+      title: (document.querySelector('#print-root .r-title') || {}).innerText || '',
+      hasDash: !!(document.querySelector('#print-root .kot-dash') || document.querySelector('#print-root .r-dash'))
     }));
     ok(kstruct.kids.length === 2 && kstruct.kids.some(k => k.includes('Mutton Kacchi')) && kstruct.kids.some(k => k.includes('Chicken Kebab')), 'kitchen ticket: combo children indented under plate name');
-    ok(kstruct.meta.includes('#') && kstruct.meta.includes('Waiter: Wahid'), 'ticket meta line: table · #orderNo · time · waiter');
+    ok((kstruct.meta + ' ' + kstruct.title).includes('#') && kstruct.meta.toLowerCase().includes('waiter: wahid'), 'ticket meta line: table · #orderNo · time · waiter');
     ok(kstruct.hasDash, 'dashed divider under meta line');
     await page.waitForTimeout(400);
     const kot = await page.evaluate(() => document.getElementById('print-root').innerHTML);
@@ -326,6 +327,49 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.locator('#s-roll-seg button', { hasText: '57 mm' }).click();
     await page.waitForFunction(() => (ST.settings.rollSize || '57') === '57', undefined, { timeout: 8000 });
     ok(true, 'roll size back to 57');
+    /* ---- 7d. print style card + restaurant location/mobile ---- */
+    await page.waitForSelector('#s-bstyle-seg');
+    ok(await page.locator('#s-kstyle-seg').count() === 1, 'Print style card with bill + KOT toggles');
+    ok(await page.evaluate(() => (ST.settings.billStyle || '1') === '1' && (ST.settings.kotStyle || '1') === '1'), 'default print styles = Style 1 (bill + KOT)');
+    ok(await page.locator('#s-addr').count() === 1 && await page.locator('#s-phone').count() === 1, 'restaurant location + mobile fields in Restaurant card');
+    await page.fill('#s-addr', 'Gulshan 2, Dhaka 1212');
+    await page.fill('#s-phone', '01712-345678');
+    await page.locator('.card .btn', { hasText: 'Save' }).first().click();
+    await page.waitForFunction(() => ST.settings.addr === 'Gulshan 2, Dhaka 1212' && ST.settings.phone === '01712-345678', undefined, { timeout: 8000 });
+    ok(true, 'location + mobile saved');
+    await page.evaluate(id => A.printBill(id), oid);
+    await page.waitForTimeout(400);
+    const b1h = await page.evaluate(() => document.getElementById('print-root').innerHTML);
+    ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt1')), 'bill prints in Style 1');
+    ok(b1h.includes('Gulshan 2, Dhaka 1212') && b1h.includes('01712-345678'), 'location + mobile print under the restaurant name');
+    ok(b1h.includes('PRE-BILL') && b1h.includes('DATE:') && b1h.toUpperCase().includes('WAITERS:'), 'style 1 header/meta lines');
+    ok(b1h.toUpperCase().includes('INDIAN BIRYANI COMBO'), 'items uppercased');
+    const gapPx = await page.evaluate(() => { const el = document.querySelector('#print-root .rcpt1 .r-it'); return el ? getComputedStyle(el).paddingTop : ''; });
+    ok(gapPx === '6.2px', `item gap +50% (padding-top ${gapPx})`);
+    await page.evaluate(id => A.reprintAll(id), oid);
+    await page.waitForTimeout(400);
+    const k1h = await page.evaluate(() => document.getElementById('print-root').innerHTML);
+    ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt1.kot')), 'KOT prints in Style 1');
+    ok(!k1h.includes('৳'), 'KOT style 1 has no prices');
+    ok(k1h.includes('NEW'), 'batch divider NEW between sends');
+    ok(k1h.includes('Mutton Kacchi'), 'combo children present on style 1 KOT');
+    /* toggle both to style 2 -> previous templates */
+    await page.locator('#s-bstyle-seg button', { hasText: 'Style 2' }).click();
+    await page.waitForFunction(() => ST.settings.billStyle === '2', undefined, { timeout: 8000 });
+    await page.evaluate(id => A.printBill(id), oid);
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt') && !document.querySelector('#print-root .rcpt1')), 'bill style 2 renders previous design');
+    await page.locator('#s-kstyle-seg button', { hasText: 'Style 2' }).click();
+    await page.waitForFunction(() => ST.settings.kotStyle === '2', undefined, { timeout: 8000 });
+    await page.evaluate(id => A.reprintAll(id), oid);
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt.kot') && !document.querySelector('#print-root .rcpt1')), 'KOT style 2 renders previous design');
+    /* back to style 1 (default) */
+    await page.locator('#s-bstyle-seg button', { hasText: 'Style 1' }).click();
+    await page.waitForFunction(() => ST.settings.billStyle === '1', undefined, { timeout: 8000 });
+    await page.locator('#s-kstyle-seg button', { hasText: 'Style 1' }).click();
+    await page.waitForFunction(() => ST.settings.kotStyle === '1', undefined, { timeout: 8000 });
+    ok(true, 'print styles restored to Style 1');
     /* ---- 7b. admin menu search ---- */
     await page.evaluate(() => A.go('/admin/menu'));
     await page.waitForSelector('#adm-q');
@@ -446,7 +490,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       const st = await (await fetch('/api/state')).json();
       for (const o of st.orders.filter(o => o.customerName === 'Barista probe' && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
       if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE' });
-      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split' }) });
+      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', addr: '', phone: '' }) });
     }, oid);
     ok(await page.evaluate(async () => (await (await fetch('/api/state')).json()).settings.kotMode) === 'split', 'kotMode restored to split');
 
@@ -454,7 +498,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.evaluate(id => A.printBill(id), oid);
     await page.waitForTimeout(400);
     const logo = await page.evaluate(() => {
-      const el = document.querySelector('#print-root .rc-logo');
+      const el = document.querySelector('#print-root .rc-logo, #print-root .r-logo');
       if (!el) return null;
       const s = getComputedStyle(el);
       return { w: parseFloat(s.width), r: s.borderRadius };
