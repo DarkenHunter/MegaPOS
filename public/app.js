@@ -113,7 +113,7 @@ function vOrder() {
       ${subs.length ? `<div class="subcats"><button class="pill ${SUB === 'All' ? 'on' : ''}" onclick="A.sub('All')">All ${esc(CAT)}</button>
       ${subs.map(sc => `<button class="pill ${SUB === sc ? 'on' : ''}" onclick="A.sub('${esc(sc)}')">${esc(sc)}</button>`).join('')}</div>` : ''}
       <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" onclick="A.addItem('${o.id}','${m.id}')">
-        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Barista</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
+        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Cafe</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
     </div>
@@ -142,7 +142,10 @@ function vOrder() {
         ${o.paidEarly && o.status === 'ready' ? `<button class="btn purple" onclick="A.collect('${o.id}')">Collect &amp; close</button>` : ''}
         <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
         <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
-      ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow"><button class="btn light print" title="Print KOT again — kitchen + barista tickets" onclick="A.reprintKOT('${o.id}')">🍴</button></div>` : ''}
+      ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow">
+        ${kotLines(o, 'kitchen').length ? `<button class="btn light print kk" title="Reprint kitchen KOT — food only" onclick="A.reprintKOT('${o.id}')"><svg viewBox="0 0 640 640" fill="#000"><path d="M129.1 64C138 64.7 144.6 72.3 144 81.1L132.9 236.6C130.9 264.4 152.9 288 180.8 288L235.3 288C263.2 288 285.2 264.4 283.2 236.6L272 81.1C271.4 72.3 278 64.7 286.9 64C295.8 63.3 303.3 70 304 78.9L315.1 234.3C318.4 280.6 281.7 320 235.3 320L224 320L224 560C224 568.8 216.8 576 208 576C199.2 576 192 568.8 192 560L192 320L180.7 320C134.3 320 97.6 280.6 100.9 234.3L112 78.9C112.7 70 120.3 63.4 129.1 64zM184.8 64C193.6 64.4 200.4 72 200 80.8L192 240.8C191.6 249.6 184 256.4 175.2 256C166.4 255.6 159.6 248 160 239.2L168 79.2C168.5 70.4 176 63.6 184.8 64zM231.2 64C240 63.6 247.5 70.4 248 79.2L256 239.2C256.4 248 249.6 255.5 240.8 256C232 256.5 224.5 249.6 224 240.8L216 80.8C215.6 72 222.4 64.5 231.2 64zM384 200C384 124.9 444.9 64 520 64L528 64C536.8 64 544 71.2 544 80L544 560C544 568.8 536.8 576 528 576C519.2 576 512 568.8 512 560L512 416L448 416C412.7 416 384 387.3 384 352L384 200zM512 384L512 96.3C458.3 100.4 416 145.3 416 200L416 352C416 369.7 430.3 384 448 384L512 384z"/></svg></button>` : ''}
+        ${kotLines(o, 'barista').length ? `<button class="btn light print cc" title="Reprint cafe KOT — drinks only" onclick="A.reprintCafe('${o.id}')"><svg viewBox="0 0 640 640" fill="#000"><path d="M432 128L448 128L448 368C448 403.3 419.3 432 384 432L192 432C156.7 432 128 403.3 128 368L128 128L432 128zM480 288L480 128L496 128C540.2 128 576 163.8 576 208C576 252.2 540.2 288 496 288L480 288zM480 368L480 320L496 320C557.9 320 608 269.9 608 208C608 146.1 557.9 96 496 96L128 96C110.3 96 96 110.3 96 128L96 368C96 421 139 464 192 464L384 464C437 464 480 421 480 368zM80 544C71.2 544 64 551.2 64 560C64 568.8 71.2 576 80 576L496 576C504.8 576 512 568.8 512 560C512 551.2 504.8 544 496 544L80 544z"/></svg></button>` : ''}
+      </div>` : ''}
     </div>
     ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
       <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : (WADD ? '' : `<span class="wb-none">No waiter yet</span>`)}
@@ -163,7 +166,7 @@ function vKitchen() {
     <div class="kh"><span>${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     ${o.takeaway && o.pickupAt ? `<div style="margin:-4px 0 6px">${pickChip(o)}</div>` : ''}
     <div class="ki">${kotLines(o, 'kitchen').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
-    ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Barista: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
+    ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Cafe: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
     ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Kitchen', POS_TABS, `
   <div class="head"><h1>Kitchen board</h1><span class="sub">KOTs appear here the moment a waiter sends them</span></div>
@@ -180,9 +183,9 @@ function vBarista() {
   const card = o => `<div class="kcard ${o.status !== 'cooking' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
     <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     <div class="ki">${kotLines(o, 'barista').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
-    <button class="btn purple kbtn" onclick="A.baristaDone('${o.id}')">✓ Barista done</button></div>`;
-  return shell('Barista', POS_TABS, `
-  <div class="head"><h1>☕ Barista board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
+    <button class="btn purple kbtn" onclick="A.baristaDone('${o.id}')">✓ Cafe done</button></div>`;
+  return shell('Cafe', POS_TABS, `
+  <div class="head"><h1>☕ Cafe board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
   <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>`);
 }
@@ -427,7 +430,7 @@ function vSettings() {
         <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-tk-payfirst" type="checkbox" ${ST.settings.tkPayFirst ? 'checked' : ''} style="width:auto"> Customers pay when ordering — kitchen ticket prints after payment</label></div>
       <div class="muted" style="font-size:11px;line-height:16px">Pickup tokens run continuously (TK-401, 402 …) and never repeat. Per-item packing fees are set in the menu editor. Phone orders take a pickup time and surface on the kitchen board as it approaches.</div>
       <div class="field" style="margin-top:12px"><label>Printing</label>
-        <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-kot" type="checkbox" ${ST.settings.kotPrint !== false ? 'checked' : ''} style="width:auto"> Print a KOT when sending to kitchen — one ticket per station (Kitchen + Barista). Off = send to kitchen only, no print.</label></div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-kot" type="checkbox" ${ST.settings.kotPrint !== false ? 'checked' : ''} style="width:auto"> Print a KOT when sending to kitchen — one ticket per station (Kitchen + Cafe). Off = send to kitchen only, no print.</label></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
@@ -454,7 +457,7 @@ function vFloorsAdmin() {
   }).join('');
 }
 
-const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Barista', '/barista'], ['Bills', '/bills']];
+const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Cafe', '/barista'], ['Bills', '/bills']];
 const ADMIN_TABS = [['Dashboard', '/admin'], ['Expenses', '/admin/expenses'], ['Menu', '/admin/menu'], ['Staff', '/admin/staff'], ['Settings', '/admin/settings']];
 
 /* ---------- modals ---------- */
@@ -609,8 +612,8 @@ A_modals = {
     <div class="field"><label>Name (Bangla)</label><input id="m-bn" value="${m ? esc(m.bn) : ''}"></div>
     <div class="field"><label>Price (৳)</label><input id="m-price" type="number" min="0" value="${m ? m.price : ''}"></div>
     <div class="field"><label>Parcel fee (৳) — packing charge added when this item is sold as takeaway, 0 = none</label><input id="m-pf" type="number" min="0" value="${m ? (m.parcelFee || 0) : 0}"></div>
-    <div class="field"><label>Goes to — Kitchen = food, Barista = drinks &amp; juice</label><select id="m-station"><option value="kitchen" ${!m || m.station !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${m && m.station === 'barista' ? 'selected' : ''}>Barista (drinks &amp; juice)</option></select></div>
-    <div class="field"><label>Combo components — each row goes to ONE station, one component per line (e.g. row Kitchen: Mutton Kacchi / Chicken Kebab, row Barista: Sweet Lassi). “＋ Add Items” adds another station row. Leave empty for normal items.</label>
+    <div class="field"><label>Goes to — Kitchen = food, Cafe = drinks &amp; juice</label><select id="m-station"><option value="kitchen" ${!m || m.station !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${m && m.station === 'barista' ? 'selected' : ''}>Cafe (drinks &amp; juice)</option></select></div>
+    <div class="field"><label>Combo components — each row goes to ONE station, one component per line (e.g. row Kitchen: Mutton Kacchi / Chicken Kebab, row Cafe: Sweet Lassi). “＋ Add Items” adds another station row. Leave empty for normal items.</label>
       <div id="compedit">${compsEditHTML()}</div>
       <button class="mini" onclick="A.compAdd()">＋ Add Items</button></div>
     <div class="field"><label>Description — what's included (optional)</label><textarea id="m-desc" rows="2">${m ? esc(m.desc || '') : ''}</textarea></div>
@@ -618,7 +621,7 @@ A_modals = {
       <div id="optedit">${optEditHTML()}</div>
       <button class="mini" onclick="A.optAdd()">＋ Add options</button></div>
     <div class="macts">${m ? `<button class="btn light" style="color:var(--red);margin-right:auto" onclick="A.delItem('${m.id}')">Delete</button>` : ''}
-    <button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveItem(${m ? `'${m.id}'` : 'null'})">Save</button></div>`);
+    <button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveItem(${m ? `'${m.id}'` : 'null'})">Save</button></div>`, 'wide');
   },
 };
 
@@ -651,7 +654,7 @@ let OPTEDIT = [];
 let COMPS = []; // combo-component rows: {raw: names one per line, station: 'kitchen'|'barista'}
 function compsEditHTML() {
   return COMPS.map((r, i) => `<div class="optedit crow"><textarea id="mc-${i}" rows="2" placeholder="Component name — one per line (e.g. Sweet Lassi)">${esc(r.raw || '')}</textarea>
-    <select id="mcs-${i}" class="stsel" title="Where these components go"><option value="kitchen" ${(r.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${r.station === 'barista' ? 'selected' : ''}>Barista (drinks &amp; juice)</option></select>
+    <select id="mcs-${i}" class="stsel" title="Where these components go"><option value="kitchen" ${(r.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${r.station === 'barista' ? 'selected' : ''}>Cafe (drinks &amp; juice)</option></select>
     <button class="del" title="Remove row" onclick="A.compRm(${i})">✕</button></div>`).join('');
 }
 function compSync() {
@@ -665,7 +668,7 @@ function compSync() {
 function optEditHTML() {
   return OPTEDIT.map((g, i) => `<div class="optedit"><input id="og-${i}" value="${esc(g.g)}" placeholder="Group name (e.g. Side)">
     <div class="crow"><textarea id="oc-${i}" rows="2" placeholder="Turkish Rice (Basmati)&#10;Naan&#10;Large | +50">${esc(g.c ? g.c.map(c => c.l + (c.d ? ` | +${c.d}` : '')).join('\n') : (g.raw || ''))}</textarea>
-    <select id="os-${i}" class="stsel" title="Where this option goes"><option value="kitchen" ${(g.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${g.station === 'barista' ? 'selected' : ''}>Barista (drinks)</option></select></div>
+    <select id="os-${i}" class="stsel" title="Where this option goes"><option value="kitchen" ${(g.station || 'kitchen') !== 'barista' ? 'selected' : ''}>Kitchen (food)</option><option value="barista" ${g.station === 'barista' ? 'selected' : ''}>Cafe (drinks)</option></select></div>
     <button class="del" onclick="A.optRm(${i})">✕ Remove group</button></div>`).join('');
 }
 function optSync() {
@@ -845,7 +848,7 @@ const A = {
     const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span></div>`).join('');
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
-      <div class="rc-kot">${kind === 'barista' ? 'BARISTA ORDER TICKET' : 'KITCHEN ORDER TICKET'}</div>
+      <div class="rc-kot">${kind === 'barista' ? 'CAFE ORDER TICKET' : 'KITCHEN ORDER TICKET'}</div>
       <div class="rc-sub">${esc(tname)} · ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div>
       <div class="rc-sub">${wline}</div>
       <div class="kot-items">${rows}</div>
@@ -855,11 +858,18 @@ const A = {
   reprintKOT(oid) {
     const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
     if (!o) return;
-    const kl = kotLines(o, 'kitchen'), bl = kotLines(o, 'barista');
-    if (!kl.length && !bl.length) return toast('⚠ Nothing sent to kitchen yet');
-    if (kl.length) A.printKOT(o, kl, 'kitchen');
-    if (bl.length) A.printKOT(o, bl, 'barista');
-    toast('KOT re-printed ✓');
+    const kl = kotLines(o, 'kitchen');
+    if (!kl.length) return toast('⚠ Nothing sent to the kitchen yet');
+    A.printKOT(o, kl, 'kitchen');
+    toast('Kitchen KOT re-printed ✓');
+  },
+  reprintCafe(oid) {
+    const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
+    if (!o) return;
+    const bl = kotLines(o, 'barista');
+    if (!bl.length) return toast('⚠ Nothing sent to the cafe yet');
+    A.printKOT(o, bl, 'barista');
+    toast('Cafe KOT re-printed ✓');
   },
   async pay(oid, method, paid, mode) {
     try {
