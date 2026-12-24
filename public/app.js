@@ -143,6 +143,7 @@ function vOrder() {
         <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
         <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
       ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow">
+        <button class="btn light print aa" title="Reprint KOT - ALL — food + drinks on one ticket" onclick="A.reprintAll('${o.id}')">ALL</button>
         ${kotLines(o, 'kitchen').length ? `<button class="btn light print kk" title="Reprint kitchen KOT — food only" onclick="A.reprintKOT('${o.id}')"><svg viewBox="0 0 640 640" fill="#000"><path d="M129.1 64C138 64.7 144.6 72.3 144 81.1L132.9 236.6C130.9 264.4 152.9 288 180.8 288L235.3 288C263.2 288 285.2 264.4 283.2 236.6L272 81.1C271.4 72.3 278 64.7 286.9 64C295.8 63.3 303.3 70 304 78.9L315.1 234.3C318.4 280.6 281.7 320 235.3 320L224 320L224 560C224 568.8 216.8 576 208 576C199.2 576 192 568.8 192 560L192 320L180.7 320C134.3 320 97.6 280.6 100.9 234.3L112 78.9C112.7 70 120.3 63.4 129.1 64zM184.8 64C193.6 64.4 200.4 72 200 80.8L192 240.8C191.6 249.6 184 256.4 175.2 256C166.4 255.6 159.6 248 160 239.2L168 79.2C168.5 70.4 176 63.6 184.8 64zM231.2 64C240 63.6 247.5 70.4 248 79.2L256 239.2C256.4 248 249.6 255.5 240.8 256C232 256.5 224.5 249.6 224 240.8L216 80.8C215.6 72 222.4 64.5 231.2 64zM384 200C384 124.9 444.9 64 520 64L528 64C536.8 64 544 71.2 544 80L544 560C544 568.8 536.8 576 528 576C519.2 576 512 568.8 512 560L512 416L448 416C412.7 416 384 387.3 384 352L384 200zM512 384L512 96.3C458.3 100.4 416 145.3 416 200L416 352C416 369.7 430.3 384 448 384L512 384z"/></svg></button>` : ''}
         ${kotLines(o, 'barista').length ? `<button class="btn light print cc" title="Reprint cafe KOT — drinks only" onclick="A.reprintCafe('${o.id}')"><svg viewBox="0 0 640 640" fill="#000"><path d="M432 128L448 128L448 368C448 403.3 419.3 432 384 432L192 432C156.7 432 128 403.3 128 368L128 128L432 128zM480 288L480 128L496 128C540.2 128 576 163.8 576 208C576 252.2 540.2 288 496 288L480 288zM480 368L480 320L496 320C557.9 320 608 269.9 608 208C608 146.1 557.9 96 496 96L128 96C110.3 96 96 110.3 96 128L96 368C96 421 139 464 192 464L384 464C437 464 480 421 480 368zM80 544C71.2 544 64 551.2 64 560C64 568.8 71.2 576 80 576L496 576C504.8 576 512 568.8 512 560C512 551.2 504.8 544 496 544L80 544z"/></svg></button>` : ''}
       </div>` : ''}
@@ -169,7 +170,7 @@ function vKitchen() {
     ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Cafe: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
     ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Kitchen', POS_TABS, `
-  <div class="head"><h1>Kitchen board</h1><span class="sub">KOTs appear here the moment a waiter sends them</span></div>
+  <div class="head"><h1>Kitchen board</h1><span class="sub">Food only — drinks live on the Cafe board (separate)</span></div>
   ${unsent.length ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?')} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
   <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(card).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
@@ -177,13 +178,16 @@ function vKitchen() {
 }
 
 function vBarista() {
+  /* cafe board is a separate entity: its columns follow the DRINKS (baristaDoneAt), not the order/kitchen status */
   const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'barista').length);
-  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready');
+  const cooking = act.filter(o => !o.baristaDoneAt), ready = act.filter(o => o.baristaDoneAt && !o.baristaServedAt);
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
   const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
     <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     <div class="ki">${kotLines(o, 'barista').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
-    ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
+    ${!o.baristaDoneAt ? `<button class="btn kbtn" onclick="A.baristaReady('${o.id}')">Mark ready</button>`
+      : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>`
+      : `<button class="btn purple kbtn" onclick="A.baristaServed('${o.id}')">✓ Served</button>`}</div>`;
   return shell('Cafe', POS_TABS, `
   <div class="head"><h1>☕ Cafe board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
@@ -845,6 +849,8 @@ const A = {
   },
   async ready(oid) { await api(`/api/orders/${oid}/ready`, { method: 'POST' }); await refresh(); toast('Marked ready ✓'); },
   async baristaDone(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST' }); await refresh(); toast('☕ Drinks done ✓'); } catch (e) { toast('⚠ ' + e.message); } },
+  async baristaReady(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST' }); await refresh(); toast('☕ Drinks ready ✓'); } catch (e) { toast('⚠ ' + e.message); } },
+  async baristaServed(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST', body: JSON.stringify({ serve: 1 }) }); await refresh(); toast('☕ Drinks served ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
   orderMenu(oid) { A_modals.orderMenu(oid); },
   async cancelOrder(oid) { confirmModal('This removes the order and frees the table. Nothing has been sent to kitchen yet.', async () => { await api(`/api/orders/${oid}`, { method: 'DELETE' }); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); }, 'Cancel order'); },
@@ -916,7 +922,7 @@ const A = {
     const wline = `Waiter: ${esc(wl.length ? wl.join(', ') : '—')}`;
     const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`).join('');
-    const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'ORDER TICKET — ALL' : 'KITCHEN ORDER TICKET';
+    const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
@@ -933,6 +939,14 @@ const A = {
     if (!kl.length) return toast('⚠ Nothing sent to the kitchen yet');
     A.printKOT(o, kl, 'kitchen');
     toast('Kitchen KOT re-printed ✓');
+  },
+  reprintAll(oid) {
+    const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
+    if (!o) return;
+    const all = kotGroupsAll(o);
+    if (!all.length) return toast('⚠ Nothing sent to the kitchen yet');
+    A.printKOT(o, all, 'all');
+    toast('KOT - ALL re-printed ✓');
   },
   reprintCafe(oid) {
     const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);

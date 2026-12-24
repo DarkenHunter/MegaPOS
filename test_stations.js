@@ -16,6 +16,12 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
   try {
     await page.goto(B + '/#/tables', { waitUntil: 'networkidle' });
     await page.waitForSelector('.tc');
+    /* normalize print settings — a previously aborted run must never cascade */
+    await page.evaluate(async () => {
+      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', rollSize: '57' }) });
+      await refresh(true);
+    });
+    await page.waitForTimeout(400);
     await page.evaluate(() => {
       const busy = new Set(ST.orders.filter(o => o.status !== 'paid').map(o => o.tableId));
       const ft = ST.tables.find(t => !busy.has(t.id));
@@ -103,22 +109,39 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForSelector('.kcard', { timeout: 8000 });
     const btxt = await page.evaluate(() => [...document.querySelectorAll('.kcard')].map(k => k.textContent).join(' '));
     ok(btxt.includes('Fresh Lime Soda') && btxt.includes('Sweet Lassi'), 'barista board shows drinks incl. combo lassi');
+    const kiSize = await page.locator('.kcard .ki').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    const khSize = await page.locator('.kcard .kh').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    ok(kiSize >= 23 && khSize >= 17, `board text scaled up for readability (items ${kiSize}px, header ${khSize}px)`);
     ok(!btxt.includes('Mutton Kacchi'), 'barista board hides food');
-    ok(await page.locator('.kcard .kbtn', { hasText: 'Mark ready' }).count() >= 1, 'cafe card has Mark ready (kitchen rule)');
-    await page.locator('.kcard .kbtn', { hasText: 'Mark ready' }).first().click();
-    await page.waitForTimeout(900);
-    const bAfter = await page.evaluate(() => [...document.querySelectorAll('.kcard')].length);
-    ok(typeof bAfter === 'number' && bAfter >= 0, 'cafe board still renders after ready');
-    ok(await page.locator('.kcard .kbtn', { hasText: 'Served' }).count() >= 1, 'ready column shows Served button');
-    await page.locator('.kcard .kbtn', { hasText: 'Served' }).first().click();
-    await page.waitForTimeout(900);
-    ok(true, 'cafe served flow works');
+    const ordNo = await page.evaluate(oid => ST.orders.find(x => x.id === oid).no, oid);
+    const myCard = page.locator('.kcard', { hasText: '#' + ordNo });
+    ok(await myCard.count() === 1 && (await myCard.locator('.kbtn', { hasText: 'Mark ready' }).count()) === 1, 'cafe card (this order) has Mark ready');
+    /* separate entities: mark the DRINKS ready — kitchen card must STAY in Cooking */
+    await myCard.locator('.kbtn', { hasText: 'Mark ready' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && !!o.baristaDoneAt && o.status === 'cooking'; }, ordNo, { timeout: 8000 });
+    ok(true, 'cafe Mark ready sets baristaDoneAt WITHOUT touching order status');
+    ok((await myCard.locator('.kbtn', { hasText: 'Served' }).count()) === 1, 'cafe ready column shows Served button');
+    await page.evaluate(() => A.go('/kitchen'));
+    await page.waitForSelector('.kcard');
+    ok(await page.locator('.kcard', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Mark ready' }).count() === 1, 'kitchen board STILL cooking — separate entity ✓');
+    await page.evaluate(() => A.go('/barista'));
+    await page.waitForSelector('.kcard');
+    await page.locator('.kcard', { hasText: '#' + ordNo }).locator('.kbtn', { hasText: 'Served' }).click();
+    await page.waitForFunction(no => { const o = ST.orders.find(x => x.no === no); return o && !!o.baristaServedAt && o.status === 'cooking'; }, ordNo, { timeout: 8000 });
+    ok(true, 'cafe Served marks baristaServedAt, order status untouched');
+    ok(await page.evaluate(no => ![...document.querySelectorAll('.kcard')].some(c => c.innerText.includes('#' + no)), ordNo), 'cafe card leaves the board after drinks served');
 
     /* ---- 6. KOT reprint buttons: kitchen (black utensils) + cafe (cup, drinks only) ---- */
     await page.evaluate(id => { location.hash = '#/t/' + id; }, oid);
     await page.waitForSelector('.kotrow');
     ok((await page.locator('.kotrow .btn.kk svg').count()) === 1, 'kitchen reprint button with black utensils icon');
     ok((await page.locator('.kotrow .btn.cc svg').count()) === 1, 'cafe reprint button with cup icon (drinks only)');
+    ok((await page.locator('.kotrow .btn.aa').count()) === 1 && (await page.locator('.kotrow .btn.aa').innerText()).trim() === 'ALL', 'ALL button present in the kotrow');
+    const rr = await page.evaluate(() => {
+      const aa = document.querySelector('.kotrow .btn.aa').getBoundingClientRect(), cc = document.querySelector('.kotrow .btn.cc').getBoundingClientRect();
+      return { left: aa.right <= cc.left + 4, h: Math.round(aa.height) };
+    });
+    ok(rr.left && rr.h === 42, 'ALL button sits LEFT of the cafe button, same size');
     const rp = await page.evaluate(() => {
       const b = document.querySelector('.kotrow .btn.kk'), pr = document.querySelector('.acts .btn.print');
       const br = b.getBoundingClientRect(), prr = pr.getBoundingClientRect();
@@ -141,6 +164,12 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     const clOnly = await page.evaluate(() => document.getElementById('print-root').innerText);
     ok(await page.evaluate(() => window.__printed) === p1 + 2 && clOnly.includes('CAFE ORDER TICKET') && !clOnly.includes('KITCHEN ORDER TICKET'), 'cafe button prints ONLY the drinks ticket');
     ok(clOnly.includes('Sweet Lassi') || clOnly.includes('Fresh Lime Soda'), 'cafe ticket carries the drinks');
+    const p3 = await page.evaluate(() => window.__printed);
+    await page.locator('.kotrow .btn.aa').click();
+    await page.waitForTimeout(500);
+    const allAgain = await page.evaluate(() => document.getElementById('print-root').innerText);
+    ok(await page.evaluate(() => window.__printed) === p3 + 1 && allAgain.includes('KOT - ALL'), 'ALL button reprints the combined ticket titled KOT - ALL');
+    ok(allAgain.includes('Mutton Kacchi') && allAgain.includes('Sweet Lassi'), 'KOT - ALL carries food and drinks');
 
     /* ---- 7. settings: KOT Print Settings OFF / ALL / SPLIT ---- */
     await page.evaluate(() => A.go('/admin/settings'));
@@ -171,7 +200,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     const after = await page.evaluate(() => window.__printed || 0);
     ok(after === before + 1, 'ALL mode: send prints exactly ONE ticket');
     const allTk = await page.evaluate(() => document.getElementById('print-root').innerText);
-    ok(allTk.includes('ORDER TICKET — ALL') && allTk.includes('Mutton Kacchi') && allTk.includes('Sweet Lassi'), 'ALL ticket carries food AND drinks together');
+    ok(allTk.includes('KOT - ALL') && allTk.includes('Mutton Kacchi') && allTk.includes('Sweet Lassi'), 'ALL ticket (KOT - ALL) carries food AND drinks together');
     const cups = await page.evaluate(() => [...document.querySelectorAll('#print-root .cupmark')].length);
     const afterName = await page.evaluate(() => {
       const row = [...document.querySelectorAll('#print-root .kot-row, #print-root .kot-kid')].find(r => r.innerText.includes('Sweet Lassi'));

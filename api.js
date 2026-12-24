@@ -561,7 +561,9 @@ async function handle(req, res) {
           if (o.takeaway && !o.collectedAt) { o.collectedAt = Date.now(); o.collectedBy = o.waiter; }
         } else if (act === 'barista') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
-          o.baristaDoneAt = Date.now();
+          /* cafe board is a separate entity from kitchen: done = drinks ready, served = drinks handed over (order status untouched) */
+          if (body && body.serve) { if (!o.baristaDoneAt) o.baristaDoneAt = Date.now(); o.baristaServedAt = Date.now(); }
+          else if (!o.baristaDoneAt) o.baristaDoneAt = Date.now();
         } else if (act === 'collect') {
           if (!o.takeaway) return { code: 400, body: { error: 'Collect is for takeaway orders' } };
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
