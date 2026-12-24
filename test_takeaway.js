@@ -166,9 +166,15 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       ok(await page.locator('.acts .btn', { hasText: 'Collect' }).count() === 0, 'no collect button while cooking (appears when ready)');
       ok(await page.evaluate(() => window.__printed >= 1), 'receipt printed via pay-first');
       const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
-      ok(pr.includes('🥡') && /T-\d+ #\d+/.test(pr), 'receipt header has parcel + token + order no');
+      ok(/T-\d+ #\d+/.test(pr), 'receipt header has token + order no');
+      ok(!pr.includes('🥡'), 'no parcel icon on the takeaway bill');
+      const tk = await page.locator('#print-root .r-tk, #print-root .rc-tk').first();
+      ok(await tk.count() === 1 && (await tk.innerText()).trim().toUpperCase() === 'TAKEAWAY', 'centered bold TAKEAWAY label');
+      const tkSt = await tk.evaluate(el => { const s = getComputedStyle(el); return { a: s.textAlign, w: +s.fontWeight, caps: s.textTransform }; });
+      ok(tkSt.a === 'center' && tkSt.w >= 700, `TAKEAWAY is centered + bold (${tkSt.a}, ${tkSt.w})`);
+      ok(pr.toUpperCase().includes('CUSTOMER:') && pr.toUpperCase().includes('KARIM UI TEST'), 'CUSTOMER: name line on the takeaway bill');
       ok(pr.toLowerCase().includes('parcel packing'), 'receipt parcel line');
-      ok(pr.includes('Karim UI test') && pr.includes('01812345678'), 'receipt shows customer name + phone');
+      ok(pr.toUpperCase().includes('KARIM UI TEST'), 'receipt shows the customer name (CUSTOMER: line)');
       ok(!pr.toLowerCase().includes('waiter'), 'takeaway bill has NO waiter line');
 
       /* 9b. kitchen: Mark ready → order view Collect & close → paid + token in bills */
