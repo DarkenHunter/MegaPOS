@@ -224,10 +224,14 @@ const TS = Date.now().toString().slice(-5);
         for (const f of [...new Set(st.tables.map(t => t.floor))].filter(f => f.includes(ts))) await fetch('/api/floors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: f, op: 'delete' }) });
         const st2 = await (await fetch('/api/state')).json();
         const cab = [...new Set(st2.tables.map(t => t.floor))];
-        return { cab, n: st2.tables.length };
+        return { cab, n: st2.tables.length, names: st2.tables.map(t => t.name) };
       }, [TS, oid]);
       const cab2 = cabRes.cab || [];
-      ok(cabRes.n === 20 && cab2.includes('Ground floor') && cab2.includes('First floor') && cab2.includes('Family cabin'), `seed floor parity intact (${cabRes.n} tables)`);
+      /* guard the SEED, not an exact count — live user data (extra floors/tables) must never fail this */
+      const want = ['T1','T2','T3','T4','T5','T6','T7','T8','T9','T10','T11','T12','F1','F2','F3','F4','F5','F6','C1','C2'];
+      const have = (cabRes.names || []);
+      ok(want.every(n => have.includes(n)) && cab2.includes('Ground floor') && cab2.includes('First floor') && cab2.includes('Family cabin'),
+        `seed tables + floors intact (${cabRes.n} tables incl. live data)`);
       ok(true, 'cleanup done');
     } catch (e) { ok(false, 'cleanup failed: ' + String(e).slice(0, 60)); }
     ok(errors.length === 0, `no page errors ${errors.length ? '· ' + errors.join(' | ').slice(0, 200) : ''}`);
