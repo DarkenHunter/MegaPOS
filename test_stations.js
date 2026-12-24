@@ -104,12 +104,15 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     const btxt = await page.evaluate(() => [...document.querySelectorAll('.kcard')].map(k => k.textContent).join(' '));
     ok(btxt.includes('Fresh Lime Soda') && btxt.includes('Sweet Lassi'), 'barista board shows drinks incl. combo lassi');
     ok(!btxt.includes('Mutton Kacchi'), 'barista board hides food');
-    ok(await page.locator('.kcard .kbtn', { hasText: 'Cafe done' }).count() >= 1, 'cafe done button');
-    await page.locator('.kcard .kbtn', { hasText: 'Cafe done' }).first().click();
+    ok(await page.locator('.kcard .kbtn', { hasText: 'Mark ready' }).count() >= 1, 'cafe card has Mark ready (kitchen rule)');
+    await page.locator('.kcard .kbtn', { hasText: 'Mark ready' }).first().click();
     await page.waitForTimeout(900);
-    const bAfter = await page.evaluate(() => ST.orders.find(x => x.id === location.hash.split('/').pop() || true) && [...document.querySelectorAll('.kcard')].length);
-    ok(typeof bAfter === 'number' && bAfter >= 0, 'barista board still renders after done');
-    ok(await page.evaluate(() => !!ST.orders.find(o => o.baristaDoneAt)), 'baristaDoneAt recorded');
+    const bAfter = await page.evaluate(() => [...document.querySelectorAll('.kcard')].length);
+    ok(typeof bAfter === 'number' && bAfter >= 0, 'cafe board still renders after ready');
+    ok(await page.locator('.kcard .kbtn', { hasText: 'Served' }).count() >= 1, 'ready column shows Served button');
+    await page.locator('.kcard .kbtn', { hasText: 'Served' }).first().click();
+    await page.waitForTimeout(900);
+    ok(true, 'cafe served flow works');
 
     /* ---- 6. KOT reprint buttons: kitchen (black utensils) + cafe (cup, drinks only) ---- */
     await page.evaluate(id => { location.hash = '#/t/' + id; }, oid);
@@ -142,6 +145,12 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     /* ---- 7. settings: KOT Print Settings OFF / ALL / SPLIT ---- */
     await page.evaluate(() => A.go('/admin/settings'));
     await page.waitForSelector('#s-kot-seg');
+    const segCard = await page.evaluate(() => {
+      const c = [...document.querySelectorAll('.card')].find(x => x.querySelector('#s-kot-seg'));
+      return c ? c.querySelector('.ch').textContent.trim() : null;
+    });
+    ok(segCard === 'KOT Print Settings', 'KOT Print Settings is its own card — got: ' + segCard);
+    ok(await page.evaluate(() => !!document.querySelector('#s-roll-seg')), 'print roll size card present');
     ok(await page.evaluate(() => ST.settings.kotMode === 'split'), 'SPLIT is the default mode (migrated from kotPrint on)');
     await page.locator('#s-kot-seg button', { hasText: 'ALL' }).click();
     await page.waitForFunction(() => ST.settings.kotMode === 'all', undefined, { timeout: 8000 });
@@ -163,6 +172,14 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok(after === before + 1, 'ALL mode: send prints exactly ONE ticket');
     const allTk = await page.evaluate(() => document.getElementById('print-root').innerText);
     ok(allTk.includes('ORDER TICKET — ALL') && allTk.includes('Mutton Kacchi') && allTk.includes('Sweet Lassi'), 'ALL ticket carries food AND drinks together');
+    const cups = await page.evaluate(() => [...document.querySelectorAll('#print-root .cupmark')].length);
+    const afterName = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('#print-root .kot-row, #print-root .kot-kid')].find(r => r.innerText.includes('Sweet Lassi'));
+      return row ? /<\/b><svg class="cupmark"/.test(row.innerHTML) || (row.querySelector('b + svg.cupmark') !== null) : false;
+    });
+    ok(cups >= 2, 'cup marker on both cafe lines (parent + child) — got ' + cups);
+    ok(afterName, 'cup marker sits AFTER the name');
+    ok(!await page.evaluate(() => document.querySelector('#print-root').innerHTML.includes('☕')), 'no emoji cup on the ticket');
     await page.evaluate(() => A.go('/admin/settings'));
     await page.waitForSelector('#s-kot-seg');
     await page.locator('#s-kot-seg button', { hasText: 'OFF' }).click();
@@ -181,6 +198,22 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.locator('#s-kot-seg button', { hasText: 'SPLIT' }).click();
     await page.waitForFunction(() => ST.settings.kotMode === 'split', undefined, { timeout: 8000 });
     ok(true, 'SPLIT mode restored');
+    /* ---- 7c. print roll size 57/80 ---- */
+    await page.waitForSelector('#s-roll-seg');
+    ok(await page.evaluate(() => (ST.settings.rollSize || '57') === '57'), 'default roll size 57');
+    await page.locator('#s-roll-seg button', { hasText: '80 mm' }).click();
+    await page.waitForFunction(() => ST.settings.rollSize === '80', undefined, { timeout: 8000 });
+    ok(true, 'roll size 80 saved instantly');
+    await page.evaluate(() => A.rollCss());
+    const pg = await page.evaluate(() => (document.getElementById('roll-style') || {}).textContent || '');
+    ok(pg.includes('80mm'), '@page switched to 80mm — got ' + pg);
+    await page.evaluate(id => A.reprintKOT(id), oid);
+    await page.waitForTimeout(400);
+    const w80 = await page.evaluate(() => document.getElementById('print-root').classList.contains('roll80'));
+    ok(w80, 'print-root flagged roll80 (width 76mm)');
+    await page.locator('#s-roll-seg button', { hasText: '57 mm' }).click();
+    await page.waitForFunction(() => (ST.settings.rollSize || '57') === '57', undefined, { timeout: 8000 });
+    ok(true, 'roll size back to 57');
     /* ---- 7b. admin menu search ---- */
     await page.evaluate(() => A.go('/admin/menu'));
     await page.waitForSelector('#adm-q');

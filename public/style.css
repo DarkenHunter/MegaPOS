@@ -277,8 +277,12 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
   #app,#modal-root,#toast,#offline{display:none!important}
   body{background:#fff}
   #print-root{display:block!important}
-  @page{size:58mm auto;margin:2mm}
-  .rcpt{display:block;width:54mm;margin:0;font-size:9.5px;line-height:1.45;color:#000;font-family:'Inter','Noto Sans Bengali',sans-serif}
+  @page{size:57mm auto;margin:2mm}
+  #print-root.roll80 .rcpt{width:76mm;font-size:11px}
+  #print-root.roll80 .rc-name{font-size:15px}
+  #print-root.roll80 .kot-kid{padding-left:22px}
+  .cupmark{width:9px;height:9px;margin-left:3px;vertical-align:-1px}
+  .rcpt{display:block;width:53mm;margin:0;font-size:9.5px;line-height:1.45;color:#000;font-family:'Inter','Noto Sans Bengali',sans-serif}
   .rc-name{font-size:13px;font-weight:700;text-align:center;margin-bottom:1px;letter-spacing:-.2px}
   .rc-sub{font-size:8.5px;text-align:center;color:#222;margin-bottom:1px}
   .rcpt table{width:100%;border-collapse:collapse;margin:4px 0;border-top:1px dashed #999;border-bottom:1px dashed #999}
@@ -393,6 +397,9 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 /* ---------- station tags + barista bits ---------- */
 .bar-tag{font-size:10px;background:#E7F6EE;color:#0E9F5D;border-radius:6px;padding:1px 6px;vertical-align:1px}
 .kibar{font-size:10.5px;color:#0E9F5D;background:#E7F6EE;border-radius:8px;padding:5px 9px;margin-bottom:8px}
+.seg2{display:grid;grid-template-columns:1fr 1fr;background:#EFF1F4;border-radius:9999px;padding:5px;gap:4px}
+.seg2 button{border:0;background:transparent;border-radius:9999px;padding:9px 0;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer}
+.seg2 button.on{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(10,12,20,.12)}
 .seg3{display:grid;grid-template-columns:1fr 1fr 1fr;background:#EFF1F4;border-radius:9999px;padding:5px;gap:4px}
 .seg3 button{border:0;background:transparent;border-radius:9999px;padding:9px 0;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer}
 .seg3 button.on{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(10,12,20,.12)}
@@ -403,6 +410,5 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .kot-kids{margin-top:4px}
 .kot-kid{font-weight:450;color:#22242B;padding-left:18px;margin-top:2px}
 .kot-kid .kot-qty{display:inline-block;width:16px}
-.kot-cafe{margin-right:2px}
 .kotrow .btn.kk{grid-column:3;grid-row:1}
 .kotrow .btn.cc{grid-column:2;grid-row:1}

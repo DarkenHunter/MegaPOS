@@ -178,12 +178,12 @@ function vKitchen() {
 
 function vBarista() {
   const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'barista').length);
-  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready' || o.status === 'served' || o.status === 'bill');
+  const cooking = act.filter(o => o.status === 'cooking'), ready = act.filter(o => o.status === 'ready');
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
-  const card = o => `<div class="kcard ${o.status !== 'cooking' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
+  const card = o => `<div class="kcard ${o.status === 'ready' ? 'ready' : ''} ${isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
     <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     <div class="ki">${kotLines(o, 'barista').map(i => `${i.qty}× ${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`).join('<br>')}</div>
-    <button class="btn purple kbtn" onclick="A.baristaDone('${o.id}')">✓ Cafe done</button></div>`;
+    ${o.status === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Cafe', POS_TABS, `
   <div class="head"><h1>☕ Cafe board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(card).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
@@ -433,14 +433,25 @@ function vSettings() {
       <div class="field"><label>Pay-first mode</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-tk-payfirst" type="checkbox" ${ST.settings.tkPayFirst ? 'checked' : ''} style="width:auto"> Customers pay when ordering — kitchen ticket prints after payment</label></div>
       <div class="muted" style="font-size:11px;line-height:16px">Pickup tokens run continuously (TK-401, 402 …) and never repeat. Per-item packing fees are set in the menu editor. Phone orders take a pickup time and surface on the kitchen board as it approaches.</div>
-      <div class="field" style="margin-top:12px"><label>Printing</label>
-        <div class="field" style="margin-top:14px"><label>KOT Print Settings — what prints when an order is sent</label>
-          <div class="seg3" id="s-kot-seg">
-            <button type="button" class="${(ST.settings.kotMode || 'split') === 'off' ? 'on' : ''}" onclick="A.kotModeSet('off')">OFF</button>
-            <button type="button" class="${(ST.settings.kotMode || 'split') === 'all' ? 'on' : ''}" onclick="A.kotModeSet('all')">ALL</button>
-            <button type="button" class="${(ST.settings.kotMode || 'split') === 'split' ? 'on' : ''}" onclick="A.kotModeSet('split')">SPLIT</button>
-          </div>
-          <div class="seg3-lbl"><span>Off</span><span>ALL ORDERS<br>IN ONE KOT</span><span>Separate ORDERS<br>IN Separate KOT</span></div></div></div>
+    </div>
+    <div class="card" style="padding:16px">
+      <div class="ch">KOT Print Settings</div>
+      <div class="muted" style="font-size:11.5px;margin-top:10px">What prints when an order is sent to the kitchen.</div>
+      <div class="field" style="margin-top:12px">
+        <div class="seg3" id="s-kot-seg">
+          <button type="button" class="${(ST.settings.kotMode || 'split') === 'off' ? 'on' : ''}" onclick="A.kotModeSet('off')">OFF</button>
+          <button type="button" class="${(ST.settings.kotMode || 'split') === 'all' ? 'on' : ''}" onclick="A.kotModeSet('all')">ALL</button>
+          <button type="button" class="${(ST.settings.kotMode || 'split') === 'split' ? 'on' : ''}" onclick="A.kotModeSet('split')">SPLIT</button>
+        </div>
+        <div class="seg3-lbl"><span>Off</span><span>ALL ORDERS<br>IN ONE KOT</span><span>Separate ORDERS<br>IN Separate KOT</span></div></div>
+    </div>
+    <div class="card" style="padding:16px">
+      <div class="ch">Print roll size</div>
+      <div class="muted" style="font-size:11.5px;margin-top:10px">Thermal roll width — applies to KOTs and bills. 57 mm is the classic 58 mm stock.</div>
+      <div class="seg2" id="s-roll-seg" style="margin-top:12px">
+        <button type="button" class="${ST.settings.rollSize !== '80' ? 'on' : ''}" onclick="A.rollSet('57')">57 mm</button>
+        <button type="button" class="${ST.settings.rollSize === '80' ? 'on' : ''}" onclick="A.rollSet('80')">80 mm</button>
+      </div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
@@ -679,11 +690,13 @@ function kotGroups(o, station) {
   });
   return out;
 }
+const CUP_PATH = 'M432 128L448 128L448 368C448 403.3 419.3 432 384 432L192 432C156.7 432 128 403.3 128 368L128 128L432 128zM480 288L480 128L496 128C540.2 128 576 163.8 576 208C576 252.2 540.2 288 496 288L480 288zM480 368L480 320L496 320C557.9 320 608 269.9 608 208C608 146.1 557.9 96 496 96L128 96C110.3 96 96 110.3 96 128L96 368C96 421 139 464 192 464L384 464C437 464 480 421 480 368zM80 544C71.2 544 64 551.2 64 560C64 568.8 71.2 576 80 576L496 576C504.8 576 512 568.8 512 560C512 551.2 504.8 544 496 544L80 544z';
+const CUPMARK = '<svg class="cupmark" viewBox="0 0 640 640" fill="#000"><path d="' + CUP_PATH + '"/></svg>';
 function kotGroupsAll(o) {
   const out = [];
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const comps = (i.components || []).length ? i.components : [];
-    out.push({ qty: i.qty, name: i.name, children: comps.map(c => ({ qty: c.qty || 1, name: c.name })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
+    out.push({ qty: i.qty, name: i.name, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
   });
   return out;
 }
@@ -858,6 +871,7 @@ const A = {
     }, 'Void bill');
   },
   async printBill(ref) {
+    A.rollCss();
     const o = typeof ref === 'object' ? ref : (ST.orders.find(x => x.id === ref) || await api(`/api/orders/${ref}`).catch(() => null));
     if (!o) { toast('⚠ Order not found'); return; }
     const paid = o.status === 'paid';
@@ -885,14 +899,23 @@ const A = {
       <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
     window.print();
   },
+  rollCss() {
+    const roll = ST.settings.rollSize === '80' ? '80' : '57';
+    let st = document.getElementById('roll-style');
+    if (!st) { st = document.createElement('style'); st.id = 'roll-style'; document.head.appendChild(st); }
+    st.textContent = `@media print{ @page{size:${roll}mm auto;margin:2mm} }`;
+    const pr = document.getElementById('print-root');
+    if (pr) pr.classList.toggle('roll80', roll === '80');
+  },
   printKOT(o, items, kind) {
     if (!o || !items || !items.length) return;
+    A.rollCss();
     kind = kind || 'kitchen';
     const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
     const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean);
     const wline = `Waiter: ${esc(wl.length ? wl.join(', ') : '—')}`;
     const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span>${i.cafe ? '<span class="kot-cafe">☕</span> ' : ''}<b>${esc(i.name)}</b>${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}</div>`).join('')}</div>` : ''}</span></div>`).join('');
+    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`).join('');
     const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'ORDER TICKET — ALL' : 'KITCHEN ORDER TICKET';
     document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
       <div class="rc-name">${esc(ST.settings.name)}</div>
@@ -1114,6 +1137,7 @@ const A = {
   logoClear() { A._logoDraft = ''; const p = document.getElementById('logo-prev');
     if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
     toast('Logo cleared — press Save settings'); },
+  async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
     const body = { name: $('#s-name').value, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
