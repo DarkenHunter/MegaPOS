@@ -482,3 +482,38 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 #print-root.roll80 .rcpt1 .r-unpaid{font-size:11px}
 #print-root.roll80 .rcpt1 .r-thanks{font-size:11.5px}
 #print-root.roll80 .rcpt1 .r-foot{font-size:9px}
+/* ---------- Account / Sales / Expenses ranges ---------- */
+.accseg{display:inline-flex;background:#ECEEF2;border-radius:9999px;padding:3px}
+.accseg button{border:0;background:transparent;padding:6px 14px;border-radius:9999px;font-size:12px;font-weight:600;color:#5B5E66;cursor:pointer}
+.accseg button.on{background:#fff;color:#101217;box-shadow:0 1px 3px rgba(10,12,20,.14)}
+.cp2{cursor:pointer}
+.kpi{display:flex;gap:14px;flex-wrap:wrap;margin-top:14px}
+.kpi .card{flex:1;min-width:170px}
+.kpi .big{font-size:22px;font-weight:800;letter-spacing:-.4px;font-family:'Roboto','Inter',sans-serif}
+.kpi .card small{color:#8A8D96;font-size:11.5px}
+.daysheet{width:100%;max-width:420px}
+.daysheet .r{display:flex;justify-content:space-between;align-items:baseline;padding:8px 2px;border-bottom:1px solid #F0F1F4}
+.daysheet .lbl{color:#8A8D96;font-size:12px;font-weight:500}
+.daysheet .r span:last-child{font-weight:600;font-variant-numeric:tabular-nums}
+.daysheet .r.tot{border-top:1.5px solid #101217;border-bottom:1.5px solid #101217;margin-top:2px}
+.daysheet .r.tot .lbl{color:#101217;font-weight:700}
+.daysheet .r.tot span:last-child{font-weight:700}
+.daysheet .r.bal{border-bottom:0;background:#E7F8F0;margin:8px -10px 0;padding:10px 12px;border-radius:10px}
+.daysheet .r.bal .lbl{color:#0B7A49;font-weight:600}
+.daysheet .r.bal span:last-child{font-weight:800;font-size:16px;color:#0B7A49}
+.daysheet .r.sub .lbl{font-size:11px}
+.daysheet .r.sub span:last-child{font-weight:500;font-size:11.5px;color:#3A3D47}
+.daysheet .arrow{color:#B9BCC4;margin-right:8px;font-size:11px}
+.carry{font-size:10px;font-weight:600;color:#0B7A49;background:#fff;border:1px solid #BFE8D2;border-radius:9999px;padding:1px 8px;margin-left:8px}
+.cashio{margin-top:10px;border-top:1px dashed #E8E9EE;padding-top:8px}
+.cashio .r{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;color:#3A3D47}
+.cashio .r span:last-child{margin-left:8px}
+.pos{color:#12B76A;font-weight:700}.neg{color:#FF4B24;font-weight:700}
+.daysheet .del{margin-left:6px}
+.share{height:6px;border-radius:3px;background:#ECEEF2;overflow:hidden;margin-top:5px;width:180px}
+.share b{display:block;height:100%;background:#744CFF}
+.crumb{font-size:12px;color:#8A8D96;margin-bottom:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.crumb a{color:#744CFF;font-weight:600;cursor:pointer}
+table .click{cursor:pointer}table .click:hover{background:#FAFAFF}
+#print-root .rcpt1 .lbl2{font-weight:400}
+#print-root .rcpt1 .fr{float:right}

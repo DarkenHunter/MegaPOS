@@ -26,8 +26,30 @@ async function handle(req, res) {
       const db = await store.read();
       return json(res, 200, core.summary(db, url.searchParams.get('day') || core.dayKey()));
     }
+    if (p === '/api/account' && m === 'GET') {
+      const db = await store.read();
+      return json(res, 200, core.account(db, { range: url.searchParams.get('range'), date: url.searchParams.get('date'), month: url.searchParams.get('month'), year: url.searchParams.get('year'), from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
+    }
+    if (p === '/api/sales' && m === 'GET') {
+      const db = await store.read();
+      return json(res, 200, core.sales(db, { range: url.searchParams.get('range'), level: url.searchParams.get('level'), cat: url.searchParams.get('cat'), menuId: url.searchParams.get('menuId'), name: url.searchParams.get('name'), date: url.searchParams.get('date'), month: url.searchParams.get('month'), year: url.searchParams.get('year'), from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
+    }
     if (p === '/api/expenses' && m === 'GET') {
       const db = await store.read();
+      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+      if (from && to) {
+        const rows = db.expenses.filter(e => e.date >= from && e.date <= to).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+        const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
+        rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
+        return json(res, 200, { month: from.slice(0, 7), custom: true, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
+      }
+      const yk = url.searchParams.get('year');
+      if (yk) {
+        const rows = db.expenses.filter(e => e.date.startsWith(yk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+        const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
+        rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
+        return json(res, 200, { month: yk + '-01', year: yk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
+      }
       const mk = url.searchParams.get('month') || core.monthKey();
       const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
       const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
@@ -63,6 +85,15 @@ async function handle(req, res) {
     }
     if ((mt = p.match(/^\/api\/expenses\/([\w-]+)$/)) && m === 'DELETE') {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
+    }
+    if (p === '/api/cash-entries' && m === 'POST') {
+      const en = { id: core.uid('ce_'), when: +body.when || Date.now(), dir: body.dir === 'out' ? 'out' : 'in', label: String(body.label || '').trim().slice(0, 60), paidBy: String(body.paidBy || 'Cash').trim().slice(0, 20), amount: Math.round(+body.amount || 0) };
+      if (!en.amount || en.amount <= 0) return json(res, 400, { error: 'Amount must be positive' });
+      if (!en.label) return json(res, 400, { error: 'Label required' });
+      return run(db => { db.cashEntries.push(en); return { code: 200, body: en }; });
+    }
+    if ((mt = p.match(/^\/api\/cash-entries\/([\w-]+)$/)) && m === 'DELETE') {
+      return run(db => { db.cashEntries = (db.cashEntries || []).filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
     }
     const saneComps = arr => (Array.isArray(arr) ? arr : []).filter(c => c && String(c.name || '').trim())
       .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen', qty: Math.max(1, Math.min(99, Math.round(+c.qty || 1))) })).slice(0, 8);
@@ -103,6 +134,7 @@ async function handle(req, res) {
         if ('kotStyle' in body) db.settings.kotStyle = body.kotStyle === '2' ? '2' : '1';
         if ('addr' in body) db.settings.addr = String(body.addr || '').trim().slice(0, 120);
         if ('phone' in body) db.settings.phone = String(body.phone || '').trim().slice(0, 30);
+        if ('openingBalance' in body) db.settings.openingBalance = Math.max(-1000000000, Math.min(1000000000, Math.round(+body.openingBalance || 0)));
         return { code: 200, body: db.settings };
       });
     }

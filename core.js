@@ -454,7 +454,7 @@ const DEMO_WAITERS = [
   ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
 ];
 function migrateMenu(db) {
-  if (db.menuVer === 11) return;
+  if (db.menuVer === 12) return;
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -530,6 +530,10 @@ function migrateMenu(db) {
   if (typeof db.settings.addr !== 'string') db.settings.addr = '';
   if (typeof db.settings.phone !== 'string') db.settings.phone = '';
   db.menuVer = 11;
+  /* v12 — Account page (B/F chain) + sales drill: opening balance + manual cash in/out entries */
+  db.settings.openingBalance = Math.max(-1000000000, Math.min(1000000000, Math.round(+db.settings.openingBalance || 0)));
+  db.cashEntries = Array.isArray(db.cashEntries) ? db.cashEntries : [];
+  db.menuVer = 12;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
@@ -538,6 +542,113 @@ function prune(db) {
   db.orders = db.orders.filter(o => o.status !== 'paid' || (o.paidAt || o.createdAt) >= cutoff);
 }
 
+/* ---------- Account: brought-forward chain (B/F + sell - cost ± cash entries) ---------- */
+function moneyFlows(db) {
+  const sell = {}, cost = {}, inn = {}, out = {};
+  db.orders.forEach(o => {
+    if (o.status === 'paid' && o.paidAt) { const d = dayKey(o.paidAt); sell[d] = (sell[d] || 0) + (o.total || 0); }
+    else if (o.paidEarly && o.status !== 'paid' && o.earlyPayAt) { const d = dayKey(o.earlyPayAt); sell[d] = (sell[d] || 0) + (o.total || 0); }
+  });
+  db.expenses.forEach(e => { cost[e.date] = (cost[e.date] || 0) + (e.amount || 0); });
+  (db.cashEntries || []).forEach(en => { const d = dayKey(en.when); (en.dir === 'out' ? out : inn)[d] = (en.dir === 'out' ? out : inn)[d] || 0; (en.dir === 'out' ? out : inn)[d] += en.amount; });
+  return { sell, cost, inn, out };
+}
+const LBL = { month: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] };
+function accRange(q) {
+  if (q.range === 'day') { const d = /^\d{4}-\d{2}-\d{2}$/.test(q.date || '') ? q.date : dayKey(); return { start: d, end: d, label: new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }) }; }
+  if (q.range === 'month') { const mk = /^\d{4}-\d{2}$/.test(q.month || '') ? q.month : monthKey(); return { start: mk + '-01', end: mk + '-31', label: new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' }) }; }
+  if (q.range === 'year') { const y = /^\d{4}$/.test(q.year || '') ? q.year : dayKey().slice(0, 4); return { start: y + '-01-01', end: y + '-12-31', label: y }; }
+  const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+  let from = ok(q.from) ? q.from : dayKey(), to = ok(q.to) ? q.to : dayKey();
+  if (from > to) [from, to] = [to, from];
+  return { start: from, end: to, label: `${from} → ${to}` };
+}
+function account(db, q) {
+  const { start, end, label } = accRange(q);
+  const F = moneyFlows(db);
+  const open = +db.settings.openingBalance || 0;
+  const days = [...new Set([...Object.keys(F.sell), ...Object.keys(F.cost), ...Object.keys(F.inn), ...Object.keys(F.out)])].sort();
+  let bf = open;
+  for (const d of days) { if (d >= start) break; bf += (F.sell[d] || 0) - (F.cost[d] || 0) + (F.inn[d] || 0) - (F.out[d] || 0); }
+  const inRange = days.filter(d => d >= start && d <= end);
+  if (q.range === 'year') {
+    /* one row per month: aggregate flows, running balance month to month */
+    const months = [...new Set(inRange.map(d => d.slice(0, 7)))];
+    const rows = months.map(mk => {
+      const dd = inRange.filter(d => d.startsWith(mk));
+      const sell = dd.reduce((s, d) => s + (F.sell[d] || 0), 0), cost = dd.reduce((s, d) => s + (F.cost[d] || 0), 0);
+      const inn = dd.reduce((s, d) => s + (F.inn[d] || 0), 0), out = dd.reduce((s, d) => s + (F.out[d] || 0), 0);
+      const balance = bf + sell - cost + inn - out;
+      const row = { day: mk + '-01', label: new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }), bf, sell, cost, inn, out, balance };
+      bf = balance;
+      return row;
+    });
+    return finishAccount(db, q, { start, end, label, bf, rows, entries: (db.cashEntries || []).filter(en => { const d = dayKey(en.when); return d >= start && d <= end; }).sort((a, b) => b.when - a.when) });
+  }
+  const rows = inRange.map(d => {
+    const sell = F.sell[d] || 0, cost = F.cost[d] || 0, inn = F.inn[d] || 0, out = F.out[d] || 0;
+    const balance = bf + sell - cost + inn - out;
+    const label = q.range === 'year'
+      ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' })
+      : `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+    const row = { day: d, label, bf, sell, cost, inn, out, balance };
+    bf = balance;
+    return row;
+  });
+  return finishAccount(db, q, { start, end, label, bf, rows, entries: (db.cashEntries || []).filter(en => { const d = dayKey(en.when); return d >= start && d <= end; }).sort((a, b) => b.when - a.when) });
+}
+function finishAccount(db, q, { start, end, label, bf, rows, entries }) {
+  const opening = rows.length ? rows[0].bf : bf;
+  const closing = rows.length ? rows[rows.length - 1].balance : bf;
+  const t = k => rows.reduce((s, r) => s + r[k], 0);
+  return { range: q.range || 'day', label, start, end, opening, rows, entries,
+    totals: { sell: t('sell'), cost: t('cost'), inn: t('inn'), out: t('out'), closing } };
+}
+/* ---------- Sales drill: cuisine -> item -> bills ---------- */
+function salesRange(db, q) {
+  const { start, end } = accRange(q);
+  const paid = db.orders.filter(o => {
+    const t = o.status === 'paid' ? o.paidAt : (o.paidEarly && o.status !== 'paid' ? o.earlyPayAt : null);
+    if (!t) return false;
+    const d = dayKey(t);
+    return d >= start && d <= end;
+  });
+  const billCount = paid.length, amt = paid.reduce((s, o) => s + (o.total || 0), 0);
+  const itemCount = paid.reduce((s, o) => s + o.items.reduce((a, i) => a + i.qty, 0), 0);
+  return { paid, billCount, itemCount, amt };
+}
+function sales(db, q) {
+  const { start, end, label } = accRange(q);
+  const { paid, billCount, itemCount, amt } = salesRange(db, q);
+  const level = ['cuisine', 'item', 'bills'].includes(q.level) ? q.level : 'cuisine';
+  if (level === 'cuisine') {
+    const by = {};
+    paid.forEach(o => o.items.forEach(i => { const k = i.cat || 'Other'; by[k] = by[k] || { qty: 0, amt: 0 }; by[k].qty += i.qty; by[k].amt += (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty; }));
+    const rows = Object.entries(by).map(([cat, v]) => ({ cat, ...v })).sort((a, b) => b.amt - a.amt);
+    return { level, label, rows, totals: { billCount, itemCount, amt } };
+  }
+  if (level === 'item') {
+    const by = {};
+    paid.forEach(o => o.items.forEach(i => {
+      const cat = i.cat || 'Other';
+      if (q.cat && cat !== q.cat) return;
+      const k = i.menuId || i.name;
+      by[k] = by[k] || { menuId: i.menuId || null, name: i.name, cat, qty: 0, amt: 0, bills: 0 };
+      by[k].qty += i.qty; by[k].amt += (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty; by[k].bills++;
+    }));
+    const rows = Object.values(by).sort((a, b) => b.amt - a.amt);
+    const catTot = rows.reduce((s, r) => { s.qty += r.qty; s.amt += r.amt; return s; }, { qty: 0, amt: 0 });
+    return { level, label, cat: q.cat || null, rows, totals: { billCount, itemCount: catTot.qty, amt: catTot.amt } };
+  }
+  const rows = [];
+  paid.forEach(o => o.items.forEach(i => {
+    if (q.menuId ? i.menuId !== q.menuId : i.name !== q.name) return;
+    rows.push({ no: o.no, token: o.token || null, takeaway: !!o.takeaway, tableName: o.tableName || null, when: o.paidAt || o.earlyPayAt, qty: i.qty, amt: (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, total: o.total });
+  }));
+  rows.sort((a, b) => b.qty - a.qty || b.amt - a.amt);
+  const name = rows.length ? (q.name || '') : '';
+  return { level: 'bills', label, name, rows, totals: { qty: rows.reduce((s, r) => s + r.qty, 0), amt: rows.reduce((s, r) => s + r.amt, 0) } };
+}
 module.exports = { TZ, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS,
-  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu,
+  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu, account, sales,
   calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF };
