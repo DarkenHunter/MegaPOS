@@ -7,8 +7,19 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const fmt = n => '৳' + Math.round(n || 0).toLocaleString('en-IN');
 const fmtD = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
 const minsAgo = ts => Math.max(1, Math.round((Date.now() - ts) / 60000));
-const catColor = c => (ST.cats.find(x => x[0] === c) || ['', '#999'])[1];
-const expColor = c => (ST.expCats.find(x => x[0] === c) || ['', '#999'])[1];
+const catColor = c => (ST.cats.find(x => x[0] === c) || ['', '#999999'])[1];
+const expColor = c => (ST.expCats.find(x => x[0] === c) || ['', '#999999'])[1];
+/* readable text colour on top of a category colour */
+const inkOn = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#03060E' : '#FFFFFF'; };
+const CAT_COLORS = ['#FF4B24', '#FF9F1C', '#FFC53D', '#7CB342', '#12B76A', '#0E9AA7', '#06AED4', '#2E90FA', '#3538CD', '#744CFF', '#9E77ED', '#EE46BC', '#E31B54', '#B0413E', '#D97706', '#667085'];
+const catsOf = type => type === 'expense' ? ST.expCats : ST.cats;
+const catWord = (type, n) => n + (type === 'expense' ? ' expense' : ' item') + (n === 1 ? '' : 's');
+const UNC = 'Uncategorized'; // permanent fallback category; default move target when deleting a category
+const catCount = (type, name) => type === 'expense' ? (ST.expUse || {})[name] || 0 : ST.menu.filter(m => m.cat === name).length;
+const freeColor = type => { const used = catsOf(type).map(c => c[1].toUpperCase()); return CAT_COLORS.find(c => !used.includes(c)) || CAT_COLORS[0]; };
+/* a new category was typed in the popup but "Create category" wasn't pressed yet */
+const catTyped = () => { const el = $('#cat-name'); return !!el && !!el.value.trim(); };
+const ALL_FLOORS = ' all'; // floor names are stored trimmed, so this can never be a real floor
 
 async function api(p, opts = {}) {
   const isMut = opts.method && opts.method !== 'GET';
@@ -54,28 +65,35 @@ function shell(active, tabs, body, admin) {
 /* ---------- views ---------- */
 function vTables() {
   const floors = [...new Set(ST.tables.map(t => t.floor))];
-  if (!floors.includes(FLOOR)) FLOOR = floors[0];
+  if (FLOOR !== ALL_FLOORS && !floors.includes(FLOOR)) FLOOR = floors[0];
+  const all = FLOOR === ALL_FLOORS;
+  const shown = all ? ST.tables : ST.tables.filter(t => t.floor === FLOOR);
   const cnt = { free: 0, cooking: 0, ready: 0, served: 0, bill: 0 };
-  ST.tables.filter(t => t.floor === FLOOR).forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
+  shown.forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
   const legend = [['Free', cnt.free || 0, 'transparent', true], ['Cooking', cnt.cooking || 0, '#744CFF'], ['Ready', cnt.ready || 0, '#E39B00'], ['Served', cnt.served || 0, '#0E9F5D'], ['Bill asked', cnt.bill || 0, '#FF4B24']];
-  const cards = ST.tables.filter(t => t.floor === FLOOR).map(t => {
+  const card = t => {
     if (t.status === 'free') return `<button class="tc free" onclick="A.startOrder('${t.id}')">
-      <div class="top"><span class="tname">${t.name}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>
+      <div class="top"><span class="tname">${esc(t.name)}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>
       <div class="plus"><i>+</i>Tap to start order</div></button>`;
     const [lb, col] = STC[t.status];
     return `<button class="tc full" style="background:${col};border-color:${col};--tc:${col}" onclick="A.go('/t/${t.orderId}')">
-      <div class="top"><span class="tname">${t.name}</span>${chip(lb, col, true)}</div>
+      <div class="top"><span class="tname">${esc(t.name)}</span>${chip(lb, col, true)}</div>
       <div class="meta"><span>${USERS}${t.guests} guests</span><span>${CLOCK}${t.mins} min</span></div>
       <div class="lines">${t.items.map(esc).join('<br>') || '—'}${t.more ? `<br><span class="more">+ ${t.more} more item${t.more > 1 ? 's' : ''}</span>` : ''}</div>
       <div class="tot"><span class="amt"><span class="cur">৳</span>${Math.round(t.total).toLocaleString('en-IN')}</span><span class="mini" style="background:#fff;color:var(--tc)">Open ›</span></div></button>`;
-  }).join('');
+  };
+  const grid = ts => `<div class="tgrid">${ts.map(card).join('')}</div>`;
+  const body = all ? floors.map(f => {
+    const ts = ST.tables.filter(t => t.floor === f), free = ts.filter(t => t.status === 'free').length;
+    return `<section class="floorsec"><div class="floorsec-h"><h2>${esc(f)}</h2><span>${ts.length} table${ts.length === 1 ? '' : 's'} · ${free} free</span></div>${grid(ts)}</section>`;
+  }).join('') : grid(shown);
   return shell('Tables', POS_TABS, `
   <div class="head"><h1>Choose a table</h1><button class="btn" onclick="A.takeaway()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Takeaway order</button></div>
   <div class="floors">
-    <div class="fl">${floors.map(f => `<button class="pill ${f === FLOOR ? 'on' : ''}" onclick="A.floor('${f}')">${f}</button>`).join('')}</div>
+    <div class="fl">${[ALL_FLOORS, ...floors].map(f => `<button class="pill ${f === FLOOR ? 'on' : ''}" data-floor="${esc(f)}" onclick="A.floor(this.dataset.floor)">${f === ALL_FLOORS ? 'All' : esc(f)}</button>`).join('')}</div>
     <div class="legend">${legend.map(([n, v, c, dash]) => `<span style="display:inline-flex;gap:5px;align-items:center"><b style="background:${c};${dash ? 'border:1.5px dashed #a3a3ab;width:8px;height:8px' : ''}"></b>${n} ${v}</span>`).join('')}</div>
   </div>
-  <div class="tgrid">${cards}</div>`);
+  ${body}`);
 }
 
 function vOrder() {
@@ -89,7 +107,12 @@ function vOrder() {
   const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0);
   const parcel = o.parcel || 0, disc0 = o.disc || 0;
   const vat = Math.round((sub + parcel - disc0) * ST.settings.vatRate / 100);
-  const cats = ['All', ...ST.cats.map(c => c[0])];
+  if (CAT !== 'All' && !ST.cats.some(c => c[0] === CAT)) { CAT = 'All'; SUB = 'All'; } // its category was deleted
+  const catPill = c => {
+    const on = c === CAT ? 'on' : '', col = c === 'All' ? null : catColor(c);
+    const look = on && col ? ` style="background:${col};border-color:${col};color:${inkOn(col)}"` : '';
+    return `<button class="pill ${on}"${look} data-cat="${esc(c)}" onclick="A.cat(this.dataset.cat)">${col && !on ? `<b class="cdot" style="background:${col}"></b>` : ''}${esc(c)}</button>`;
+  };
   const q = (MQ || '').trim().toLowerCase();
   const catItems = ST.menu.filter(m => m.available !== false && (CAT === 'All' || m.cat === CAT));
   const subs = q ? [] : (CAT === 'All' ? [] : [...new Set(catItems.map(m => m.sub || 'Other'))]);
@@ -108,12 +131,12 @@ function vOrder() {
     <button class="btn light" onclick="A.tkSave('${o.id}')">Save</button></div>` : ''}
   <div class="ogrid">
     <div data-sc>
-      <div class="cats">${cats.map(c => `<button class="pill ${c === CAT ? 'on' : ''}" onclick="A.cat('${c}')">${c}</button>`).join('')}</div>
+      <div class="cats">${['All', ...ST.cats.map(c => c[0])].map(catPill).join('')}</div>
       <div class="msearch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="m-q" placeholder="Search the menu — name, Bangla name or subcategory" value="${esc(MQ)}" oninput="A.mSearch(this.value)">${MQ ? `<button class="clear" onclick="A.mSearch('')">✕</button>` : ''}</div>
       ${subs.length ? `<div class="subcats"><button class="pill ${SUB === 'All' ? 'on' : ''}" onclick="A.sub('All')">All ${esc(CAT)}</button>
       ${subs.map(sc => `<button class="pill ${SUB === sc ? 'on' : ''}" onclick="A.sub('${esc(sc)}')">${esc(sc)}</button>`).join('')}</div>` : ''}
-      <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" onclick="A.addItem('${o.id}','${m.id}')">
-        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Cafe</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
+      <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" style="--cc:${catColor(m.cat)}" onclick="A.addItem('${o.id}','${m.id}')">
+        <div class="tag"><b style="background:${catColor(m.cat)}"></b>${esc(m.cat)}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Cafe</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
     </div>
@@ -310,10 +333,11 @@ function vDash() {
   top3.forEach(([c, v], idx) => { const yv = (yEnts.find(x => x[0] === c) || [0, 0])[1]; if (yv > 0) { const d = Math.round((v - yv) / yv * 100); if (d > 0 && (!bub || d > bub.d)) bub = { d, idx }; } });
   const heights = [76, 59, 50];
   const mk = s.month.key, mkLbl = new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', timeZone: 'Asia/Dhaka' });
-  const b = s.month.buckets, bt = s.month.expTotal || 1;
-  const shares = [b.food / bt, b.salary / bt, b.rest / bt];
+  const spend = Object.entries(s.month.byCat || {}).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).map(([c, v]) => [c, v, expColor(c)]);
+  const segs = spend.length > 3 ? [...spend.slice(0, 2), ['Everything else', spend.slice(2).reduce((t, x) => t + x[1], 0), '#C3C6CF']] : spend;
+  const bt = segs.reduce((t, x) => t + x[1], 0) || 1;
   const arc = (a1, a2, col) => { const cx = 151, cy = 128, r = 92, P = (a) => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)]; const [x1, y1] = P(a1), [x2, y2] = P(a2); return `<path d="M${x1.toFixed(1)} ${y1.toFixed(1)} A${r} ${r} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}" fill="none" stroke="${col}" stroke-width="13" stroke-linecap="round"/>`; };
-  let a = -220, gap = 9; const arcsSvg = shares.map((sh, i) => { const a2 = a + sh * (260 - gap * 2); const sgm = arc(a, a2, ['#FF4B24', '#FFC53D', '#744CFF'][i]); a = a2 + gap; return sgm; }).join('');
+  let a = -220, gap = 9; const arcsSvg = segs.length ? segs.map(([, v, col]) => { const a2 = a + v / bt * (260 - gap * (segs.length - 1)); const sgm = arc(a, a2, col); a = a2 + gap; return sgm; }).join('') : arc(-220, 40, '#ECEEF2');
   const pts = s.sales30.map((d, i) => [i / 29 * 288 + 8, 70 - (d.total - Math.min(...s.sales30.map(x => x.total))) / ((Math.max(...s.sales30.map(x => x.total)) - Math.min(...s.sales30.map(x => x.total))) || 1) * 62]);
   const smooth = p => { let d = `M${p[0][0].toFixed(1)} ${p[0][1].toFixed(1)}`; for (let i = 0; i < p.length - 1; i++) { const p0 = p[Math.max(0, i - 1)], p1 = p[i], p2 = p[i + 1], p3 = p[Math.min(p.length - 1, i + 2)]; d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)} ${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)} ${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`; } return d; };
   const last = pts[pts.length - 1];
@@ -352,17 +376,17 @@ function vDash() {
       <div class="ch"><span>Sales by cuisine</span><button class="mini mini-b" onclick="A.go('/admin/sales')">View details ›</button></div>
       <div class="inner">
         <div style="display:flex;align-items:center;gap:9px"><div class="big"><span class="cur">৳</span>${Math.round(s.collected / 1000)}k</div><div class="muted" style="font-size:10px;line-height:13px">Sales<br>today</div></div>
-        <div class="cols">${top3.map(([c, v], i) => `<div class="col">৳${Math.round(v).toLocaleString('en-IN')}<small>${c}</small>
+        <div class="cols">${top3.map(([c, v], i) => `<div class="col">৳${Math.round(v).toLocaleString('en-IN')}<small>${esc(c)}</small>
           <div class="b" style="height:${heights[i]}px;background:${i === 0 ? '#080808' : i === 1 ? 'var(--purple)' : 'repeating-linear-gradient(135deg,#fff 0 4px,#ECEEF2 4px 6px)'}"></div>
           ${bub && bub.idx === i ? `<span style="position:absolute;left:50%;bottom:${heights[i] - 12}px;transform:translateX(-50%);width:30px;height:30px;border-radius:50%;background:var(--purple);border:2px solid #fff;color:#fff;font-size:8.5px;display:grid;place-items:center">+${bub.d}%</span>` : ''}</div>`).join('')}</div>
       </div>
-      <div class="muted" style="font-size:9.5px;margin-top:7px;text-align:center">${ents.slice(3).map(([c, v]) => `${c} ৳${Math.round(v).toLocaleString('en-IN')}`).join(' · ') || '—'}</div>
+      <div class="muted" style="font-size:9.5px;margin-top:7px;text-align:center">${ents.slice(3).map(([c, v]) => `${esc(c)} ৳${Math.round(v).toLocaleString('en-IN')}`).join(' · ') || '—'}</div>
     </div>
     <div class="card gwrap">
       <svg viewBox="0 0 302 262" style="position:absolute;inset:0;width:100%;height:100%">${arcsSvg}
         <text x="151" y="123" text-anchor="middle" font-size="28" font-weight="350" letter-spacing="-1" fill="#03060E" font-family="inherit"><tspan fill="#A9ACB4">৳</tspan>${s.month.expTotal.toLocaleString('en-IN')}</text>
         <text x="151" y="147" text-anchor="middle" font-size="11" fill="#8A8D96">Spent in ${mkLbl}</text></svg>
-      <div class="glegend"><span><b style="background:#FF4B24"></b>Food stock</span><span><b style="background:#FFC53D"></b>Salary</span><span><b style="background:#744CFF"></b>Rent &amp; bills</span></div>
+      <div class="glegend">${segs.map(([c, , col]) => `<span><b style="background:${col}"></b><i>${esc(c)}</i></span>`).join('') || '<span class="muted">No expenses yet this month</span>'}</div>
     </div>
     <div class="card" style="position:relative;padding-bottom:0;height:250px">
       <div class="ch"><span>Sales today</span><span class="muted" style="font-size:10.5px;font-weight:400">Past 30 days</span></div>
@@ -511,14 +535,14 @@ function vExpenses() {
   EXP.rows.forEach(e => byDay[e.date] = (byDay[e.date] || 0) + e.amount);
   const biggest = Object.entries(byDay).sort((a, b) => b[1] - a[1])[0] || [null, 0];
   const recurring = EXP.rows.filter(e => e.recurring).length;
-  const rows = elist.map(e => `<tr><td><span class="fin-cell-main">${esc(fmtD(e.date))}</span><span class="fin-cell-sub">${esc(e.date)}</span></td><td><span class="fin-badge"><span class="dot" style="background:${expColor(e.cat)}"></span>${esc(e.cat)}</span></td><td><span class="fin-cell-main" style="white-space:normal">${esc(e.details || '—')}</span>${e.sub ? `<span class="fin-cell-sub">${esc(e.sub)}</span>` : ''}${e.receipt ? '<span class="fin-cell-sub">Receipt attached</span>' : ''}${e.recurring ? '<span class="fin-cell-sub">↻ Recurring</span>' : ''}</td><td>${esc(e.paidBy || '—')}</td><td class="num strong">${fmtMoney(e.amount)}</td><td class="num"><button type="button" class="fin-icon-btn" title="Delete expense" aria-label="Delete expense ${esc(e.details || '')}" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
+  const rows = elist.map(e => `<tr><td><span class="fin-cell-main">${esc(fmtD(e.date))}</span><span class="fin-cell-sub">${esc(e.date)}</span></td><td><span class="fin-badge" style="background:${expColor(e.cat)}1F"><span class="dot" style="background:${expColor(e.cat)}"></span>${esc(e.cat)}</span></td><td><span class="fin-cell-main" style="white-space:normal">${esc(e.details || '—')}</span>${e.sub ? `<span class="fin-cell-sub">${esc(e.sub)}</span>` : ''}${e.receipt ? '<span class="fin-cell-sub">Receipt attached</span>' : ''}${e.recurring ? '<span class="fin-cell-sub">↻ Recurring</span>' : ''}</td><td>${esc(e.paidBy || '—')}</td><td class="num strong">${fmtMoney(e.amount)}</td><td class="num"><button type="button" class="fin-icon-btn" title="Delete expense" aria-label="Delete expense ${esc(e.details || '')}" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
   const categories = bars.length ? `<div class="fin-category-list">${bars.map(([cat, amount]) => {
     const share = EXP.total ? amount / EXP.total * 100 : 0;
     return `<div class="fin-category-row"><div class="fin-category-name"><span class="dot" style="background:${expColor(cat)}"></span>${esc(cat)}</div><div class="fin-category-value">${fmtMoney(amount)}</div><div class="fin-category-track"><span style="width:${share}%;background:${expColor(cat)}"></span></div><div class="fin-category-share">${Math.round(share)}% of spending</div></div>`;
   }).join('')}</div>` : '<div class="fin-empty">No category spending in this period.</div>';
   const upcoming = (EXP.comingUp || []).length ? `<div class="fin-upcoming">${EXP.comingUp.map(r => `<div class="fin-upcoming-row"><div><div class="fin-upcoming-label">${esc(r.label)}</div><div class="fin-upcoming-date">Due ${esc(fmtD(r.due))}</div></div><div class="fin-upcoming-amount">${fmtMoney(r.amount)}</div></div>`).join('')}</div>` : '<div class="fin-empty">No recurring expenses are configured.</div>';
   return shell('Expenses', ADMIN_TABS, `<div class="fin-page">
-    ${finHead('Expenses', 'Spending, category trends and upcoming recurring costs', '<button type="button" class="fin-btn primary" onclick="A.expModal()">＋ Add expense</button>')}
+    ${finHead('Expenses', 'Spending, category trends and upcoming recurring costs', '<button type="button" class="fin-btn" onclick="A.catSettings(\'expense\')">Categories</button><button type="button" class="fin-btn primary" onclick="A.expModal()">＋ Add expense</button>')}
     <div class="fin-toolbar">${finRanges(EXPR.range, 'expRange')}${period}</div>
     <div class="fin-metrics">${finMetric('Total spent', fmtMoney(EXP.total), rangeLabel, 'negative')}${finMetric('Daily average', fmtMoney(EXP.total / dayCount), `Across ${dayCount} active day${dayCount === 1 ? '' : 's'}`)}${finMetric('Largest day', fmtMoney(biggest[1]), biggest[0] ? fmtD(biggest[0]) : 'No expenses', 'warning')}${finMetric('Entries', EXP.rows.length.toLocaleString('en-IN'), `${elist.length} shown · ${recurring} recurring`)}</div>
     <div class="fin-grid equal"><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Spending by category</div><div class="fin-card-subtitle">${esc(rangeLabel)}</div></div><span class="fin-badge">${bars.length} categories</span></div>${categories}</section><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Coming up</div><div class="fin-card-subtitle">Recurring costs to plan for</div></div><span class="fin-badge purple">${(EXP.comingUp || []).length}</span></div>${upcoming}</section></div>
@@ -533,13 +557,13 @@ function vMenuAdmin() {
   const q = (ADMQ || '').trim().toLowerCase();
   const list = q ? ST.menu.filter(m => (m.name + ' ' + (m.bn || '') + ' ' + m.cat + ' ' + (m.sub || '')).toLowerCase().includes(q)) : ST.menu;
   const rows = list.map(m => `<div class="mrow">
-    <span class="cp" style="min-width:104px"><b style="background:${catColor(m.cat)}"></b>${m.cat}${m.sub ? ' › ' + esc(m.sub) : ''}</span>
+    <span class="cp" style="min-width:104px;background:${catColor(m.cat)}1F"><b style="background:${catColor(m.cat)}"></b>${esc(m.cat)}${m.sub ? ' › ' + esc(m.sub) : ''}</span>
     <span class="mn">${esc(m.name)}</span><span class="mb">${esc(m.bn)}</span>
     <span style="min-width:70px;text-align:right"><span class="cur">৳</span>${m.price}</span>
     <button class="sw ${m.available !== false ? 'on' : ''}" title="Available" onclick="A.toggleItem('${m.id}',${m.available !== false ? 'false' : 'true'})"><i></i></button>
     <button class="mini" onclick="A.itemModal('${m.id}')">Edit</button></div>`).join('');
   return shell('Menu', ADMIN_TABS, `
-  <div class="head"><h1>Menu</h1><button class="btn" onclick="A.itemModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></div>
+  <div class="head"><h1>Menu</h1><span class="headacts"><button class="btn light" onclick="A.catSettings('menu')">Categories</button><button class="btn" onclick="A.itemModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></span></div>
   <div class="msearch" style="margin-top:12px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="adm-q" placeholder="Search the menu — name, Bangla name, category or subcategory" value="${esc(ADMQ)}" oninput="A.menuSearch(this.value)">${ADMQ ? `<button class="clear" onclick="A.menuSearch('')">✕</button>` : ''}</div>
   <div class="card" style="margin-top:14px;padding:6px 12px">${rows || '<div class="empty" style="padding:14px">No menu items match.</div>'}</div>
   <p class="muted" style="font-size:11px;margin-top:10px">Toggle availability when a dish runs out — waiters can't order it and the kitchen doesn't see it.</p>`, true);
@@ -548,7 +572,7 @@ function vMenuAdmin() {
 function vSettings() {
   return shell('Settings', ADMIN_TABS, `
   <div class="head"><h1>Settings</h1></div>
-  <div class="dgrid" style="grid-template-columns:1fr 1fr">
+  <div class="dgrid setgrid">
     <div class="card" style="padding:16px">
       <div class="ch">Restaurant</div>
       <div class="field" style="margin-top:14px"><label>Restaurant name</label><input id="s-name" value="${esc(ST.settings.name)}"></div>
@@ -624,6 +648,8 @@ function vSettings() {
           <button type="button" class="${ST.settings.kotStyle === '2' ? 'on' : ''}" onclick="A.kotStyleSet('2')">Style 2</button>
         </div></div>
     </div>
+    ${vCatsAdmin('menu')}
+    ${vCatsAdmin('expense')}
     <div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
       <div class="muted" style="font-size:11px;line-height:16px;margin-top:10px">Add or rename floors, add or remove tables, change seats. Every floor needs at least one table. Tables with an open order can't be removed.</div>
@@ -632,6 +658,43 @@ function vSettings() {
     </div>
   </div>`, true);
 }
+
+function vCatsAdmin(type) {
+  const list = catsOf(type), exp = type === 'expense';
+  return `<div class="card" id="s-cats-${type}" style="padding:16px">
+      <div class="ch">${exp ? 'Expense categories' : 'Menu categories'}<span class="fcount">${list.length}</span></div>
+      <div class="muted" style="font-size:11px;line-height:16px;margin-top:10px">${exp ? 'Used when adding expenses and in spending reports.' : 'Shown as filters when taking orders and on the Menu page.'} Tap a color to change it. Before deleting, you will see everything filed under the category.</div>
+      <div class="catlist">${list.map(([c, col]) => `<div class="catrow" data-type="${type}" data-name="${esc(c)}">
+        <button class="catcol" style="background:${col}" title="Change color" aria-label="Change color of ${esc(c)}" onclick="A.catColor(this)"></button>
+        <span class="catname">${esc(c)}${c === UNC ? ' <span class="muted" style="font-weight:400">(default)</span>' : ''}</span><span class="fcount">${catWord(type, catCount(type, c))}</span>
+        <button class="fdel" ${list.length < 2 || c === UNC ? 'disabled title="' + (c === UNC ? 'Fallback category — cannot be deleted' : 'Keep at least one category') + '"' : ''} aria-label="Delete ${esc(c)}" onclick="A.catDelete(this)">Delete</button></div>`).join('')}</div>
+      <button class="btn light" style="margin-top:12px" onclick="A.catAdd('${type}')">＋ Add category</button>
+    </div>`;
+}
+
+/* ---------- category picker + create form (Add menu item / Add expense / Settings) ---------- */
+function swatches(type, sel) {
+  const used = {}; catsOf(type).forEach(([c, col]) => { const k = col.toUpperCase(); used[k] = used[k] || c; });
+  sel = sel.toUpperCase();
+  const custom = !CAT_COLORS.includes(sel);
+  return `<div class="swatches" id="cat-colors" data-color="${sel}">${CAT_COLORS.map(c => `<button type="button" class="swatch ${c === sel ? 'on' : ''}" data-c="${c}" style="background:${c}" title="${used[c] ? 'Used by ' + esc(used[c]) : c}" aria-label="Color ${c}" onclick="A.catSwatch(this.dataset.c)"></button>`).join('')}
+    <label class="swatch custom ${custom ? 'on' : ''}" title="Any other color"${custom ? ` style="background:${sel}"` : ''}><input type="color" id="cat-custom" value="${sel.toLowerCase()}" aria-label="Custom color" oninput="A.catSwatch(this.value)"></label></div>`;
+}
+const catForm = type => `<div class="field"><label for="cat-name">Category name</label><input id="cat-name" maxlength="30" autocomplete="off" placeholder="${type === 'expense' ? 'e.g. Marketing' : 'e.g. Soup'}" onkeydown="if(event.key==='Enter'){event.preventDefault();A.catEnter('${type}')}"></div>
+    <div class="field" style="margin-bottom:0"><label>Color</label>${swatches(type, freeColor(type))}</div>`;
+function catOptions(type, sel) {
+  let names = catsOf(type).map(c => c[0]);
+  if (sel && !names.includes(sel)) names.unshift(sel); // old item whose category is no longer listed
+  else if (names.includes(UNC)) names = [UNC, ...names.filter(c => c !== UNC)]; // default category first
+  return names.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+}
+function catField(type, sel) {
+  const id = type === 'expense' ? 'e-cat' : 'm-cat', cur = sel || UNC; // Uncategorized is the default category
+  return `<div class="field"><label for="${id}">Category</label>
+      <div class="catsel"><b class="cdot" id="cat-dot" style="background:${type === 'expense' ? expColor(cur) : catColor(cur)}"></b><select id="${id}" onchange="A.catDot('${type}')">${catOptions(type, cur)}</select><button type="button" class="btn light" id="cat-new-btn" onclick="A.catPanel('${type}', true)">＋ New category</button></div></div>
+    <div id="cat-new"></div>`;
+}
+let CATDEL = null; // pending delete: { type, name, use, mode, to }
 
 function vFloorsAdmin() {
   const floors = [...new Set(ST.tables.map(t => t.floor))];
@@ -785,12 +848,45 @@ A_modals = {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
     modal(`<h3>Add expense</h3>
     <div class="field"><label>Date</label><input id="e-date" type="date" value="${today}"></div>
-    <div class="field"><label>Category</label><select id="e-cat">${ST.expCats.map(([c]) => `<option>${c}</option>`).join('')}</select></div>
+    ${catField('expense')}
     <div class="field"><label>Details</label><input id="e-det" placeholder="e.g. Gas cylinder refill"></div>
     <div class="field"><label>Place / note (optional)</label><input id="e-sub" placeholder="e.g. Reazuddin Bazar"></div>
     <div class="field"><label>Paid by</label><select id="e-pay"><option>Cash</option><option>Bank</option><option>bKash</option><option>Nagad</option><option>Card</option></select></div>
     <div class="field"><label>Amount (৳)</label><input id="e-amt" type="number" min="1" placeholder="0"></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveExpense()">Save expense</button></div>`);
+  },
+  catAdd(type) {
+    modal(`<h3>New ${type === 'expense' ? 'expense' : 'menu'} category</h3>${catForm(type)}
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" id="cat-save" onclick="A.catAddSave('${type}')">Create category</button></div>`);
+    $('#cat-name').focus();
+  },
+  catColor(type, name) {
+    const cur = (catsOf(type).find(c => c[0] === name) || [])[1]; if (!cur) return;
+    modal(`<h3>Color · ${esc(name)}</h3><div class="field" style="margin-bottom:0">${swatches(type, cur)}</div>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" data-type="${type}" data-name="${esc(name)}" onclick="A.catColorSave(this)">Save color</button></div>`);
+  },
+  /* step 1 — the warning: everything in the category + what should happen to it */
+  catWarn() {
+    const d = CATDEL, u = d.use, exp = d.type === 'expense', them = u.count === 1 ? 'it' : 'them';
+    const others = catsOf(d.type).map(c => c[0]).filter(c => c !== d.name);
+    const opts = [UNC, ...others.filter(c => c !== UNC)]; // Uncategorized first — and the default
+    if (!opts.includes(d.to)) d.to = UNC;
+    modal(`<h3>Delete category · ${esc(d.name)}</h3>
+    <div class="catwarn"><b>⚠ ${catWord(d.type, u.count)} ${u.count === 1 ? 'uses' : 'use'} this category</b>${exp ? `<span>Total ${fmtMoney(u.total)}</span>` : ''}</div>
+    <div class="catuse">${u.rows.map(r => `<div><span>${esc(r.name)}${exp ? `<small>${esc(fmtD(r.date))} ${esc(r.date.slice(0, 4))}</small>` : r.sub ? `<small>${esc(r.sub)}</small>` : ''}</span><span>${fmtMoney(r.amount)}</span></div>`).join('')}</div>
+    <div class="catq">What should happen to ${them}?</div>
+    <label class="catopt"><input type="radio" name="cd-mode" value="move" ${d.mode === 'move' ? 'checked' : ''} onchange="A.catDelMode()"><span><b>Move ${them} to another category</b><small>Uncategorized is preselected — they stay, just without a category.</small><select id="cd-to" aria-label="Move to" onchange="A.catDelMode('move')">${opts.map(c => `<option ${c === d.to ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></span></label>
+    <label class="catopt danger"><input type="radio" name="cd-mode" value="delete" ${d.mode === 'delete' ? 'checked' : ''} onchange="A.catDelMode()"><span><b>Delete ${them} too</b><small>${exp ? 'Removed from expense reports. Your account balance will change.' : 'Removed from the menu. Past bills keep their records.'}</small></span></label>
+    <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" id="cd-next" onclick="A.catConfirm()">Continue</button></div>`);
+  },
+  /* step 2 — the actual confirmation */
+  catConfirm() {
+    const d = CATDEL, n = d.use.count, what = `<b>${catWord(d.type, n)}</b>`;
+    const text = !n ? 'Nothing is using this category.'
+      : d.mode === 'move' ? `${what} will move to <b>${esc(d.to)}</b>. Nothing else is removed.`
+      : `${what}${d.type === 'expense' ? ` worth <b>${fmtMoney(d.use.total)}</b>` : ''} will be permanently deleted with it. This can't be undone.`;
+    modal(`<h3>Are you sure you want to delete “${esc(d.name)}”?</h3><p class="catsure">${text}</p>
+    <div class="macts">${n ? '<button class="btn light" onclick="A_modals.catWarn()">Back</button>' : '<button class="btn light" onclick="A.close()">Cancel</button>'}<button class="btn danger" id="cd-yes" onclick="A.catDeleteYes()">${n && d.mode === 'delete' ? `Yes, delete category and ${catWord(d.type, n)}` : 'Yes, delete category'}</button></div>`);
   },
   item(editId) {
     const m = editId ? ST.menu.find(x => x.id === editId) : null;
@@ -798,7 +894,7 @@ A_modals = {
     COMPS = ['kitchen', 'barista'].map(st => ({ raw: ((m && m.components) || []).filter(c => (c.station || 'kitchen') === st).map(c => c.name).join('\n'), station: st })).filter(r => r.raw);
     const allSubs = [...new Set(ST.menu.map(x => x.sub).filter(Boolean))];
     modal(`<h3>${m ? 'Edit' : 'Add'} menu item</h3>
-    <div class="field"><label>Category</label><select id="m-cat">${ST.cats.map(([c]) => `<option ${m && m.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    ${catField('menu', m && m.cat)}
     <div class="field"><label>Subcategory (optional) — e.g. Biryani, Grill, Curry</label>
       <input id="m-sub" list="sub-list" value="${m ? esc(m.sub || '') : ''}" placeholder="e.g. Biryani">
       <datalist id="sub-list">${allSubs.map(sc => `<option value="${esc(sc)}">`).join('')}</datalist></div>
@@ -1384,11 +1480,79 @@ const A = {
     } catch (e) { toast('⚠ ' + e.message); }
   },
   parcelFill(v) { const el = document.getElementById('pf-flat'); if (el) el.value = v; },
+  /* categories */
+  catSettings(type) { SCROLL_TO = '#s-cats-' + type; A.go('/admin/settings'); },
+  catDot(type) { const v = $(type === 'expense' ? '#e-cat' : '#m-cat').value; $('#cat-dot').style.background = type === 'expense' ? expColor(v) : catColor(v); },
+  catPanel(type, open) {
+    $('#cat-new').innerHTML = open ? `<div class="catnew">${catForm(type)}<div class="macts"><button type="button" class="btn light" onclick="A.catPanel('${type}', false)">Cancel</button><button type="button" class="btn" id="cat-save" onclick="A.catCreate('${type}')">Create category</button></div></div>` : '';
+    $('#cat-new-btn').hidden = open;
+    if (open) $('#cat-name').focus();
+  },
+  catSwatch(c) {
+    c = c.toUpperCase();
+    const box = $('#cat-colors'), known = CAT_COLORS.includes(c), cu = box.querySelector('.custom');
+    box.dataset.color = c;
+    box.querySelectorAll('.swatch').forEach(s => s.classList.toggle('on', s.dataset.c === c));
+    cu.classList.toggle('on', !known); cu.style.background = known ? '' : c;
+  },
+  catEnter(type) { if ($('#cat-new')) A.catCreate(type); else A.catAddSave(type); },
+  /* saves the open create form; returns the new name, or null after telling the user why not */
+  async _catSave(type) {
+    const name = $('#cat-name').value.trim(), btn = $('#cat-save');
+    if (!name) { toast('⚠ Type a category name'); $('#cat-name').focus(); return null; }
+    if (btn.disabled) return null;
+    btn.disabled = true;
+    try { const r = await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'create', type, name, color: $('#cat-colors').dataset.color }) }); await refresh(); return r.name; }
+    catch (e) { toast('⚠ ' + e.message); return null; }
+    finally { btn.disabled = false; }
+  },
+  /* inside Add item / Add expense: create it, select it, keep the rest of the form */
+  async catCreate(type) {
+    const name = await A._catSave(type); if (!name) return null;
+    const el = $(type === 'expense' ? '#e-cat' : '#m-cat');
+    if (el) { el.innerHTML = catOptions(type, name); A.catDot(type); A.catPanel(type, false); }
+    toast(`Category “${name}” created ✓`);
+    return name;
+  },
+  catAdd(type) { A_modals.catAdd(type); },
+  async catAddSave(type) { const name = await A._catSave(type); if (name) { closeModalFn(); render(); toast(`Category “${name}” created ✓`); } },
+  catColor(el) { const r = el.closest('.catrow').dataset; A_modals.catColor(r.type, r.name); },
+  async catColorSave(btn) {
+    const { type, name } = btn.dataset;
+    try { await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'color', type, name, color: $('#cat-colors').dataset.color }) }); closeModalFn(); await refresh(); toast('Color saved ✓'); }
+    catch (e) { toast('⚠ ' + e.message); }
+  },
+  catDelete(el) { const r = el.closest('.catrow').dataset; return A.catReview({ type: r.type, name: r.name, mode: 'move', to: UNC }); },
+  async catReview(d) {
+    try {
+      const use = await api('/api/categories?' + new URLSearchParams({ type: d.type, name: d.name }));
+      CATDEL = { ...d, use };
+      if (use.count) A_modals.catWarn(); else A_modals.catConfirm();
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  catDelMode(force) {
+    if (force) $(`input[name="cd-mode"][value="${force}"]`).checked = true;
+    CATDEL.mode = $('input[name="cd-mode"]:checked').value; CATDEL.to = $('#cd-to').value;
+  },
+  catConfirm() { A.catDelMode(); A_modals.catConfirm(); },
+  async catDeleteYes() {
+    const d = CATDEL, btn = $('#cd-yes'); if (!d || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'delete', type: d.type, name: d.name, count: d.use.count, mode: d.mode, to: d.to }) });
+      CATDEL = null; closeModalFn(); await refresh();
+      toast(`“${d.name}” deleted` + (r.moved ? ` · ${catWord(d.type, r.moved)} moved to ${d.to}` : r.deleted ? ` · ${catWord(d.type, r.deleted)} deleted` : ''));
+    } catch (e) {
+      closeModalFn(); await refresh(true); toast('⚠ ' + e.message);
+      if (/review again/.test(e.message)) A.catReview(d); // the list changed meanwhile — show the new one
+    }
+  },
   /* expenses */
   expModal() { A_modals.exp(); },
   async saveExpense() {
     const body = { date: $('#e-date').value, cat: $('#e-cat').value, details: $('#e-det').value.trim(), sub: $('#e-sub').value.trim(), paidBy: $('#e-pay').value, amount: +$('#e-amt').value };
     if (!body.date || !body.details || !(body.amount > 0)) return toast('⚠ Date, details and a positive amount are required');
+    if (catTyped()) { body.cat = await A.catCreate('expense'); if (!body.cat) return; }
     try {
       await api('/api/expenses', { method: 'POST', body: JSON.stringify(body) });
       closeModalFn();
@@ -1476,9 +1640,12 @@ const A = {
     const parseComps = () => { compSync(); return COMPS.flatMap(r => (r.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const mm = l.match(/^(.*?)\s*\|\s*(\d{1,2})\s*$/); return { name: (mm ? mm[1] : l).trim().slice(0, 40), qty: mm ? Math.max(1, +mm[2]) : 1, station: r.station === 'barista' ? 'barista' : 'kitchen' }; }).filter(c => c.name)); };
     const body = { cat: $('#m-cat').value, sub: $('#m-sub').value, name: $('#m-name').value, bn: $('#m-bn').value, price: +$('#m-price').value, desc: $('#m-desc').value, parcelFee: +$('#m-pf').value || 0, station: $('#m-station') ? $('#m-station').value : 'kitchen', components: parseComps(), opts: parseOpts() };
     if (!body.name || !body.price) return toast('⚠ Name and price required');
-    if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
-    else await api('/api/menu', { method: 'POST', body: JSON.stringify(body) });
-    closeModalFn(); await refresh(); toast('Menu saved');
+    if (catTyped()) { body.cat = await A.catCreate('menu'); if (!body.cat) return; }
+    try {
+      if (id) await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      else await api('/api/menu', { method: 'POST', body: JSON.stringify(body) });
+      closeModalFn(); await refresh(); toast('Menu saved');
+    } catch (e) { toast('⚠ ' + e.message); }
   },
   async toggleItem(id, av) { await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify({ available: av }) }); await refresh(); },
   async delItem(id) { confirmModal('Delete this item from the menu? Past bills keep their records.', async () => { await api(`/api/menu/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Item deleted'); }, 'Delete'); },
@@ -1647,6 +1814,7 @@ async function reloadFinance(name) {
 }
 async function loadSummary() { SUM = await api('/api/summary'); }
 
+let SCROLL_TO = null; // element to bring into view after the next page change
 async function route() {
   const h = (location.hash || '#/tables').slice(2);
   const seg = h.split('/').filter(Boolean);
@@ -1660,6 +1828,8 @@ async function route() {
   }
   else if (!['tables', 'takeaway', 'orders', 'kitchen', 'barista', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
   render();
+  const to = SCROLL_TO && $(SCROLL_TO); SCROLL_TO = null;
+  if (to) to.scrollIntoView({ block: 'center' });
 }
 window.addEventListener('hashchange', route);
 

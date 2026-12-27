@@ -18,6 +18,10 @@ const CATS = [['Bangla', '#FF4B24'], ['Indian', '#FF9F1C'], ['Chinese', '#744CFF
 ['Turkish', '#0E9AA7'], ['Arabian', '#B0413E'], ['Bread', '#D97706'], ['Salad', '#7CB342']];
 const EXP_CATS = [['Food stock', '#FF4B24'], ['Salary', '#FFC53D'], ['Rent', '#744CFF'], ['Electricity', '#2E90FA'],
 ['Gas', '#FF9F1C'], ['Operations', '#12B76A'], ['Other', '#A9ACB4']];
+/* permanent fallback category: the default home when a category is deleted,
+   and the one category that can never be deleted itself */
+const UNCATEGORIZED = 'Uncategorized';
+const UNC_COLOR = '#999999';
 const SIDE2 = [{ g: 'Side', c: [{ l: 'Turkish Rice (Basmati)', d: 0 }, { l: 'Naan', d: 0 }] }];
 const SIDE3 = [{ g: 'Side', c: [{ l: 'Turkish Rice (Basmati)', d: 0 }, { l: 'Naan', d: 0 }, { l: '50/50 Rice & Naan', d: 0 }] }];
 const MENU_T = [
@@ -240,7 +244,7 @@ function seed() {
   slDefaults(slSeed, null);
   settings.seq = billNo; // continue real bill numbers after the seeded history
 
-  return { menuVer: 4, settings, cats: CATS, expCats: EXP_CATS, menu, tables, orders, expenses: exp,
+  return { menuVer: 4, settings, cats: [...CATS.map(c => [...c]), [UNCATEGORIZED, UNC_COLOR]], expCats: [...EXP_CATS.map(c => [...c]), [UNCATEGORIZED, UNC_COLOR]], menu, tables, orders, expenses: exp,
     slEmployees: slSeed.slEmployees, slPresets: slSeed.slPresets, slRules: slSeed.slRules, slShifts: slSeed.slShifts,
     slAttendance: slSeed.slAttendance, slLeave: slSeed.slLeave, slPayroll: slSeed.slPayroll, slAdjustments: slSeed.slAdjustments, slAudit: slSeed.slAudit,
     recurring: [{ label: 'Rent', dom: 5, amount: 180000 }, { label: 'Salary', dom: 10, amount: 420000 }, { label: 'PDB bill', dom: 20, amount: 68400 }] };
@@ -269,8 +273,8 @@ function summary(db, day) {
   const byCat = {};
   db.expCats.forEach(([c]) => byCat[c] = 0);
   exp.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-  const buckets = { food: byCat['Food stock'] || 0, salary: byCat['Salary'] || 0,
-    rest: (byCat['Rent'] || 0) + (byCat['Electricity'] || 0) + (byCat['Gas'] || 0) + (byCat['Operations'] || 0) + (byCat['Other'] || 0) };
+  const food = byCat['Food stock'] || 0, salary = byCat['Salary'] || 0;
+  const buckets = { food, salary, rest: expTotal - food - salary }; // custom categories count as "rest"
   const monthPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt).startsWith(mk));
   const salesNet = monthPaid.reduce((s, o) => s + o.sub, 0);
   const tkOrders = paid.filter(o => o.takeaway), dineOrders = paid.filter(o => !o.takeaway);
@@ -310,7 +314,8 @@ function state(db) {
     return { ...e, paidUsed, sickUsed,
       attToday: todayLog ? { status: todayLog.status, clockIn: todayLog.clockIn, clockOut: todayLog.clockOut } : null };
   });
-  return { settings: db.settings, cats: db.cats, expCats: db.expCats, menu: db.menu, tables,
+  const expUse = {}; db.expenses.forEach(e => expUse[e.cat] = (expUse[e.cat] || 0) + 1);
+  return { settings: db.settings, cats: db.cats, expCats: db.expCats, expUse, menu: db.menu, tables,
     orders: act.map(o => ({ ...o })), todayPaid, todayTotal: todayAll.reduce((s, o) => s + o.total, 0), todayBills: todayAll.length, staffList,
     sl: { employees, presets: db.slPresets, rules: db.slRules, leave, audit: (db.slAudit || []).slice(0, 20) } };
 }
@@ -473,9 +478,11 @@ function migrateKotBatchNumbers(db) {
     o.sendSeq = Math.max(+o.sendSeq || 0, batches.length, ...numbers.values());
   });
 }
+const ensureUnc = db => { [db.cats, db.expCats].forEach(l => { if (Array.isArray(l) && !l.some(c => String(c[0]).toLowerCase() === 'uncategorized')) l.push([UNCATEGORIZED, UNC_COLOR]); }); };
 function migrateMenu(db) {
-  if (db.menuVer >= 13) return;
-  if (db.menuVer === 12) { migrateKotBatchNumbers(db); db.menuVer = 13; return; }
+  if (db.menuVer >= 14) return;
+  if (db.menuVer === 13) { ensureUnc(db); db.menuVer = 14; return; }
+  if (db.menuVer === 12) { migrateKotBatchNumbers(db); db.menuVer = 13; ensureUnc(db); db.menuVer = 14; return; }
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -559,12 +566,29 @@ function migrateMenu(db) {
   db.settings.kotSend = db.settings.kotSend === 'full' ? 'full' : 'latest';
   migrateKotBatchNumbers(db);
   db.menuVer = 13;
+  /* v14 — permanent "Uncategorized" fallback category in both lists */
+  ensureUnc(db);
+  db.menuVer = 14;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
 function prune(db) {
   const cutoff = Date.now() - 60 * 86400000;
   db.orders = db.orders.filter(o => o.status !== 'paid' || (o.paidAt || o.createdAt) >= cutoff);
+}
+
+/* ---------- categories: menu + expenses share the same [name, color] list shape ---------- */
+const catList = (db, type) => type === 'expense' ? db.expCats : db.cats;
+const catHas = (db, type, name) => catList(db, type).some(c => c[0] === name);
+/* everything filed under one category — drives the delete warning */
+function catUsage(db, type, name) {
+  if (type === 'expense') {
+    const rows = db.expenses.filter(e => e.cat === name).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))
+      .map(e => ({ id: e.id, name: e.details || '—', date: e.date, amount: e.amount }));
+    return { type, name, count: rows.length, total: rows.reduce((s, r) => s + r.amount, 0), rows };
+  }
+  const rows = db.menu.filter(x => x.cat === name).map(x => ({ id: x.id, name: x.name, sub: x.sub || '', amount: x.price }));
+  return { type, name, count: rows.length, total: 0, rows };
 }
 
 /* ---------- Account: brought-forward chain (B/F + sell - cost ± cash entries) ---------- */
@@ -674,6 +698,6 @@ function sales(db, q) {
   const name = rows.length ? (q.name || '') : '';
   return { level: 'bills', label, name, rows, totals: { qty: rows.reduce((s, r) => s + r.qty, 0), amt: rows.reduce((s, r) => s + r.amt, 0) } };
 }
-module.exports = { TZ, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS,
-  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, prune, migrateMenu, account, sales,
+module.exports = { TZ, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS, UNCATEGORIZED,
+  pickSel, mkItem, totals, mkOrder, saneOpts, validateSel, seed, summary, state, catList, catHas, catUsage, prune, migrateMenu, account, sales,
   calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF };

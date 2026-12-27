@@ -47,6 +47,12 @@ async function handle(req, res) {
       const db = await store.read();
       return json(res, 200, core.sales(db, { range: url.searchParams.get('range'), level: url.searchParams.get('level'), cat: url.searchParams.get('cat'), menuId: url.searchParams.get('menuId'), name: url.searchParams.get('name'), date: url.searchParams.get('date'), month: url.searchParams.get('month'), year: url.searchParams.get('year'), from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
     }
+    if (p === '/api/categories' && m === 'GET') {
+      const db = await store.read();
+      const type = url.searchParams.get('type') === 'expense' ? 'expense' : 'menu', name = url.searchParams.get('name') || '';
+      if (!core.catHas(db, type, name)) return json(res, 404, { error: 'No category named ' + name });
+      return json(res, 200, core.catUsage(db, type, name));
+    }
     if (p === '/api/expenses' && m === 'GET') {
       const db = await store.read();
       let from = url.searchParams.get('from'), to = url.searchParams.get('to');
@@ -95,10 +101,14 @@ async function handle(req, res) {
     }
 
     if (p === '/api/expenses' && m === 'POST') {
-      const e = { id: core.uid('e_'), date: body.date || core.dayKey(), cat: body.cat || 'Other', details: body.details || '',
+      const e = { id: core.uid('e_'), date: body.date || core.dayKey(), cat: String(body.cat || ''), details: body.details || '',
         sub: body.sub || '', paidBy: body.paidBy || 'Cash', amount: Math.round(+body.amount || 0), receipt: !!body.receipt, recurring: null, createdAt: Date.now() };
       if (!e.amount) return json(res, 400, { error: 'Amount required' });
-      return run(db => { db.expenses.push(e); return { code: 200, body: e }; });
+      return run(db => {
+        if (!e.cat) e.cat = core.catHas(db, 'expense', core.UNCATEGORIZED) ? core.UNCATEGORIZED : db.expCats[0][0];
+        if (!core.catHas(db, 'expense', e.cat)) return { code: 400, body: { error: 'No expense category named ' + e.cat } };
+        db.expenses.push(e); return { code: 200, body: e };
+      });
     }
     if ((mt = p.match(/^\/api\/expenses\/([\w-]+)$/)) && m === 'DELETE') {
       return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
@@ -116,14 +126,19 @@ async function handle(req, res) {
       .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen', qty: Math.max(1, Math.min(99, Math.round(+c.qty || 1))) })).slice(0, 8);
     const saneStation = s => ['kitchen', 'barista'].includes(s) ? s : 'kitchen';
     if (p === '/api/menu' && m === 'POST') {
-      const mi = { id: core.uid('m_'), cat: body.cat || 'Bangla', sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)), station: saneStation(body.station), components: saneComps(body.components) };
-      return run(db => { db.menu.push(mi); return { code: 200, body: mi }; });
+      const mi = { id: core.uid('m_'), cat: String(body.cat || ''), sub: String(body.sub || '').trim().slice(0, 60), name: body.name || 'New item', bn: body.bn || '', price: Math.round(+body.price || 0), desc: String(body.desc || ''), opts: core.saneOpts(body.opts), available: true, parcelFee: Math.max(0, Math.round(+body.parcelFee || 0)), station: saneStation(body.station), components: saneComps(body.components) };
+      return run(db => {
+        if (!mi.cat) mi.cat = core.catHas(db, 'menu', core.UNCATEGORIZED) ? core.UNCATEGORIZED : db.cats[0][0];
+        if (!core.catHas(db, 'menu', mi.cat)) return { code: 400, body: { error: 'No menu category named ' + mi.cat } };
+        db.menu.push(mi); return { code: 200, body: mi };
+      });
     }
     if ((mt = p.match(/^\/api\/menu\/([\w-]+)$/)) && (m === 'PATCH' || m === 'DELETE')) {
       return run(db => {
         const mi = db.menu.find(x => x.id === mt[1]);
         if (!mi) return { code: 404, body: { error: 'No item' } };
         if (m === 'DELETE') { db.menu = db.menu.filter(x => x.id !== mt[1]); return { code: 200, body: { ok: 1 } }; }
+        if ('cat' in body && body.cat !== mi.cat && !core.catHas(db, 'menu', body.cat)) return { code: 400, body: { error: 'No menu category named ' + body.cat } };
         ['name', 'bn', 'price', 'cat', 'available'].forEach(k => { if (k in body) mi[k] = k === 'price' ? Math.round(+body[k] || 0) : body[k]; });
         if ('desc' in body) mi.desc = String(body.desc || '');
         if ('sub' in body) mi.sub = String(body.sub || '').trim().slice(0, 60);
@@ -160,6 +175,53 @@ async function handle(req, res) {
       return run(db => {
         if (body.op === 'seed') { const fresh = core.seed(); Object.keys(db).forEach(k => delete db[k]); Object.assign(db, fresh); return { code: 200, body: { ok: 1 } }; }
         if (body.op === 'clear') { db.orders = []; db.expenses = []; db.settings.seq = 1000; return { code: 200, body: { ok: 1 } }; }
+        return { code: 400, body: { error: 'Unknown op' } };
+      });
+    }
+    /* ---------- categories (menu + expenses): create | color | delete ---------- */
+    if (p === '/api/categories' && m === 'POST') {
+      return run(db => {
+        if (!['menu', 'expense'].includes(body.type)) return { code: 400, body: { error: 'type menu|expense' } };
+        const type = body.type, list = core.catList(db, type), word = type === 'expense' ? 'expense' : 'item';
+        const plural = n => n + ' ' + word + (n === 1 ? '' : 's');
+        const color = String(body.color || '').toUpperCase(), okColor = /^#[0-9A-F]{6}$/.test(color);
+        if (body.op === 'create') {
+          const name = String(body.name || '').replace(/\s+/g, ' ').trim();
+          if (!name) return { code: 400, body: { error: 'Category name required' } };
+          if (name.length > 30) return { code: 400, body: { error: 'Category name is too long (max 30 characters)' } };
+          if (name.toLowerCase() === 'all') return { code: 400, body: { error: '"All" is reserved — choose another name' } };
+          if (!okColor) return { code: 400, body: { error: 'Pick a color' } };
+          const dup = list.find(c => c[0].toLowerCase() === name.toLowerCase());
+          if (dup) return { code: 409, body: { error: 'Category "' + dup[0] + '" already exists' } };
+          list.push([name, color]);
+          return { code: 200, body: { ok: 1, name, color } };
+        }
+        const cat = list.find(c => c[0] === body.name);
+        if (!cat) return { code: 404, body: { error: 'No category named ' + body.name } };
+        if (body.op === 'color') {
+          if (!okColor) return { code: 400, body: { error: 'Pick a color' } };
+          cat[1] = color;
+          return { code: 200, body: { ok: 1, name: cat[0], color } };
+        }
+        if (body.op === 'delete') {
+          if (cat[0] === core.UNCATEGORIZED) return { code: 409, body: { error: 'Uncategorized is the fallback category — it cannot be deleted' } };
+          if (list.length < 2) return { code: 409, body: { error: 'Keep at least one category' } };
+          const name = cat[0], n = core.catUsage(db, type, name).count;
+          /* the user confirmed a specific list — if it changed since, make them look again */
+          if (+body.count !== n) return { code: 409, body: { error: '"' + name + '" now has ' + plural(n) + ' — please review again' } };
+          let moved = 0, deleted = 0;
+          if (n && body.mode === 'move') {
+            if (body.to === name || !core.catHas(db, type, body.to)) return { code: 400, body: { error: 'Choose a category to move to' } };
+            (type === 'expense' ? db.expenses : db.menu).forEach(x => { if (x.cat === name) x.cat = body.to; });
+            moved = n;
+          } else if (n && body.mode === 'delete') {
+            if (type === 'expense') db.expenses = db.expenses.filter(x => x.cat !== name);
+            else db.menu = db.menu.filter(x => x.cat !== name);
+            deleted = n;
+          } else if (n) return { code: 400, body: { error: 'Choose what happens to its ' + plural(n) } };
+          list.splice(list.indexOf(cat), 1);
+          return { code: 200, body: { ok: 1, moved, deleted } };
+        }
         return { code: 400, body: { error: 'Unknown op' } };
       });
     }
