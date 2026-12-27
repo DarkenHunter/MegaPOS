@@ -28,7 +28,7 @@ async function read() {
   if (!CLOUD) {
     try {
       const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-      if (db.menuVer !== 12) { await mutate(() => null); return read(); } // runs migration
+      if ((db.menuVer || 0) < 13) { await mutate(() => null, { prune: false }); return read(); } // runs migration without deleting history
       return db;
     } catch { return initLocal(); }
   }
@@ -37,7 +37,7 @@ async function read() {
     const r = await p.query('SELECT data FROM megapos_state WHERE id = 1');
     if (!r.rows.length) { await mutate(() => null); return read(); }
     const db = JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8'));
-    if (db.menuVer !== 12) { await mutate(() => null); return read(); } // runs migration
+    if ((db.menuVer || 0) < 13) { await mutate(() => null, { prune: false }); return read(); } // runs migration without deleting history
     return db;
   } catch (e) {
     if (String(e.code) === '42P01') { await mutate(() => null); return read(); } // table missing yet
@@ -50,11 +50,11 @@ async function initLocal() {
 }
 
 /* ---------- mutate: fn(db) mutates the object; persisted atomically after it returns ---------- */
-async function mutate(fn) {
+async function mutate(fn, opts = {}) {
   if (!CLOUD) {
     const run = localChain.then(async () => {
       let db; try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { db = core.seed(); }
-      core.migrateMenu(db); core.prune(db);
+      core.migrateMenu(db); if (opts.prune !== false) core.prune(db);
       const result = await fn(db);
       fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
       const tmp = DB_FILE + '.tmp';
@@ -75,7 +75,7 @@ async function mutate(fn) {
     }
     const r = await c.query('SELECT data FROM megapos_state WHERE id = 1 FOR UPDATE');
     let db = r.rows.length ? JSON.parse(zlib.gunzipSync(r.rows[0].data).toString('utf8')) : core.seed();
-    core.migrateMenu(db); core.prune(db);
+    core.migrateMenu(db); if (opts.prune !== false) core.prune(db);
     const result = await fn(db);
     const blob = zlib.gzipSync(Buffer.from(JSON.stringify(db)));
     await c.query('INSERT INTO megapos_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data', [blob]);

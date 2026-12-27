@@ -453,8 +453,29 @@ const DEMO_WAITERS = [
   ['Rana', 'Rana Piyas'], ['Mehedi', 'Mehedi Hasan'], ['Sabbir', 'Sabbir Rahman'], ['Rafi', 'Rafi Ahmed'],
   ['Tuhin', 'Tuhin Das'], ['Nayeem', 'Nayeem Islam'], ['Faisal', 'Faisal Khan'], ['Imran', 'Imran Hossain'],
 ];
+function migrateKotBatchNumbers(db) {
+  (db.orders || []).forEach(o => {
+    const sent = (o.items || []).filter(i => i.sentAt);
+    const keyOf = i => i.batch || i.sentAt;
+    const batches = [...new Set(sent.map(keyOf))].sort((a, b) => a - b);
+    const numbers = new Map(), used = new Set();
+    batches.forEach((batch, index) => {
+      const existing = sent.find(i => keyOf(i) === batch && Number.isFinite(+i.batchNo) && +i.batchNo > 0);
+      let no = existing ? Math.round(+existing.batchNo) : index + 1;
+      while (used.has(no)) no++;
+      used.add(no);
+      numbers.set(batch, no);
+    });
+    sent.forEach(i => {
+      if (!i.batch) i.batch = i.sentAt;
+      i.batchNo = numbers.get(i.batch) || i.batchNo || 1;
+    });
+    o.sendSeq = Math.max(+o.sendSeq || 0, batches.length, ...numbers.values());
+  });
+}
 function migrateMenu(db) {
-  if (db.menuVer === 12) return;
+  if (db.menuVer >= 13) return;
+  if (db.menuVer === 12) { migrateKotBatchNumbers(db); db.menuVer = 13; return; }
   if (db.menuVer == null || db.menuVer < 2) {
     db.menu.forEach(m => { if (!m.sub && SUBS[m.name]) m.sub = SUBS[m.name]; });
     NEW_V2.forEach(([cat, sub, name, bn, price, desc]) => {
@@ -534,6 +555,10 @@ function migrateMenu(db) {
   db.settings.openingBalance = Math.max(-1000000000, Math.min(1000000000, Math.round(+db.settings.openingBalance || 0)));
   db.cashEntries = Array.isArray(db.cashEntries) ? db.cashEntries : [];
   db.menuVer = 12;
+  /* v13 — persistent global send-batch numbers keep cumulative KOT ticket labels stable; default kotSend to latest */
+  db.settings.kotSend = db.settings.kotSend === 'full' ? 'full' : 'latest';
+  migrateKotBatchNumbers(db);
+  db.menuVer = 13;
 }
 
 /* keep the stored blob small: drop paid bills older than 60 days (logs live on in backups) */
@@ -643,7 +668,7 @@ function sales(db, q) {
   const rows = [];
   paid.forEach(o => o.items.forEach(i => {
     if (q.menuId ? i.menuId !== q.menuId : i.name !== q.name) return;
-    rows.push({ no: o.no, token: o.token || null, takeaway: !!o.takeaway, tableName: o.tableName || null, when: o.paidAt || o.earlyPayAt, qty: i.qty, amt: (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, total: o.total });
+    rows.push({ id: o.id, no: o.no, token: o.token || null, takeaway: !!o.takeaway, tableName: o.tableName || null, when: o.paidAt || o.earlyPayAt, method: o.method || null, qty: i.qty, amt: (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, total: o.total });
   }));
   rows.sort((a, b) => b.qty - a.qty || b.amt - a.amt);
   const name = rows.length ? (q.name || '') : '';

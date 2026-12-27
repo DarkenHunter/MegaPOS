@@ -19,6 +19,7 @@ const server = http.createServer(async (req, res) => {
       const v = name => Math.floor(fs.statSync(path.join(PUB, name)).mtimeMs).toString(36);
       data = Buffer.from(data.toString()
         .replace('href="/style.css"', `href="/style.css?v=${v('style.css')}"`)
+        .replace('href="/finance.css"', `href="/finance.css?v=${v('finance.css')}"`)
         .replace('href="/sl.css"', `href="/sl.css?v=${v('sl.css')}"`)
         .replace('src="/app.js"', `src="/app.js?v=${v('app.js')}"`)
         .replace('src="/sl.js"', `src="/sl.js?v=${v('sl.js')}"`));
@@ -31,7 +32,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(3000, '0.0.0.0', () =>
-  console.log('MegaPOS running on http://0.0.0.0:3000  ·  storage: ' +
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, process.env.HOST || '0.0.0.0', () =>
+  console.log('MegaPOS running on http://' + (process.env.HOST || '0.0.0.0') + ':' + PORT + '  ·  storage: ' +
     (process.env.DATABASE_URL ? 'Postgres (DATABASE_URL)' : 'data/db.json (offline mode)') +
     '  ·  TZ ' + core.TZ + '  ·  day ' + core.dayKey()));

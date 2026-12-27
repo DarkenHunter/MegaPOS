@@ -1,6 +1,6 @@
-/* Spice Route POS — frontend (vanilla JS, no build step) */
+/* MegaPOS — frontend (vanilla JS, no build step) */
 let ST = null, SUM = null, EXP = null, ST_SYNCED = false, IN_FLIGHT = 0;
-let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', EMO = null, CONFIRM = null, MODAL_OPEN = false, BILLQ = '', EXPQ = '', MQ = '', TQ = '', OQ = '', WADD = false;
+let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', CONFIRM = null, MODAL_OPEN = false, BILLQ = '', EXPQ = '', MQ = '', TQ = '', OQ = '', WADD = false;
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -238,11 +238,19 @@ function vOrders() {
 function vBills() {
   const q = BILLQ.trim().toLowerCase();
   const list = q ? ST.todayPaid.filter(b => String(b.no).includes(q) || (b.table || '').toLowerCase().includes(q) || (b.method || '').toLowerCase().includes(q) || String(b.total).includes(q) || (b.token || '').toLowerCase().includes(q) || (b.customerName || '').toLowerCase().includes(q) || (b.customerPhone || '').includes(q)) : ST.todayPaid;
-  const rows = list.map(b => `<div class="lrow"><div><div class="t1">Bill #${b.no} · ${esc(b.table)}${b.customerName ? ' · ' + esc(b.customerName) : ''}</div>
-    <div class="t2">${new Date(b.paidAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</div></div>
-    <span class="cp"><b style="background:${{ Cash: '#12B76A', bKash: '#E2136E', Nagad: '#F6921E', Card: '#2E90FA' }[b.method]}"></b>${b.method}</span>
-    <div class="t1">${fmt(b.total)}</div>
-    <button class="pmini" title="Print receipt (58 mm)" onclick="A.printBill('${b.id}')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>`).join('');
+  const rows = list.map(b => {
+    const name = [`Bill #${b.no}`, b.table, b.customerName].filter(Boolean).join(' · ');
+    const paidAt = new Date(b.paidAt);
+    const paidLabel = paidAt.toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
+    const method = b.method || '—';
+    const methodColor = { Cash: '#12B76A', bKash: '#E2136E', Nagad: '#F6921E', Card: '#2E90FA' }[b.method] || '#8A8D96';
+    return `<div class="lrow bill-row">
+      <div class="bill-identity"><div class="t1" title="${esc(name)}">${esc(name)}</div></div>
+      <time class="bill-time" datetime="${esc(paidAt.toISOString())}" title="${esc(paidLabel)}">${esc(paidLabel)}</time>
+      <span class="cp bill-method" title="${esc(method)}"><b style="background:${methodColor}"></b>${esc(method)}</span>
+      <div class="bill-total">${fmt(b.total)}</div>
+      <button type="button" class="pmini bill-print" title="Print receipt" aria-label="Print receipt for bill #${esc(b.no)}" onclick="A.printBill('${b.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>`;
+  }).join('');
   return shell('Bills', POS_TABS, `
   <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}</span></div>
   <div class="searchrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="bill-q" placeholder="Search bill no, table, method, amount…" oninput="A.billSearch(this.value)" value="${esc(BILLQ)}">${BILLQ ? '<button onclick="A.billSearch(&quot;&quot;)">✕</button>' : ''}</div>
@@ -371,137 +379,152 @@ function vDash() {
   </div>`, true);
 }
 
-function accRangeSeg() {
-  return `<div class="seg accseg">${['day', 'month', 'year', 'custom'].map(r => `<button class="${ACCR.range === r ? 'on' : ''}" onclick="A.accRange('${r}')">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div>`;
-}
-function accNav() {
-  if (ACCR.range === 'custom') return `<input type="date" id="acc-from" value="${ACCR.from || ''}" onchange="A.accFrom(this.value)"><span class="muted">→</span><input type="date" id="acc-to" value="${ACCR.to || ''}" onchange="A.accTo(this.value)">`;
-  const cur = ACCR.range === 'day' ? (ACCR.date || ACC.start) : ACCR.range === 'month' ? (ACCR.month || ACC.start.slice(0, 7)) : (ACCR.year || ACC.start.slice(0, 4));
-  const lbl = ACC ? ACC.label : '';
-  const today = ACCR.range === 'day' && cur !== dayNow() ? `<span class="pill cp2" onclick="A.accToday()">Today</span>` : '';
-  return `<span class="pill cp2" onclick="A.accNav(-1)">‹</span><span class="pill">${lbl}</span><span class="pill cp2" onclick="A.accNav(1)">›</span>${today}`;
-}
 const dayNow = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });
+const fmtMoney = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
+function finLoading(title) {
+  return shell(title, ADMIN_TABS, `<div class="fin-page">${finHead(title, 'Loading the latest figures…')}<div class="fin-loading"><div><div class="spin"></div>Loading…</div></div></div>`, true);
+}
+function finHead(title, subtitle, actions = '') {
+  return `<div class="fin-top"><div><h1 class="fin-title">${esc(title)}</h1><div class="fin-subtitle">${esc(subtitle)}</div></div>${actions ? `<div class="fin-actions">${actions}</div>` : ''}</div>`;
+}
+function finRanges(active, action) {
+  return `<div class="fin-ranges" role="group" aria-label="Reporting period">${['day', 'month', 'year', 'custom'].map(r => `<button type="button" class="fin-range ${active === r ? 'on' : ''}" data-range="${r}" onclick="A.${action}('${r}')">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div>`;
+}
+function finMetric(label, value, note = '', cls = '') {
+  return `<div class="fin-metric ${cls}"><div class="fin-metric-label">${esc(label)}</div><div class="fin-metric-value">${value}</div>${note ? `<div class="fin-metric-note">${esc(note)}</div>` : ''}</div>`;
+}
+function finPeriodNav(label, action) {
+  return `<div class="fin-period"><button type="button" class="fin-nav" aria-label="Previous period" onclick="A.${action}(-1)">‹</button><span class="fin-period-label">${esc(label)}</span><button type="button" class="fin-nav" aria-label="Next period" onclick="A.${action}(1)">›</button></div>`;
+}
+function finDateRange(fromId, toId, from, to, fromAction, toAction) {
+  return `<div class="fin-period"><input class="fin-date" id="${fromId}" type="date" value="${esc(from || '')}" onchange="A.${fromAction}(this.value)" aria-label="From date"><span class="fin-date-sep">→</span><input class="fin-date" id="${toId}" type="date" value="${esc(to || '')}" onchange="A.${toAction}(this.value)" aria-label="To date"></div>`;
+}
+function finSetRange(state, range, base) {
+  const today = dayNow(), fallback = typeof base === 'string' && base ? base : today;
+  state.range = range;
+  if (range === 'day' && !state.date) state.date = fallback.length === 10 ? fallback : today;
+  if (range === 'month' && !state.month) state.month = (fallback || today).slice(0, 7);
+  if (range === 'year' && !state.year) state.year = (fallback || today).slice(0, 4);
+  if (range === 'custom') {
+    if (!state.from) state.from = fallback.length === 10 ? fallback : today;
+    if (!state.to) state.to = state.from;
+  }
+}
+function finMoveRange(state, direction) {
+  if (state.range === 'day') {
+    const dt = new Date((state.date || dayNow()) + 'T12:00:00Z');
+    dt.setUTCDate(dt.getUTCDate() + direction);
+    state.date = dt.toISOString().slice(0, 10);
+  } else if (state.range === 'month') {
+    const dt = new Date((state.month || dayNow().slice(0, 7)) + '-02T12:00:00Z');
+    dt.setUTCMonth(dt.getUTCMonth() + direction);
+    state.month = dt.toISOString().slice(0, 7);
+  } else if (state.range === 'year') {
+    state.year = String(+(state.year || dayNow().slice(0, 4)) + direction);
+  }
+}
 function vAccount() {
-  if (!ACC) return shell('Account', ADMIN_TABS, `<div class="head"><h1>Account</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  if (!ACC) return finLoading('Account');
   const t = ACC.totals;
-  const pct = t.sell ? Math.round(t.cost / t.sell * 1000) / 10 : 0;
-  const sheet = `
-    <div class="r"><span class="lbl">Brought forward</span><span>${fmtMoney(ACC.opening)}</span></div>
-    <div class="r"><span class="lbl"><span class="arrow">→</span>Sell</span><span>${fmtMoney(t.sell)}</span></div>
-    <div class="r tot"><span class="lbl">Total cash</span><span>${fmtMoney(ACC.opening + t.sell)}</span></div>
-    <div class="r"><span class="lbl"><span class="arrow">→</span>Cost</span><span>${fmtMoney(t.cost)}</span></div>
-    ${t.inn || t.out ? `<div class="r sub"><span class="lbl">cash added</span><span class="pos">+${fmtMoney(t.inn)}</span></div><div class="r sub"><span class="lbl">cash paid out</span><span class="neg">−${fmtMoney(t.out)}</span></div>` : ''}
-    <div class="r bal"><span class="lbl">Balance <span class="carry">carries forward</span></span><span>${fmtMoney(t.closing)}</span></div>`;
-  const ents = ACC.entries.length ? `<div class="cashio">${ACC.entries.map(e => `<div class="r"><span>${e.dir === 'in' ? 'Cash added' : 'Cash paid out'} — ${esc(e.label)}${e.paidBy ? ' · ' + esc(e.paidBy) : ''} <button class="del" title="Delete" onclick="A.delCash('${e.id}')">✕</button></span><span class="${e.dir === 'in' ? 'pos' : 'neg'}">${e.dir === 'in' ? '+' : '−'}${fmtMoney(e.amount)}</span></div>`).join('')}</div>` : '';
-  const monthTbl = ACCR.range !== 'day' ? `<div class="card" style="margin-top:14px"><h3>${esc(ACC.label)} — rows</h3>
-    <div class="tblwrap"><table><thead><tr><th>Date</th><th class="r">B/F open</th><th class="r">Sell</th><th class="r">Cost</th><th class="r">Cash ±</th><th class="r">Balance</th></tr></thead>
-    <tbody>${ACC.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r">${fmtMoney(r.bf)}</td><td class="r">${fmtMoney(r.sell)}</td><td class="r">${fmtMoney(r.cost)}</td><td class="r">${r.inn || r.out ? '+' + Math.round(r.inn).toLocaleString('en-IN') + ' −' + Math.round(r.out).toLocaleString('en-IN') : '—'}</td><td class="r"><b>${fmtMoney(r.balance)}</b></td></tr>`).join('')}</tbody>
-    <tfoot><tr class="tot"><td>${esc(ACC.label)} total</td><td class="r">${fmtMoney(ACC.opening)}</td><td class="r">${fmtMoney(t.sell)}</td><td class="r">${fmtMoney(t.cost)}</td><td class="r">—</td><td class="r">${fmtMoney(t.closing)}</td></tr></tfoot></table></div></div>` : '';
-  const dsActs = ACCR.range === 'day' ? `<div class="dsacts"><button class="btn light" onclick="A.cashModal('in')">＋ Cash in</button><button class="btn light" onclick="A.cashModal('out')">− Cash out</button></div>` : '';
-  return shell('Account', ADMIN_TABS, `
-  <div class="head"><h1>Account</h1><button class="btn light" onclick="A.printDaySheet()">🖨 Print day sheet</button></div>
-  <div class="floors"><div class="fl">${accRangeSeg()}</div><div class="fl">${accNav()}</div></div>
-  <div class="kpi">
-    <div class="card"><div class="big">${fmtMoney(ACC.opening + t.sell)}</div><small>Cash in hand (B/F + sell)</small></div>
-    <div class="card"><div class="big">${fmtMoney(t.cost)}</div><small>Cost — ${esc(ACC.label)}</small></div>
-    <div class="card"><div class="big good">${fmtMoney(t.closing)}</div><small>Balance → carries forward</small></div>
-    <div class="card"><div class="big ${!t.sell ? '' : pct <= 35 ? 'good' : pct <= 60 ? 'warn' : 'bad'}">${pct}%</div><small>Cost vs sell${t.sell ? (pct <= 35 ? ' · healthy' : pct <= 60 ? ' · watch' : ' · too high') : ''}</small></div>
-  </div>
-  <div class="grid" style="margin-top:14px">
-    <div class="card"><div class="dshead"><h3>Day sheet — ${esc(ACC.label)}</h3>${dsActs}</div><div class="daysheet">${sheet}${ents}</div></div>
-    ${monthTbl}
+  const costPct = t.sell ? Math.round(t.cost / t.sell * 1000) / 10 : 0;
+  const isDay = ACCR.range === 'day';
+  const currentDay = ACCR.date || ACC.start;
+  const actions = `<button type="button" class="fin-btn" onclick="A.printDaySheet()">Print day sheet</button>${isDay ? `<button type="button" class="fin-btn" onclick="A.cashModal('in')">＋ Cash in</button><button type="button" class="fin-btn" onclick="A.cashModal('out')">− Cash out</button>` : ''}${isDay && currentDay !== dayNow() ? '<button type="button" class="fin-btn purple" onclick="A.accToday()">Today</button>' : ''}`;
+  const period = ACCR.range === 'custom'
+    ? finDateRange('acc-from', 'acc-to', ACCR.from, ACCR.to, 'accFrom', 'accTo')
+    : finPeriodNav(ACC.label, 'accNav');
+  const ledger = `<div class="fin-ledger">
+    <div class="fin-ledger-row"><span class="label">Brought forward</span><span class="value">${fmtMoney(ACC.opening)}</span></div>
+    <div class="fin-ledger-row"><span class="label">Sales received</span><span class="value fin-positive">+${fmtMoney(t.sell)}</span></div>
+    <div class="fin-ledger-row total"><span class="label">Cash before costs</span><span class="value">${fmtMoney(ACC.opening + t.sell)}</span></div>
+    <div class="fin-ledger-row"><span class="label">Expenses</span><span class="value fin-negative">−${fmtMoney(t.cost)}</span></div>
+    <div class="fin-ledger-row"><span class="label">Manual cash in</span><span class="value fin-positive">+${fmtMoney(t.inn)}</span></div>
+    <div class="fin-ledger-row"><span class="label">Manual cash out</span><span class="value fin-negative">−${fmtMoney(t.out)}</span></div>
+    <div class="fin-ledger-row closing ${t.closing < 0 ? 'negative' : ''}"><span class="label">Closing balance · carries forward</span><span class="value">${fmtMoney(t.closing)}</span></div>
+  </div>`;
+  const entries = ACC.entries.length ? `<div class="fin-cash-list">${ACC.entries.map(e => {
+    const when = new Date(e.when).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `<div class="fin-cash-row"><div class="fin-cash-main"><div class="fin-cash-label" title="${esc(e.label)}">${esc(e.label)}</div><div class="fin-cash-meta">${e.dir === 'in' ? 'Cash in' : 'Cash out'} · ${esc(e.paidBy || 'Cash')} · ${esc(when)}</div></div><span class="fin-cash-amount ${e.dir === 'in' ? 'fin-positive' : 'fin-negative'}">${e.dir === 'in' ? '+' : '−'}${fmtMoney(e.amount)}</span><button type="button" class="fin-icon-btn" title="Delete cash entry" aria-label="Delete ${esc(e.label)}" onclick="A.delCash('${e.id}')">✕</button></div>`;
+  }).join('')}</div>` : '<div class="fin-empty">No manual cash movements in this period.<br>Use Cash in or Cash out on a day sheet to add one.</div>';
+  const history = !isDay ? `<section class="fin-card fin-table-card"><div class="fin-table-head"><div><div class="fin-card-title">Balance history</div><div class="fin-card-subtitle">${esc(ACC.label)} · each row carries into the next</div></div><span class="fin-badge purple">${ACC.rows.length} row${ACC.rows.length === 1 ? '' : 's'}</span></div><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Period</th><th class="num">B/F open</th><th class="num">Sales</th><th class="num">Costs</th><th class="num">Cash in / out</th><th class="num">Balance</th></tr></thead><tbody>${ACC.rows.map(r => `<tr><td class="strong">${esc(r.label)}</td><td class="num">${fmtMoney(r.bf)}</td><td class="num fin-positive">${fmtMoney(r.sell)}</td><td class="num fin-negative">${fmtMoney(r.cost)}</td><td class="num">${r.inn || r.out ? `+${fmtMoney(r.inn)} / −${fmtMoney(r.out)}` : '—'}</td><td class="num strong">${fmtMoney(r.balance)}</td></tr>`).join('') || '<tr><td colspan="6"><div class="fin-empty">No account activity in this period.</div></td></tr>'}</tbody><tfoot><tr><td>Total / closing</td><td class="num">${fmtMoney(ACC.opening)}</td><td class="num">${fmtMoney(t.sell)}</td><td class="num">${fmtMoney(t.cost)}</td><td class="num">+${fmtMoney(t.inn)} / −${fmtMoney(t.out)}</td><td class="num">${fmtMoney(t.closing)}</td></tr></tfoot></table></div></section>` : '';
+  return shell('Account', ADMIN_TABS, `<div class="fin-page">
+    ${finHead('Account', 'Cash book, manual movements and brought-forward balance', actions)}
+    <div class="fin-toolbar">${finRanges(ACCR.range, 'accRange')}${period}</div>
+    <div class="fin-metrics">${finMetric('Opening balance', fmtMoney(ACC.opening), 'Brought forward')}${finMetric('Sales received', fmtMoney(t.sell), ACC.label, 'positive')}${finMetric('Expenses', fmtMoney(t.cost), `${costPct}% of sales`, 'negative')}${finMetric('Closing balance', fmtMoney(t.closing), 'Carries to the next period', t.closing < 0 ? 'negative' : 'primary')}</div>
+    <div class="fin-grid"><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Balance summary</div><div class="fin-card-subtitle">${esc(ACC.label)}</div></div><span class="fin-badge ${t.closing < 0 ? 'red' : 'green'}">${t.closing < 0 ? 'Negative' : 'Balanced'}</span></div>${ledger}<div class="fin-note">Closing = opening + sales − expenses + cash in − cash out. The next period starts with this closing balance.</div></section>
+    <section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Cash movements</div><div class="fin-card-subtitle">Manual entries included in this balance</div></div><span class="fin-badge">${ACC.entries.length}</span></div>${entries}</section></div>
+    ${history}
   </div>`, true);
 }
 function vSales() {
-  if (!SAL) return shell('Sales', ADMIN_TABS, `<div class="head"><h1>Sales</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  if (!SAL) return finLoading('Sales');
   const t = SAL.totals;
-  const seg = `<div class="seg accseg">${['day', 'month', 'year', 'custom'].map(r => `<button class="${SALR.range === r ? 'on' : ''}" onclick="A.salesRange('${r}')">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div>`;
-  const nav = SALR.range === 'custom'
-    ? `<input type="date" id="sal-from" value="${SALR.from || ''}" onchange="A.salFrom(this.value)"><span class="muted">→</span><input type="date" id="sal-to" value="${SALR.to || ''}" onchange="A.salTo(this.value)">`
-    : `<span class="pill cp2" onclick="A.salNav(-1)">‹</span><span class="pill">${esc(SAL.label)}</span><span class="pill cp2" onclick="A.salNav(1)">›</span>`;
-  const crumb = `<div class="crumb"><a onclick="A.salesHome()">Sales</a><span>›</span>${SALR.level === 'cuisine' ? `<b>${esc(SAL.label)}</b>` : `<a onclick="A.salesHome()">${esc(SAL.label)}</a>`}${SALR.level !== 'cuisine' ? `<span>›</span><b>${SALR.level === 'item' ? esc(SALR.cat) + ' · ' + t.itemCount + ' items · ' + fmtMoney(t.amt) : esc(SALR.name) + ' · ' + t.qty + ' sold · ' + fmtMoney(t.amt)}</b>` : ''}</div>`;
-  const mx = SAL.rows.length ? SAL.rows[0].amt || SAL.rows[0].amt || 1 : 1;
-  let body = '';
-  if (SALR.level === 'cuisine') {
-    body = `<div class="tblwrap"><table><thead><tr><th>Cuisine</th><th class="r">Items sold</th><th class="r">Total ৳</th><th>Share</th></tr></thead><tbody>
-      ${SAL.rows.map(r => `<tr class="click" onclick="A.salesItem('${escA(r.cat)}')"><td><span class="cp"><b style="background:${expColor(r.cat)}"></b>${esc(r.cat)}</span></td><td class="r">${r.qty}</td><td class="r">${fmtMoney(r.amt)}</td><td><div class="share"><b style="width:${mx ? Math.max(4, Math.round(r.amt / SAL.rows[0].amt * 100)) : 0}%"></b></div></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No sales in this period</td></tr>'}
-      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>Total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr></tfoot>` : '</tbody>'}</table></div>`;
-  } else if (SALR.level === 'item') {
-    body = `<div class="tblwrap"><table><thead><tr><th>Item</th><th class="r">Qty sold</th><th class="r">Total ৳</th><th class="r">Bills</th></tr></thead><tbody>
-      ${SAL.rows.map(r => `<tr class="click" onclick="A.salesBills('${r.menuId || ''}', '${escA(r.name)}')"><td>${esc(r.name)}</td><td class="r">${r.qty}</td><td class="r">${fmtMoney(r.amt)}</td><td class="r">${r.bills}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No items</td></tr>'}
-      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>${esc(SALR.cat)} total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr></tfoot>` : '</tbody>'}</table></div>`;
+  const level = SALR.level;
+  const qty = level === 'bills' ? t.qty : t.itemCount;
+  const uniqueBills = level === 'bills' ? new Set(SAL.rows.map(r => r.no)).size : level === 'cuisine' ? t.billCount : SAL.rows.length;
+  const period = SALR.range === 'custom'
+    ? finDateRange('sal-from', 'sal-to', SALR.from, SALR.to, 'salFrom', 'salTo')
+    : finPeriodNav(SAL.label, 'salNav');
+  const crumb = `<div class="fin-breadcrumb"><button type="button" onclick="A.salesHome()">Sales</button><span>›</span>${level === 'cuisine' ? '<span class="current">Cuisines</span>' : `<button type="button" onclick="A.salesHome()">Cuisines</button><span>›</span>${level === 'item' ? `<span class="current">${esc(SALR.cat)}</span>` : `<button type="button" data-cat="${esc(SALR.cat)}" onclick="A.salesItem(this.dataset.cat)">${esc(SALR.cat)}</button><span>›</span><span class="current">${esc(SALR.name)}</span>`}`}</div>`;
+  let content = '';
+  if (level !== 'bills') {
+    const rowTotal = SAL.rows.reduce((s, r) => s + (r.amt || 0), 0) || 1;
+    const rows = SAL.rows.map((r, idx) => {
+      const cuisine = level === 'cuisine';
+      const name = cuisine ? r.cat : r.name;
+      const share = Math.max(0, Math.min(100, (r.amt || 0) / rowTotal * 100));
+      const attrs = cuisine
+        ? `data-cat="${esc(r.cat)}" onclick="A.salesItem(this.dataset.cat)"`
+        : `data-id="${esc(r.menuId || '')}" data-name="${esc(r.name)}" onclick="A.salesBills(this.dataset.id,this.dataset.name)"`;
+      return `<button type="button" class="fin-sales-row" ${attrs}><span class="fin-rank">${String(idx + 1).padStart(2, '0')}</span><span><span class="fin-sales-name">${esc(name)}</span><span class="fin-sales-meta">${cuisine ? 'Cuisine' : esc(r.cat)}${!cuisine && r.bills != null ? ` · ${r.bills} bill line${r.bills === 1 ? '' : 's'}` : ''}</span></span><span class="fin-share-cell"><span class="fin-share"><span style="width:${share}%"></span></span><span class="fin-share-label">${Math.round(share)}% of listed value</span></span><span class="fin-sales-number fin-sales-qty">${r.qty}<small>items sold</small></span><span class="fin-sales-number">${fmtMoney(r.amt)}<small>item value</small></span><span class="fin-arrow">›</span></button>`;
+    }).join('');
+    content = `<section class="fin-card fin-table-card">${crumb}<div class="fin-table-head"><div><div class="fin-card-title">${level === 'cuisine' ? 'Sales by cuisine' : esc(SALR.cat) + ' · items'}</div><div class="fin-card-subtitle">Select a row to ${level === 'cuisine' ? 'view its items' : 'view the bills containing it'}</div></div><span class="fin-badge purple">${SAL.rows.length} ${level === 'cuisine' ? 'cuisines' : 'items'}</span></div><div class="fin-sales-list">${rows || '<div class="fin-empty">No sales found for this period.</div>'}</div>${level === 'cuisine' ? '<div class="fin-note" style="margin:14px 18px 18px">Headline sales use paid order totals. Cuisine rows show item value before order-level VAT, discounts and parcel adjustments.</div>' : ''}</section>`;
   } else {
-    body = `<div class="tblwrap"><table><thead><tr><th>Bill</th><th>When</th><th class="r">Qty in bill</th><th class="r">Item amount</th><th class="r">Bill total</th></tr></thead><tbody>
-      ${SAL.rows.map(r => `<tr class="click" onclick="A.go('/bills')"><td><b>#${r.no}</b> ${r.takeaway ? `<span class="cp">${r.token || ''}</span>` : `<span class="cp">${esc(r.tableName || '')}</span>`}</td><td class="muted">${new Date(r.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · ${new Date(r.when).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</td><td class="r">${r.qty}×</td><td class="r">${fmtMoney(r.amt)}</td><td class="r">${fmtMoney(r.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No bills</td></tr>'}
-      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>${SAL.rows.length} bill${SAL.rows.length > 1 ? 's' : ''}</td><td></td><td class="r">${t.qty}×</td><td class="r">${fmtMoney(t.amt)}</td><td class="r">—</td></tr></tfoot>` : '</tbody>'}</table></div>`;
+    const rows = SAL.rows.map(r => {
+      const when = new Date(r.when).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
+      return `<tr><td><span class="fin-cell-main">#${r.no}</span><span class="fin-cell-sub">${r.takeaway ? esc(r.token || 'Takeaway') : esc(r.tableName || 'Table')}</span></td><td>${esc(when)}</td><td class="num">${r.qty}×</td><td class="num">${fmtMoney(r.amt)}</td><td class="num strong">${fmtMoney(r.total)}</td><td class="num"><button type="button" class="fin-icon-btn" data-id="${esc(r.id || '')}" title="Print historical bill #${r.no}" aria-label="Print bill #${r.no}" onclick="A.printBill(this.dataset.id)">🖨</button></td></tr>`;
+    }).join('');
+    content = `<section class="fin-card fin-table-card">${crumb}<div class="fin-table-head"><div><div class="fin-card-title">${esc(SALR.name)} · bills</div><div class="fin-card-subtitle">Historical receipts can be printed directly from this drill-down</div></div><span class="fin-badge purple">${uniqueBills} unique bills</span></div><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Bill</th><th>Paid</th><th class="num">Qty</th><th class="num">Item value</th><th class="num">Bill total</th><th class="num">Receipt</th></tr></thead><tbody>${rows || '<tr><td colspan="6"><div class="fin-empty">No bills contain this item in the selected period.</div></td></tr>'}</tbody><tfoot><tr><td colspan="2">Listed item totals</td><td class="num">${t.qty}×</td><td class="num">${fmtMoney(t.amt)}</td><td colspan="2"></td></tr></tfoot></table></div></section>`;
   }
-  const sold = SALR.level === 'bills' ? t.qty : t.itemCount;
-  return shell('Sales', ADMIN_TABS, `
-  <div class="head"><h1>Sales</h1></div>
-  <div class="floors"><div class="fl">${seg}</div><div class="fl">${nav}</div></div>
-  <div class="kpi">
-    <div class="card"><div class="big">${fmtMoney(t.amt)}</div><small>Sales — ${esc(SAL.label)}</small></div>
-    <div class="card"><div class="big">${sold == null ? '—' : sold}</div><small>Items sold</small></div>
-    <div class="card"><div class="big">${sold && t.amt ? fmtMoney(t.amt / sold) : '—'}</div><small>Average per item</small></div>
-    <div class="card"><div class="big">${SALR.level === 'cuisine' ? t.billCount : SAL.rows.length}</div><small>${SALR.level === 'cuisine' ? 'Bills' : SALR.level === 'item' ? 'Items listed' : 'Bills listed'}</small></div>
-  </div>
-  <div class="card" style="margin-top:14px">${crumb}${body}</div>`, true);
+  return shell('Sales', ADMIN_TABS, `<div class="fin-page">
+    ${finHead('Sales', 'Paid-order performance with cuisine, item and bill drill-down')}
+    <div class="fin-toolbar">${finRanges(SALR.range, 'salesRange')}${period}</div>
+    <div class="fin-metrics">${finMetric('Sales value', fmtMoney(t.amt), SAL.label, 'primary')}${finMetric('Quantity', Number(qty || 0).toLocaleString('en-IN'), level === 'bills' ? 'Items in listed bills' : 'Items sold')}${finMetric('Average / item', fmtMoney(qty ? t.amt / qty : 0), 'Sales value ÷ quantity')}${finMetric(level === 'cuisine' ? 'Paid bills' : level === 'bills' ? 'Unique bills' : 'Items listed', Number(uniqueBills || 0).toLocaleString('en-IN'), SAL.label)}</div>
+    ${content}
+  </div>`, true);
 }
 function vExpenses() {
-  if (!EXP) return shell('Expenses', ADMIN_TABS, `<div class="head"><h1>Expenses</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
-  const mkLbl = new Date(EXP.month + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
-  const mkShort = new Date(EXP.month + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
-  const bars = Object.entries(EXP.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  const mx = bars.length ? bars[0][1] : 1;
-  const q = EXPQ.trim().toLowerCase();
-  const elist = q ? EXP.rows.filter(e => e.date.includes(q) || fmtD(e.date).toLowerCase().includes(q) || e.cat.toLowerCase().includes(q) || (e.details || '').toLowerCase().includes(q) || (e.sub || '').toLowerCase().includes(q) || (e.paidBy || '').toLowerCase().includes(q) || String(e.amount).includes(q)) : EXP.rows;
-  const rows = elist.map(e => `<tr><td class="muted">${fmtD(e.date)}</td>
-    <td><span class="cp"><b style="background:${expColor(e.cat)}"></b>${e.cat}</span></td>
-    <td style="white-space:normal">${esc(e.details)} ${e.receipt ? '📎' : ''}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}${e.recurring ? '<span class="chip2">↻ monthly</span>' : ''}</td>
-    <td>${e.paidBy}</td><td style="text-align:right;font-weight:500">${fmt(e.amount)}</td>
-    <td style="width:26px"><button class="del" title="Delete" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
-  const rngLbl = EXPR.range === 'custom' ? `${EXPR.from || '…'} → ${EXPR.to || '…'}` : EXPR.range === 'day' ? new Date((EXPR.date || EXP.month + '-01') + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }) : EXPR.range === 'year' ? (EXPR.year || dayNow().slice(0, 4)) : mkLbl;
-  const dayCount = [...new Set(EXP.rows.map(e => e.date))].length || 1;
-  const byDay = {}; EXP.rows.forEach(e => byDay[e.date] = (byDay[e.date] || 0) + e.amount);
-  const biggest = Object.values(byDay).sort((a, b) => b - a)[0] || 0;
-  const recur = EXP.rows.filter(e => e.recurring).length;
-  const expNav = EXPR.range === 'custom'
-    ? `<input type="date" value="${EXPR.from || ''}" onchange="A.expFrom(this.value)"><span class="muted">→</span><input type="date" value="${EXPR.to || ''}" onchange="A.expTo(this.value)">`
+  if (!EXP) return finLoading('Expenses');
+  const monthKey = EXP.month || dayNow().slice(0, 7);
+  const mkLbl = new Date(monthKey + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Dhaka' });
+  const rangeLabel = EXPR.range === 'custom' ? `${EXPR.from || '…'} → ${EXPR.to || '…'}` : EXPR.range === 'day' ? new Date((EXPR.date || monthKey + '-01') + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }) : EXPR.range === 'year' ? String(EXPR.year || dayNow().slice(0, 4)) : mkLbl;
+  const period = EXPR.range === 'custom'
+    ? finDateRange('exp-from', 'exp-to', EXPR.from, EXPR.to, 'expFrom', 'expTo')
     : EXPR.range === 'day'
-      ? `<input type="date" value="${EXPR.date || EXP.month + '-01'}" onchange="A.expDate(this.value)">`
-      : `<span class="pill cp2" onclick="A.expMonth(-1)">‹</span><span class="pill">${rngLbl}</span><span class="pill cp2" onclick="A.expMonth(1)">›</span>`;
-  return shell('Expenses', ADMIN_TABS, `
-  <div class="head"><h1>Expenses</h1><button class="btn" onclick="A.expModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add expense</button></div>
-  <div class="floors"><div class="fl">
-    <div class="seg accseg">${['day', 'month', 'year', 'custom'].map(r => `<button class="${EXPR.range === r ? 'on' : ''}" onclick="A.expRange('${r}')">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div></div>
-    <div class="fl">${expNav}</div>
-    <div class="legend" style="color:var(--muted)">📎 = photo of receipt attached</div></div>
-  <div class="kpi">
-    <div class="card"><div class="big">${fmtMoney(EXP.total)}</div><small>Total — ${esc(rngLbl)}</small></div>
-    <div class="card"><div class="big">${fmtMoney(EXP.total / dayCount)}</div><small>Average per ${EXPR.range === 'year' ? 'active day' : 'day with expenses'}</small></div>
-    <div class="card"><div class="big" style="color:var(--red)">${fmtMoney(biggest)}</div><small>Biggest single day</small></div>
-    <div class="card"><div class="big">${recur} ↻</div><small>Recurring entries</small></div>
-  </div>
-  <div class="searchrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="exp-q" placeholder="Search date, category, details, paid by, amount…" oninput="A.expSearch(this.value)" value="${esc(EXPQ)}">${EXPQ ? '<button onclick="A.expSearch(&quot;&quot;)">✕</button>' : ''}</div>
-  <div class="egrid">
-    <div class="card ecard">
-      <div class="ch"><span>${mkShort}</span><button class="mini" onclick="A.expModal()">＋ Add</button></div>
-      <div class="big" style="margin-top:12px"><span class="cur">৳</span>${EXP.total.toLocaleString('en-IN')}</div>
-      <div class="muted" style="font-size:10.5px">${EXP.rows.length} entries${q ? ` · ${elist.length} shown` : ''}</div>
-      ${bars.map(([c, v]) => `<div class="cat"><div class="l"><span>${c}</span><span>${fmt(v)}</span></div><div class="track"><i style="width:${Math.max(3, v / mx * 100)}%;background:${expColor(c)}"></i></div></div>`).join('')}
-      <div style="margin-top:16px;border-top:1px solid var(--line);padding-top:9px;font-size:11px;line-height:19px">
-        <div class="muted">Coming up (repeating)</div>
-        ${EXP.comingUp.map(r => `<div style="display:flex;justify-content:space-between"><span>${r.label} · ${fmtD(r.due)}</span><span>${fmt(r.amount)}</span></div>`).join('')}
-      </div>
-    </div>
-    <div class="card" style="padding:15px 10px 12px">
-      <div class="tblwrap" style="max-height:480px"><table><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th style="text-align:right">Amount</th><th></th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6" class="muted" style="padding:14px 8px">${q ? 'No expenses match your search.' : 'No expenses this month.'}</td></tr>`}</tbody></table></div>
-      <div class="strip"><div><small>Sales (without VAT)</small><span>${fmt(EXP.salesNet)}</span></div><em>−</em>
-        <div><small>Expenses</small><span>${fmt(EXP.total)}</span></div><em>=</em>
-        <div><small>Profit so far</small><span style="font-weight:600">${fmt(EXP.salesNet - EXP.total)}</span></div></div>
-    </div>
+      ? `<div class="fin-period"><input class="fin-date" id="exp-date" type="date" value="${esc(EXPR.date || monthKey + '-01')}" onchange="A.expDate(this.value)" aria-label="Expense date"></div>`
+      : finPeriodNav(rangeLabel, 'expNav');
+  const bars = Object.entries(EXP.byCat || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const q = EXPQ.trim().toLowerCase();
+  const elist = q ? EXP.rows.filter(e => [e.date, fmtD(e.date), e.cat, e.details, e.sub, e.paidBy, e.amount].filter(v => v != null).some(v => String(v).toLowerCase().includes(q))) : EXP.rows;
+  const dayCount = new Set(EXP.rows.map(e => e.date)).size || 1;
+  const byDay = {};
+  EXP.rows.forEach(e => byDay[e.date] = (byDay[e.date] || 0) + e.amount);
+  const biggest = Object.entries(byDay).sort((a, b) => b[1] - a[1])[0] || [null, 0];
+  const recurring = EXP.rows.filter(e => e.recurring).length;
+  const rows = elist.map(e => `<tr><td><span class="fin-cell-main">${esc(fmtD(e.date))}</span><span class="fin-cell-sub">${esc(e.date)}</span></td><td><span class="fin-badge"><span class="dot" style="background:${expColor(e.cat)}"></span>${esc(e.cat)}</span></td><td><span class="fin-cell-main" style="white-space:normal">${esc(e.details || '—')}</span>${e.sub ? `<span class="fin-cell-sub">${esc(e.sub)}</span>` : ''}${e.receipt ? '<span class="fin-cell-sub">Receipt attached</span>' : ''}${e.recurring ? '<span class="fin-cell-sub">↻ Recurring</span>' : ''}</td><td>${esc(e.paidBy || '—')}</td><td class="num strong">${fmtMoney(e.amount)}</td><td class="num"><button type="button" class="fin-icon-btn" title="Delete expense" aria-label="Delete expense ${esc(e.details || '')}" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
+  const categories = bars.length ? `<div class="fin-category-list">${bars.map(([cat, amount]) => {
+    const share = EXP.total ? amount / EXP.total * 100 : 0;
+    return `<div class="fin-category-row"><div class="fin-category-name"><span class="dot" style="background:${expColor(cat)}"></span>${esc(cat)}</div><div class="fin-category-value">${fmtMoney(amount)}</div><div class="fin-category-track"><span style="width:${share}%;background:${expColor(cat)}"></span></div><div class="fin-category-share">${Math.round(share)}% of spending</div></div>`;
+  }).join('')}</div>` : '<div class="fin-empty">No category spending in this period.</div>';
+  const upcoming = (EXP.comingUp || []).length ? `<div class="fin-upcoming">${EXP.comingUp.map(r => `<div class="fin-upcoming-row"><div><div class="fin-upcoming-label">${esc(r.label)}</div><div class="fin-upcoming-date">Due ${esc(fmtD(r.due))}</div></div><div class="fin-upcoming-amount">${fmtMoney(r.amount)}</div></div>`).join('')}</div>` : '<div class="fin-empty">No recurring expenses are configured.</div>';
+  return shell('Expenses', ADMIN_TABS, `<div class="fin-page">
+    ${finHead('Expenses', 'Spending, category trends and upcoming recurring costs', '<button type="button" class="fin-btn primary" onclick="A.expModal()">＋ Add expense</button>')}
+    <div class="fin-toolbar">${finRanges(EXPR.range, 'expRange')}${period}</div>
+    <div class="fin-metrics">${finMetric('Total spent', fmtMoney(EXP.total), rangeLabel, 'negative')}${finMetric('Daily average', fmtMoney(EXP.total / dayCount), `Across ${dayCount} active day${dayCount === 1 ? '' : 's'}`)}${finMetric('Largest day', fmtMoney(biggest[1]), biggest[0] ? fmtD(biggest[0]) : 'No expenses', 'warning')}${finMetric('Entries', EXP.rows.length.toLocaleString('en-IN'), `${elist.length} shown · ${recurring} recurring`)}</div>
+    <div class="fin-grid equal"><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Spending by category</div><div class="fin-card-subtitle">${esc(rangeLabel)}</div></div><span class="fin-badge">${bars.length} categories</span></div>${categories}</section><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Coming up</div><div class="fin-card-subtitle">Recurring costs to plan for</div></div><span class="fin-badge purple">${(EXP.comingUp || []).length}</span></div>${upcoming}</section></div>
+    <div class="fin-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="exp-q" placeholder="Search date, category, details, payment method or amount…" oninput="A.expSearch(this.value)" value="${esc(EXPQ)}">${EXPQ ? '<button type="button" onclick="A.expSearch(\'\')" aria-label="Clear expense search">✕</button>' : ''}</div>
+    <section class="fin-card fin-table-card"><div class="fin-table-head"><div><div class="fin-card-title">Expense register</div><div class="fin-card-subtitle">${esc(rangeLabel)} · ${elist.length} of ${EXP.rows.length} entries</div></div><button type="button" class="fin-card-action" onclick="A.expModal()">＋ Add expense</button></div><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th class="num">Amount</th><th class="num">Action</th></tr></thead><tbody>${rows || `<tr><td colspan="6"><div class="fin-empty">${q ? 'No expenses match your search.' : 'No expenses in this period.'}</div></td></tr>`}</tbody><tfoot><tr><td colspan="4">Total · ${elist.length} shown</td><td class="num">${fmtMoney(elist.reduce((s, e) => s + e.amount, 0))}</td><td></td></tr></tfoot></table></div></section>
+    ${EXPR.range === 'month' ? `<div class="fin-profit"><div><div class="fin-profit-label">Sales without VAT</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet)}</div></div><span class="fin-profit-operator">−</span><div><div class="fin-profit-label">Expenses</div><div class="fin-profit-value">${fmtMoney(EXP.total)}</div></div><span class="fin-profit-operator">=</span><div class="fin-profit-result"><div class="fin-profit-label">Net position</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet - EXP.total)}</div></div></div>` : '<div class="fin-note">The sales-minus-expenses comparison is shown in Month view, where the API calculates matching sales totals.</div>'}
   </div>`, true);
 }
 
@@ -575,9 +598,9 @@ function vSettings() {
       <div class="field" style="margin-top:14px"><label>Ticket content on send</label>
         <div class="seg2" id="s-ksend-seg" style="margin-top:8px">
           <button type="button" class="${(ST.settings.kotSend || 'latest') === 'full' ? 'on' : ''}" onclick="A.kotSendSet('full')">FULL KOT</button>
-          <button type="button" class="${(ST.settings.kotSend || 'latest') === 'latest' ? 'on' : ''}" onclick="A.kotSendSet('latest')">LATEST ONLY</button>
+          <button type="button" class="${(ST.settings.kotSend || 'latest') === 'latest' ? 'on' : ''}" onclick="A.kotSendSet('latest')">LATEST KOT ONLY</button>
         </div>
-        <div class="muted" style="font-size:10.5px;line-height:16px;margin-top:8px">After items were already sent, print only the newly sent items (ADD-ON ticket) instead of the whole order again. First ticket is always the same. Reprints always print the full order.</div></div>
+        <div class="muted" style="font-size:10.5px;line-height:16px;margin-top:8px"><b>LATEST KOT ONLY</b> prints only the items sent now, labelled TICKET 1, TICKET 2, TICKET 3… by send. <b>FULL KOT</b> reprints the affected station’s complete history with every earlier ticket on the same page. Manual reprints and pay-first always print the full order.</div></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Print roll size</div>
@@ -823,7 +846,7 @@ function kotLines(o, station) {
 /* ticket groups: parent plate lines with their components as children (recipe qty — never multiplied by order qty) */
 function kotGroups(o, station) {
   const out = [];
-  const meta = i => ({ bt: i.batch || i.sentAt, st: (station === 'barista' ? i.cstatus : i.kstatus) || 'cooking' });
+  const meta = i => ({ bt: i.batchNo || i.batch || i.sentAt, st: (station === 'barista' ? i.cstatus : i.kstatus) || 'cooking' });
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
     const comps = (i.components || []).length ? i.components : null;
@@ -847,7 +870,7 @@ function kotGroupsAll(o) {
   const out = [];
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const comps = (i.components || []).length ? i.components : [];
-    out.push({ qty: i.qty, name: i.name, bt: i.batch || i.sentAt, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
+    out.push({ qty: i.qty, name: i.name, bt: i.batchNo || i.batch || i.sentAt, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
   });
   return out;
 }
@@ -888,6 +911,45 @@ function parseOpts() {
     const mm = l.match(/^(.*?)\s*\|\s*\+(\d+)\s*$/);
     return mm ? { l: mm[1].trim(), d: +mm[2] } : { l: l, d: 0 };
   }) })).filter(g => g.g && g.c.length);
+}
+
+/* Render one KOT page. Every batch is labelled with the order's original global
+   send number (TICKET 1..N). FULL KOT, manual reprints and pay-first pass the
+   station's complete history; LATEST KOT ONLY passes only the newest batch, so
+   the ticket shows just "TICKET N" and the items sent in that batch. */
+function kotTicketHTML(o, items, kind) {
+  if (!o || !items || !items.length) return '';
+  kind = kind || 'kitchen';
+  const btOf = i => i.batchNo || i.bt || i.batch || i.sentAt || 0;
+  const allBts = [...new Set((o.items || []).filter(i => i.sentAt).map(btOf))].sort((a, b) => a - b);
+  const bts = [...new Set(items.map(btOf))].sort((a, b) => a - b);
+  const ticketNo = bt => {
+    const original = (o.items || []).find(i => i.sentAt && btOf(i) === bt);
+    if (original && original.batchNo) return original.batchNo;
+    const i = allBts.indexOf(bt);
+    return i >= 0 ? i + 1 : bts.indexOf(bt) + 1;
+  };
+  const style1 = ST.settings.kotStyle !== '2';
+  const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
+  const waiters = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+  const wline = `Waiter: ${esc(waiters.length ? waiters.join(', ') : '—')}`;
+  const now = new Date();
+  const dstr = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short' }).toUpperCase();
+  const tstr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
+  const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
+  const row = i => style1
+    ? `<div class="r-it kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`
+    : `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`;
+  const body = bts.map(bt => `<div class="kot-batch-label">Ticket ${ticketNo(bt)}</div>${items.filter(i => btOf(i) === bt).map(row).join('')}`).join('');
+  const meta = `<div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
+    ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div><div>#${o.no} · ${wline}</div>`}`;
+  return style1 ? `<div class="rcpt rcpt1 kot kot-page">
+    ${ST.settings.logo ? `<img class="r-logo" src="${esc(ST.settings.logo)}" alt="logo">` : ''}
+    <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
+    <div class="r-title">${title} · #${o.no}</div><div class="r-dash"></div>
+    <div class="r-meta">${meta}</div><div class="r-dash"></div><div class="r-items">${body}</div></div>`
+    : `<div class="rcpt kot kot-page"><div class="rc-name">${esc(ST.settings.name)}</div><div class="rc-kot">${title}</div>
+    <div class="rc-sub">#${o.no}</div><div class="kot-meta">${meta}</div><div class="kot-dash"></div><div class="kot-items">${body}</div></div>`;
 }
 
 const A = {
@@ -971,10 +1033,11 @@ const A = {
   async send(oid) {
     const oo = ST.orders.find(x => x.id === oid);
     const hadPending = oo ? oo.items.some(i => !i.sentAt) : false;
-    const hadSent = oo ? oo.items.some(i => i.sentAt) : false;
+    if (!hadPending) return toast('⚠ Nothing new to send');
     const snap = optimistic(oid, o => {
-      const t = Date.now();
-      o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
+      const t = Date.now(), batchNo = (o.sendSeq || 0) + 1;
+      o.sendSeq = batchNo;
+      o.items.forEach(i => { if (!i.sentAt) { i.sentAt = t; i.batch = t; i.batchNo = batchNo; } });
       if (o.status !== 'paid') o.status = 'cooking';
     });
     try {
@@ -982,24 +1045,26 @@ const A = {
       await refresh();
       const mode = ST.settings.kotMode || 'split';
       const latestOnly = (ST.settings.kotSend || 'latest') === 'latest';
-      if (mode !== 'off' && oo) {
-        const fr = ST.orders.find(x => x.id === oid) || oo;
-        /* latest-only: print just the batch the server stamped on this send (i.batch === fr.sentAt) */
-        const newly = latestOnly && hadPending && fr.sentAt ? fr.items.filter(i => i.sentAt && i.batch === fr.sentAt) : null;
-        if (newly && !newly.length) { toast('Sent to kitchen 🔥 · nothing new to print'); return; }
-        const isAddon = !!(newly && newly.length && hadSent); /* first send prints plain, no ADD-ON badge */
-        const src = isAddon ? { ...fr, items: newly } : fr;
-        const tno = isAddon ? kind => new Set((kind === 'all' ? kotGroupsAll(fr) : kotGroups(fr, kind)).map(g => g.bt || 0)).size : null;
+      const fr = ST.orders.find(x => x.id === oid);
+      if (mode !== 'off' && fr) {
+        const latestBatch = fr.sendSeq || fr.sentAt;
+        const batchOf = i => i.batchNo || i.batch || i.sentAt;
+        const touched = items => items.some(i => (i.bt || i.sentAt) === latestBatch);
+        /* LATEST KOT ONLY: the ticket carries only this send's batch. FULL KOT: the
+           ticket carries the station's complete history. Either way each batch keeps
+           its original global number, and only stations touched by this send print. */
+        const src = latestOnly ? { ...fr, items: fr.items.filter(i => i.sentAt && batchOf(i) === latestBatch) } : fr;
+        const docs = [];
         if (mode === 'all') {
           const all = kotGroupsAll(src);
-          if (all.length) A.printKOT(src, all, 'all', tno ? tno('all') : 0);
-          toast('Sent to kitchen 🔥 · 1 ticket printed');
+          if (all.length) docs.push({ o: src, items: all, kind: 'all' });
         } else {
-          const kl = kotGroups(src, 'kitchen'), bl = kotGroups(src, 'barista');
-          if (kl.length) A.printKOT(src, kl, 'kitchen', tno ? tno('kitchen') : 0);
-          if (bl.length) A.printKOT(src, bl, 'barista', tno ? tno('barista') : 0);
-          toast('Sent to kitchen 🔥' + (kl.length || bl.length ? ' · tickets printed' : ''));
+          const kitchen = kotGroups(src, 'kitchen'), cafe = kotGroups(src, 'barista');
+          if (touched(kitchen)) docs.push({ o: src, items: kitchen, kind: 'kitchen' });
+          if (touched(cafe)) docs.push({ o: src, items: cafe, kind: 'barista' });
         }
+        const printed = A.printKOTDocuments(docs);
+        toast('Sent to kitchen 🔥' + (printed ? ` · ${printed} ticket${printed > 1 ? 's' : ''} printed` : ''));
       } else toast('Sent to kitchen 🔥');
     }
     catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
@@ -1049,7 +1114,7 @@ const A = {
     A.rollCss();
     const o = typeof ref === 'object' ? ref : (ST.orders.find(x => x.id === ref) || await api(`/api/orders/${ref}`).catch(() => null));
     if (!o) { toast('⚠ Order not found'); return; }
-    const paid = o.status === 'paid';
+    const paid = o.status === 'paid' || !!o.paidEarly;
     const tkLbl2 = ST.settings.tkLabel || 'Takeaway';
     const tname = o.takeaway ? tkLbl2 : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?');
     const when = new Date(o.paidAt || o.earlyPayAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
@@ -1126,55 +1191,15 @@ const A = {
     const pr = document.getElementById('print-root');
     if (pr) pr.classList.toggle('roll80', roll === '80');
   },
-  printKOT(o, items, kind, addonNo) {
-    if (!o || !items || !items.length) return;
+  printKOTDocuments(docs) {
+    const valid = (docs || []).filter(d => d && d.o && d.items && d.items.length);
+    if (!valid.length) return 0;
     A.rollCss();
-    kind = kind || 'kitchen';
-    const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
-    const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean);
-    const wline = `Waiter: ${esc(wl.length ? wl.join(', ') : '—')}`;
-    const when = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    const rows = items.map(i => `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`).join('');
-    const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
-    if (ST.settings.kotStyle !== '2') {
-      /* print style 1 — new thermal-mono KOT (no prices, batch dividers, cup marks) */
-      const dt = new Date();
-      const dstr = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).toUpperCase();
-      const tstr = dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true });
-      const row1 = i => `<div class="r-it kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`;
-      const bts = [...new Set(items.map(i => i.bt || 0))];
-      let html1 = '';
-      bts.forEach((bt, bi) => {
-        if (bi > 0) html1 += `<div class="r-dash r-bdiv"><span>NEW</span></div>`;
-        html1 += items.filter(i => (i.bt || 0) === bt).map(row1).join('');
-      });
-      document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1 kot">
-      ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
-      <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
-      <div class="r-title">${title}${o.takeaway ? '' : ' · #' + o.no}</div>
-      ${o.takeaway ? `<div class="r-no">#${o.no}</div>` : ''}
-      ${addonNo ? `<div class="r-dash"><span>ADD-ON · TICKET ${addonNo}</span></div>` : '<div class="r-dash"></div>'}
-      <div class="r-meta">
-        <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-        ${o.takeaway ? '' : `<div class="r-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
-        ${o.takeaway ? '' : `<div>${wline}</div>`}
-        ${o.takeaway ? `<div class="r-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : ''}
-      </div>
-      <div class="r-dash"></div>
-      <div class="r-items">${html1}</div></div>`;
-    } else {
-    document.getElementById('print-root').innerHTML = `<div class="rcpt kot">
-      <div class="rc-name">${esc(ST.settings.name)}</div>
-      <div class="rc-kot">${title}</div>
-      ${o.takeaway ? `<div class="rc-sub">#${o.no}</div><div class="rc-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : `<div class="rc-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
-      ${addonNo ? `<div class="rc-sub">ADD-ON · TICKET ${addonNo}</div>` : ''}
-      <div class="kot-meta"><span>${o.takeaway ? when : '#' + o.no + ' &nbsp; ' + when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
-      <div class="kot-dash"></div>
-      <div class="kot-items">${rows}</div>
-    </div>`;
-    }
+    document.getElementById('print-root').innerHTML = valid.map(d => kotTicketHTML(d.o, d.items, d.kind)).join('');
     window.print();
+    return valid.length;
   },
+  printKOT(o, items, kind) { return A.printKOTDocuments([{ o, items, kind }]); },
   reprintKOT(oid) {
     const o = typeof oid === 'object' ? oid : ST.orders.find(x => x.id === oid);
     if (!o) return;
@@ -1201,8 +1226,26 @@ const A = {
   },
   async pay(oid, method, paid, mode) {
     try {
+      const before = ST.orders.find(x => x.id === oid);
+      const hadPending = !!(before && before.items.some(i => !i.sentAt));
       const o = await api(`/api/orders/${oid}/${mode === 'payfirst' ? 'payfirst' : 'pay'}`, { method: 'POST', body: JSON.stringify(paid != null ? { method, paid } : { method }) });
       closeModalFn(); await refresh();
+      const kmode = ST.settings.kotMode || 'split';
+      if (hadPending && kmode !== 'off') {
+        const fr = ST.orders.find(x => x.id === oid) || o;
+        const batch = fr.sendSeq;
+        const touched = items => items.some(i => (i.bt || i.batchNo || i.sentAt) === batch);
+        const docs = [];
+        if (kmode === 'all') {
+          const all = kotGroupsAll(fr);
+          if (all.length) docs.push({ o: fr, items: all, kind: 'all' });
+        } else {
+          const kitchen = kotGroups(fr, 'kitchen'), cafe = kotGroups(fr, 'barista');
+          if (touched(kitchen)) docs.push({ o: fr, items: kitchen, kind: 'kitchen' });
+          if (touched(cafe)) docs.push({ o: fr, items: cafe, kind: 'barista' });
+        }
+        A.printKOTDocuments(docs);
+      }
       toast(mode === 'payfirst' ? `${o.token ? o.token + ' #' + o.no : 'Order'} paid · ${fmt(o.total)} (${method}) · kitchen notified` : `Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`);
       A.printBill(o);
     } catch (e) { toast('⚠ ' + e.message); }
@@ -1344,36 +1387,46 @@ const A = {
   /* expenses */
   expModal() { A_modals.exp(); },
   async saveExpense() {
-    const body = { date: $('#e-date').value, cat: $('#e-cat').value, details: $('#e-det').value, sub: $('#e-sub').value, paidBy: $('#e-pay').value, amount: +$('#e-amt').value };
-    if (!body.amount) return toast('⚠ Enter an amount');
-    await api('/api/expenses', { method: 'POST', body: JSON.stringify(body) }); closeModalFn(); toast('Expense saved');
-    await loadExpenses(); await refresh();
+    const body = { date: $('#e-date').value, cat: $('#e-cat').value, details: $('#e-det').value.trim(), sub: $('#e-sub').value.trim(), paidBy: $('#e-pay').value, amount: +$('#e-amt').value };
+    if (!body.date || !body.details || !(body.amount > 0)) return toast('⚠ Date, details and a positive amount are required');
+    try {
+      await api('/api/expenses', { method: 'POST', body: JSON.stringify(body) });
+      closeModalFn();
+      if (VIEW.name === 'expenses') await reloadFinance('expenses');
+      if (VIEW.name === 'dash') { SUM = null; await loadSummary(); }
+      await refresh(); render(); toast('Expense saved ✓');
+    } catch (e) { toast('⚠ ' + e.message); }
   },
-  async delExpense(id) { confirmModal('Delete this expense entry permanently?', async () => { await api(`/api/expenses/${id}`, { method: 'DELETE' }); await loadExpenses(); await refresh(); toast('Expense deleted'); }, 'Delete'); },
-  async accRange(r) { ACCR.range = r; if (r === 'day' && !ACCR.date) ACCR.date = ACC ? ACC.start : null; if (r === 'month' && !ACCR.month) ACCR.month = ACC ? ACC.start.slice(0, 7) : null; if (r === 'year' && !ACCR.year) ACCR.year = ACC ? ACC.start.slice(0, 4) : null; render(); await loadAccount(); render(); },
-  async accNav(d) {
-    if (ACCR.range === 'day') { const base = ACCR.date || ACC.start; const dt = new Date(base + 'T12:00:00Z'); dt.setUTCDate(dt.getUTCDate() + d); ACCR.date = dt.toISOString().slice(0, 10); }
-    else if (ACCR.range === 'month') { const base = ACCR.month || ACC.start.slice(0, 7); const dt = new Date(base + '-02T12:00:00Z'); dt.setUTCMonth(dt.getUTCMonth() + d); ACCR.month = dt.toISOString().slice(0, 7); }
-    else if (ACCR.range === 'year') { ACCR.year = String((+(ACCR.year || ACC.start.slice(0, 4))) + d); }
-    render(); await loadAccount(); render();
+  async delExpense(id) {
+    confirmModal('Delete this expense entry permanently?', async () => {
+      try {
+        await api(`/api/expenses/${id}`, { method: 'DELETE' });
+        if (VIEW.name === 'expenses') await reloadFinance('expenses');
+        if (VIEW.name === 'dash') { SUM = null; await loadSummary(); }
+        await refresh(); render(); toast('Expense deleted');
+      } catch (e) { toast('⚠ ' + e.message); }
+    }, 'Delete');
   },
-  async accToday() { ACCR.date = dayNow(); render(); await loadAccount(); render(); },
-  async accFrom(v) { ACCR.from = v; render(); await loadAccount(); render(); },
-  async accTo(v) { ACCR.to = v; render(); await loadAccount(); render(); },
-  async salesRange(r) { SALR.level = 'cuisine'; SALR.cat = SALR.menuId = SALR.name = null; SALR.range = r; if (r === 'day' && !SALR.date) SALR.date = SAL ? SAL.start : null; if (r === 'month' && !SALR.month) SALR.month = SAL ? SAL.start.slice(0, 7) : null; if (r === 'year' && !SALR.year) SALR.year = SAL ? SAL.start.slice(0, 4) : null; render(); await loadSales(); render(); },
-  async salNav(d) {
-    if (SALR.range === 'day') { const base = SALR.date || SAL.start; const dt = new Date(base + 'T12:00:00Z'); dt.setUTCDate(dt.getUTCDate() + d); SALR.date = dt.toISOString().slice(0, 10); }
-    else if (SALR.range === 'month') { const base = SALR.month || SAL.start.slice(0, 7); const dt = new Date(base + '-02T12:00:00Z'); dt.setUTCMonth(dt.getUTCMonth() + d); SALR.month = dt.toISOString().slice(0, 7); }
-    else if (SALR.range === 'year') { SALR.year = String((+(SALR.year || SAL.start.slice(0, 4))) + d); }
-    render(); await loadSales(); render();
+  async accRange(r) { finSetRange(ACCR, r, ACC && ACC.start); await reloadFinance('account'); },
+  async accNav(d) { finMoveRange(ACCR, d); await reloadFinance('account'); },
+  async accToday() { ACCR.date = dayNow(); await reloadFinance('account'); },
+  async accFrom(v) { ACCR.from = v; await reloadFinance('account'); },
+  async accTo(v) { ACCR.to = v; await reloadFinance('account'); },
+  async salesRange(r) {
+    SALR.level = 'cuisine'; SALR.cat = SALR.menuId = SALR.name = null;
+    finSetRange(SALR, r, SALR.date || (SALR.month ? SALR.month + '-01' : null));
+    await reloadFinance('sales');
   },
-  async salFrom(v) { SALR.from = v; render(); await loadSales(); render(); },
-  async salTo(v) { SALR.to = v; render(); await loadSales(); render(); },
-  async salesItem(cat) { SALR.level = 'item'; SALR.cat = cat; render(); await loadSales(); render(); },
-  async salesBills(menuId, name) { SALR.level = 'bills'; SALR.menuId = menuId || null; SALR.name = name; render(); await loadSales(); render(); },
-  async salesHome() { SALR.level = 'cuisine'; SALR.cat = SALR.menuId = SALR.name = null; render(); await loadSales(); render(); },
+  async salNav(d) { finMoveRange(SALR, d); await reloadFinance('sales'); },
+  async salFrom(v) { SALR.from = v; await reloadFinance('sales'); },
+  async salTo(v) { SALR.to = v; await reloadFinance('sales'); },
+  async salesItem(cat) { SALR.level = 'item'; SALR.cat = cat; SALR.menuId = SALR.name = null; await reloadFinance('sales'); },
+  async salesBills(menuId, name) { SALR.level = 'bills'; SALR.menuId = menuId || null; SALR.name = name; await reloadFinance('sales'); },
+  async salesHome() { SALR.level = 'cuisine'; SALR.cat = SALR.menuId = SALR.name = null; await reloadFinance('sales'); },
   cashModal(dir) {
+    const date = ACCR.range === 'day' ? (ACCR.date || (ACC && ACC.start) || dayNow()) : dayNow();
     modal(`<h3>${dir === 'in' ? 'Cash in — add to hand' : 'Cash out — paid from hand'}</h3>
+      <div class="muted" style="font-size:11px;margin:-7px 0 12px">Posting to ${esc(date)}</div>
       <div class="field"><label>Label — what is this for</label><input id="ce-label" maxlength="60" placeholder="${dir === 'in' ? 'Owner deposit' : 'Supplier advance'}"></div>
       <div class="field"><label>Paid by</label><select id="ce-by"><option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option></select></div>
       <div class="field"><label>Amount (৳)</label><input id="ce-amt" type="number" min="1" placeholder="0"></div>
@@ -1381,44 +1434,36 @@ const A = {
   },
   async cashSave(dir) {
     try {
-      const body = { dir, label: $('#ce-label').value, paidBy: $('#ce-by').value, amount: +$('#ce-amt').value };
-      if (!body.label || !body.amount) return toast('⚠ Label and amount required');
+      const date = ACCR.range === 'day' ? (ACCR.date || (ACC && ACC.start) || dayNow()) : dayNow();
+      const body = { dir, label: $('#ce-label').value.trim(), paidBy: $('#ce-by').value, amount: +$('#ce-amt').value, when: new Date(date + 'T12:00:00+06:00').getTime() };
+      if (!body.label || !(body.amount > 0)) return toast('⚠ Label and a positive amount are required');
       await api('/api/cash-entries', { method: 'POST', body: JSON.stringify(body) });
-      A.close(); await loadAccount(); render(); toast('Cash entry saved ✓');
+      A.close(); await reloadFinance('account'); toast('Cash entry saved ✓');
     } catch (e) { toast('⚠ ' + e.message); }
   },
-  async delCash(id) { try { await api('/api/cash-entries/' + id, { method: 'DELETE' }); await loadAccount(); render(); toast('Entry removed'); } catch (e) { toast('⚠ ' + e.message); } },
+  async delCash(id) { try { await api('/api/cash-entries/' + id, { method: 'DELETE' }); await reloadFinance('account'); toast('Entry removed'); } catch (e) { toast('⚠ ' + e.message); } },
   printDaySheet() {
     if (!ACC) return;
     const t = ACC.totals;
+    A.rollCss();
+    const line = (label, value) => `<div class="r-tot"><span>${esc(label)}</span><span>${value}</span></div>`;
     document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1">
-      <div class="r-name">${esc((ST.settings.name || '')).toUpperCase()} — DAY SHEET</div>
-      <div class="r-title">${esc(ACC.label)}</div>
-      <div class="r-dash"></div>
-      <div class="r-meta">
-        <div style="display:flex;justify-content:space-between"><span class="lbl2">BROUGHT FORWARD</span><span>${fmtMoney(ACC.opening)}</span></div>
-        <div style="display:flex;justify-content:space-between"><span class="lbl2">SELL</span><span>${fmtMoney(t.sell)}</span></div>
-        <div style="display:flex;justify-content:space-between"><span class="lbl2">TOTAL CASH</span><span><b>${fmtMoney(ACC.opening + t.sell)}</b></span></div>
-        <div style="display:flex;justify-content:space-between"><span class="lbl2">COST</span><span>${fmtMoney(t.cost)}</span></div>
-        ${t.inn ? `<div style="display:flex;justify-content:space-between"><span class="lbl2">CASH ADDED</span><span>+${fmtMoney(t.inn)}</span></div>` : ''}
-        ${t.out ? `<div style="display:flex;justify-content:space-between"><span class="lbl2">CASH PAID OUT</span><span>−${fmtMoney(t.out)}</span></div>` : ''}
-        <div style="display:flex;justify-content:space-between"><span class="lbl2">BALANCE (CARRIES FORWARD)</span><span><b>${fmtMoney(t.closing)}</b></span></div>
-      </div>
-      <div class="r-dash"></div>
-      ${ACC.entries.length ? `<div class="r-meta">${ACC.entries.map(e => `<div style="display:flex;justify-content:space-between"><span class="lbl2">${e.dir === 'in' ? 'IN' : 'OUT'} · ${esc(e.label)}</span><span>${e.dir === 'in' ? '+' : '−'}${fmtMoney(e.amount)}</span></div>`).join('')}</div><div class="r-dash"></div>` : ''}
-      <div class="r-foot">MegaPOS · day sheet · ${esc(ACC.label)}</div></div>`;
+      <div class="r-name">${esc(ST.settings.name || '').toUpperCase()}</div><div class="r-title">ACCOUNT DAY SHEET</div><div class="r-title">${esc(ACC.label)}</div><div class="r-dash"></div>
+      <div class="r-meta">${line('BROUGHT FORWARD', fmtMoney(ACC.opening))}${line('SALES RECEIVED', fmtMoney(t.sell))}${line('CASH BEFORE COSTS', fmtMoney(ACC.opening + t.sell))}${line('EXPENSES', '−' + fmtMoney(t.cost))}${line('CASH IN', '+' + fmtMoney(t.inn))}${line('CASH OUT', '−' + fmtMoney(t.out))}</div>
+      <div class="r-dash"></div><div class="r-total"><span>CLOSING BALANCE</span><span>${fmtMoney(t.closing)}</span></div>
+      ${ACC.entries.length ? `<div class="r-dash"></div><div class="r-meta">${ACC.entries.map(e => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${e.dir === 'in' ? 'IN' : 'OUT'} · ${esc(e.label)}</span><span>${e.dir === 'in' ? '+' : '−'}${fmtMoney(e.amount)}</span></div>`).join('')}</div>` : ''}
+      <div class="r-foot">MegaPOS · ${esc(ACC.label)}<br>Closing balance carries forward</div></div>`;
     window.print();
   },
-  async expRange(r) { EXPR.range = r; if (r === 'month' && !EXPR.month) EXPR.month = EXP ? EXP.month : null; if (r === 'year' && !EXPR.year) EXPR.year = EXP && EXP.year ? String(EXP.year) : dayNow().slice(0, 4); if (r === 'day' && !EXPR.date) EXPR.date = EXP ? EXP.month + '-01' : null; render(); await loadExpenses(); render(); },  async expFrom(v) { EXPR.from = v; render(); await loadExpenses(); render(); },
-  async expTo(v) { EXPR.to = v; render(); await loadExpenses(); render(); },
-  async expDate(v) { EXPR.date = v; render(); await loadExpenses(); render(); },
-
-  async expMonth(d) { EXPR.range = 'month';
-    const [y, m] = (EXP ? EXP.month : new Date().toISOString().slice(0, 7)).split('-').map(Number);
-    const dt = new Date(Date.UTC(y, m - 1 + d, 1));
-    EMO = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
-    await loadExpenses(); render();
+  async expRange(r) {
+    const base = EXPR.date || (EXPR.month ? EXPR.month + '-01' : null) || (EXP && EXP.month ? EXP.month + '-01' : null);
+    finSetRange(EXPR, r, base);
+    await reloadFinance('expenses');
   },
+  async expNav(d) { finMoveRange(EXPR, d); await reloadFinance('expenses'); },
+  async expFrom(v) { if (!v) { render(); return; } EXPR.from = v; await reloadFinance('expenses'); },
+  async expTo(v) { if (!v) { render(); return; } EXPR.to = v; await reloadFinance('expenses'); },
+  async expDate(v) { if (!v) { render(); return; } EXPR.date = v; await reloadFinance('expenses'); },
   /* menu admin */
   itemModal(id) { A_modals.item(id); },
   menuSearch(q) { ADMQ = q; render(); const el = $('#adm-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
@@ -1460,7 +1505,7 @@ const A = {
   async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
   async billStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ billStyle: v }) }); await refresh(); toast('Bill print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotStyle: v }) }); await refresh(); toast('KOT print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
-  async kotSendSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotSend: m }) }); await refresh(); toast('On send: ' + (m === 'latest' ? 'LATEST ONLY' : 'FULL KOT')); } catch (e) { toast('⚠ ' + e.message); } },
+  async kotSendSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotSend: m }) }); await refresh(); toast('On send: ' + (m === 'latest' ? 'LATEST KOT ONLY' : 'FULL KOT')); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
     const body = { name: $('#s-name').value, openingBalance: $('#s-ob') ? +$('#s-ob').value || 0 : undefined, addr: $('#s-addr') ? $('#s-addr').value : undefined, phone: $('#s-phone') ? $('#s-phone').value : undefined, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
@@ -1534,7 +1579,9 @@ async function refresh(force = false) {
   if (!MODAL_OPEN) render();
 }
 let ACC = null, ACCR = { range: 'day', date: null, month: null, year: null, from: null, to: null };
-async function loadAccount() { ACC = await api('/api/account' + accQs()); }
+let SAL = null, SALR = { range: 'month', month: null, year: null, date: null, from: null, to: null, level: 'cuisine', cat: null, menuId: null, name: null };
+let EXPR = { range: 'month', month: null, year: null, date: null, from: null, to: null };
+const FIN_REQ = { account: 0, sales: 0, expenses: 0 };
 function accQs() {
   const p = new URLSearchParams({ range: ACCR.range });
   if (ACCR.range === 'day' && ACCR.date) p.set('date', ACCR.date);
@@ -1543,10 +1590,6 @@ function accQs() {
   if (ACCR.range === 'custom') { if (ACCR.from) p.set('from', ACCR.from); if (ACCR.to) p.set('to', ACCR.to); }
   return '?' + p.toString();
 }
-const fmtMoney = v => '৳' + Math.round(v).toLocaleString('en-IN');
-const escA = v => esc(v).replace(/'/g, "\\'");
-async function loadSales() { SAL = await api('/api/sales' + salQs()); }
-let SAL = null, SALR = { range: 'month', month: null, year: null, date: null, from: null, to: null, level: 'cuisine', cat: null, menuId: null, name: null };
 function salQs() {
   const p = new URLSearchParams({ range: SALR.range, level: SALR.level });
   if (SALR.range === 'day' && SALR.date) p.set('date', SALR.date);
@@ -1557,8 +1600,51 @@ function salQs() {
   if (SALR.level === 'bills') { if (SALR.menuId) p.set('menuId', SALR.menuId); if (SALR.name) p.set('name', SALR.name); }
   return '?' + p.toString();
 }
-async function loadExpenses() { EXP = await api('/api/expenses' + (EXPR.range === 'custom' && EXPR.from && EXPR.to ? '?from=' + EXPR.from + '&to=' + EXPR.to : EXPR.range === 'year' && EXPR.year ? '?year=' + EXPR.year : EXPR.range === 'day' && EXPR.date ? '?from=' + EXPR.date + '&to=' + EXPR.date : EMO ? '?month=' + EMO : '')); EMO = EXP.month; }
-let EXPR = { range: 'month', month: null, year: null, date: null, from: null, to: null };
+function expQs() {
+  const p = new URLSearchParams(), today = dayNow();
+  if (EXPR.range === 'custom') {
+    p.set('from', EXPR.from || EXPR.to || today);
+    p.set('to', EXPR.to || EXPR.from || today);
+  } else if (EXPR.range === 'day') {
+    const day = EXPR.date || today;
+    p.set('from', day); p.set('to', day);
+  } else if (EXPR.range === 'year') p.set('year', EXPR.year || today.slice(0, 4));
+  else if (EXPR.range === 'month') p.set('month', EXPR.month || today.slice(0, 7));
+  return '?' + p.toString();
+}
+async function loadAccount() {
+  const request = ++FIN_REQ.account, qs = accQs();
+  const data = await api('/api/account' + qs);
+  if (request !== FIN_REQ.account) return false;
+  ACC = data;
+  return true;
+}
+async function loadSales() {
+  const request = ++FIN_REQ.sales, qs = salQs();
+  const data = await api('/api/sales' + qs);
+  if (request !== FIN_REQ.sales) return false;
+  SAL = data;
+  return true;
+}
+async function loadExpenses() {
+  const request = ++FIN_REQ.expenses, qs = expQs();
+  const data = await api('/api/expenses' + qs);
+  if (request !== FIN_REQ.expenses) return false;
+  EXP = data;
+  return true;
+}
+async function reloadFinance(name) {
+  if (!['account', 'sales', 'expenses'].includes(name)) return false;
+  if (VIEW.name === name) {
+    if (name === 'account') ACC = null;
+    else if (name === 'sales') SAL = null;
+    else EXP = null;
+    render();
+  }
+  const loaded = name === 'account' ? await loadAccount() : name === 'sales' ? await loadSales() : await loadExpenses();
+  if (loaded && VIEW.name === name) render();
+  return loaded;
+}
 async function loadSummary() { SUM = await api('/api/summary'); }
 
 async function route() {
@@ -1566,9 +1652,12 @@ async function route() {
   const seg = h.split('/').filter(Boolean);
   VIEW = { name: seg[0] || 'tables' };
   if (seg[0] === 't') { VIEW = { name: 'order', id: seg[1] }; }
-  else if (seg[0] === 'admin') { VIEW = { name: seg[1] || 'dash' }; if (VIEW.name === 'dash') await loadSummary(); if (VIEW.name === 'expenses' && !EMO) EMO = null; if (VIEW.name === 'expenses') await loadExpenses();
-    if (VIEW.name === 'account') await loadAccount(); if (VIEW.name === 'sales') await loadSales();
-    if (VIEW.name === 'staff') { VIEW.sub = seg[2] || 'dashboard'; await loadSL(); } }
+  else if (seg[0] === 'admin') {
+    VIEW = { name: seg[1] || 'dash' };
+    if (VIEW.name === 'dash') await loadSummary();
+    if (['account', 'sales', 'expenses'].includes(VIEW.name)) await reloadFinance(VIEW.name);
+    if (VIEW.name === 'staff') { VIEW.sub = seg[2] || 'dashboard'; await loadSL(); }
+  }
   else if (!['tables', 'takeaway', 'orders', 'kitchen', 'barista', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
   render();
 }
@@ -1582,10 +1671,13 @@ async function poll() {
     const kotIds = VIEW.name === 'kitchen' ? () => ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt)).map(o => o.id) : null;
     const before = kotIds ? kotIds() : null;
     ST = await api('/api/state');
+    let financeCurrent = true;
     if (VIEW.name === 'dash') await loadSummary();
-    if (VIEW.name === 'expenses') await loadExpenses();
+    if (VIEW.name === 'account') financeCurrent = await loadAccount();
+    if (VIEW.name === 'sales') financeCurrent = await loadSales();
+    if (VIEW.name === 'expenses') financeCurrent = await loadExpenses();
     if (VIEW.name === 'staff') await loadSL();
-    render();
+    if (financeCurrent) render();
     if (kotIds) {
       const after = kotIds();
       const fresh = after.filter(id => !before.includes(id));

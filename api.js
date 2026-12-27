@@ -4,6 +4,19 @@ const store = require('./store');
 
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const readBody = req => new Promise(r => { let d = ''; req.on('data', c => d += c); req.on('end', () => { try { r(d ? JSON.parse(d) : {}); } catch { r({}); } }); });
+const markSent = (o, items, t) => {
+  const batchNo = (+o.sendSeq || 0) + 1;
+  o.sendSeq = batchNo;
+  items.forEach(i => {
+    i.sentAt = t;
+    i.batch = t;
+    i.batchNo = batchNo;
+    if (!i.kstatus) i.kstatus = 'cooking';
+    if (!i.cstatus) i.cstatus = 'cooking';
+  });
+  o.sentAt = t;
+  return batchNo;
+};
 
 const ON_VERCEL = process.env.VERCEL === '1' || !!process.env.VERCEL_ENV;
 
@@ -36,8 +49,9 @@ async function handle(req, res) {
     }
     if (p === '/api/expenses' && m === 'GET') {
       const db = await store.read();
-      const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+      let from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (from && to) {
+        if (from > to) [from, to] = [to, from];
         const rows = db.expenses.filter(e => e.date >= from && e.date <= to).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
         const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
         rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
@@ -54,7 +68,10 @@ async function handle(req, res) {
       const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
       const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
       rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-      const paid = db.orders.filter(o => o.status === 'paid' && core.dayKey(o.paidAt).startsWith(mk));
+      const paid = db.orders.filter(o => {
+        const t = o.status === 'paid' ? o.paidAt : (o.paidEarly && o.status !== 'paid' ? o.earlyPayAt : null);
+        return !!t && core.dayKey(t).startsWith(mk);
+      });
       const todayDom = +core.dayKey().slice(8);
       const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : core.nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
       return json(res, 200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0), 0), comingUp });
@@ -585,7 +602,8 @@ async function handle(req, res) {
         if (act === 'send') {
           const pend = o.items.filter(i => !i.sentAt);
           if (!pend.length) return { code: 400, body: { error: 'Nothing new to send' } };
-          const t = Date.now(); pend.forEach(i => { i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; }); o.sentAt = t;
+          const t = Date.now();
+          markSent(o, pend, t);
           if (o.status !== 'paid') o.status = 'cooking';
         } else if (act === 'ready') {
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
@@ -607,7 +625,7 @@ async function handle(req, res) {
           if (!o.takeaway) return { code: 400, body: { error: 'Collect is for takeaway orders' } };
           if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.items.forEach(i => { if (i.sentAt) { if (i.kstatus === 'cooking' || i.kstatus === 'cooked') i.kstatus = 'served'; if (i.cstatus === 'cooking' || i.cstatus === 'cooked') i.cstatus = 'served'; } });
-          if (o.paidEarly) { o.status = 'paid'; o.paidAt = Date.now(); }
+          if (o.paidEarly) { o.status = 'paid'; o.paidAt = o.earlyPayAt || Date.now(); }
           else { o.status = 'served'; o.served = true; o.servedAt = Date.now(); }
           o.collectedAt = Date.now(); o.collectedBy = o.waiter;
         } else if (act === 'payfirst') {
@@ -616,8 +634,8 @@ async function handle(req, res) {
           if (o.paidEarly || o.status === 'paid') return { code: 400, body: { error: 'Already paid' } };
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           const t = Date.now();
-          o.items.forEach(i => { if (!i.sentAt) { i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; } });
-          o.sentAt = t;
+          const pending = o.items.filter(i => !i.sentAt);
+          if (pending.length) markSent(o, pending, t);
           if (o.status === 'open' || o.status === 'bill') o.status = 'cooking';
           o.paidEarly = true; o.earlyPayAt = t;
           Object.assign(o, core.totals(o, db.settings.vatRate));
@@ -627,7 +645,8 @@ async function handle(req, res) {
         else if (act === 'pay') {
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
-          o.items.forEach(i => { if (!i.sentAt) { const t = o.sentAt || o.paidAt || Date.now(); i.sentAt = t; i.batch = i.batch || t; if (!i.kstatus) i.kstatus = 'cooking'; if (!i.cstatus) i.cstatus = 'cooking'; } });
+          const pending = o.items.filter(i => !i.sentAt);
+          if (pending.length) markSent(o, pending, o.paidAt);
           Object.assign(o, core.totals(o, db.settings.vatRate));
           o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
           o.change = Math.max(0, o.paidAmt - o.total);

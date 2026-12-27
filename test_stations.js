@@ -72,13 +72,13 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForTimeout(600);
     ok((await page.locator('.menu .mi', { hasText: 'Fresh Lime Soda' }).innerText()).includes('Cafe'), '☕ Cafe tag on drinks menu card');
 
-    /* ---- 4. send: two tickets printed (KOT + BOT), waiter name on KOT ---- */
+    /* ---- 4. send: ONE print job containing cumulative Kitchen + Cafe pages, waiter name on KOT ---- */
     await page.locator('.acts .btn', { hasText: 'Send to kitchen' }).click();
     await page.waitForTimeout(1000);
     const printed = await page.evaluate(() => window.__printed || 0);
-    ok(printed === 2, `two tickets printed (kitchen + barista): ${printed}`);
+    ok(printed === 1, `split send uses one print job for both stations: ${printed}`);
     const pr = await page.evaluate(() => document.getElementById('print-root').innerHTML);
-    ok(pr.includes('CAFE ORDER TICKET'), 'last ticket is cafe BOT');
+    ok((pr.match(/kot-page/g) || []).length === 2 && pr.includes('CAFE ORDER TICKET') && pr.includes('KITCHEN ORDER TICKET'), 'split job renders Kitchen and Cafe together as two pages');
     ok(!pr.includes('rc-logo'), 'no old-style logo markup on KOT (style 1 uses r-logo)');
     ok(pr.includes('Waiter: Wahid'), 'KOT carries waiter name');
     await page.evaluate(id => A.printKOT(ST.orders.find(x => x.id === id), kotGroups(ST.orders.find(x => x.id === id), 'kitchen'), 'kitchen'), oid);
@@ -358,7 +358,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     const k1h = await page.evaluate(() => document.getElementById('print-root').innerHTML);
     ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt1.kot')), 'KOT prints in Style 1');
     ok(!k1h.includes('৳'), 'KOT style 1 has no prices');
-    ok(k1h.includes('NEW'), 'batch divider NEW between sends');
+    ok(k1h.includes('Ticket 1') && k1h.includes('Ticket 2') && !k1h.includes('ADD-ON'), 'cumulative KOT keeps original TICKET labels instead of NEW/ADD-ON badges');
     const kgap = await page.evaluate(() => { const el = document.querySelector('#print-root .rcpt1.kot .r-it'); return el ? getComputedStyle(el).paddingTop : ''; });
     ok(kgap === '3.1px', `kot item gap -50% (padding-top ${kgap})`);
     ok(await page.evaluate(() => getComputedStyle(document.querySelector('#print-root .rcpt1.kot .r-it b')).textTransform) === 'uppercase', 'kot item names uppercase');
@@ -523,7 +523,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       await page.evaluate(async () => {
         const st = await (await fetch('/api/state')).json();
         for (const o of st.orders.filter(o => (o.waiter === 'Wahid' && o.status !== 'paid') || o.customerName === 'Barista probe')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
-        await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotPrint: true }) });
+        await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', rollSize: '57' }) });
       });
       ok(true, 'cleanup done');
     } catch (e) { ok(false, 'cleanup failed'); }
