@@ -395,21 +395,21 @@ function vAccount() {
     <div class="r bal"><span class="lbl">Balance <span class="carry">carries forward</span></span><span>${fmtMoney(t.closing)}</span></div>`;
   const ents = ACC.entries.length ? `<div class="cashio">${ACC.entries.map(e => `<div class="r"><span>${e.dir === 'in' ? 'Cash added' : 'Cash paid out'} — ${esc(e.label)}${e.paidBy ? ' · ' + esc(e.paidBy) : ''} <button class="del" title="Delete" onclick="A.delCash('${e.id}')">✕</button></span><span class="${e.dir === 'in' ? 'pos' : 'neg'}">${e.dir === 'in' ? '+' : '−'}${fmtMoney(e.amount)}</span></div>`).join('')}</div>` : '';
   const monthTbl = ACCR.range !== 'day' ? `<div class="card" style="margin-top:14px"><h3>${esc(ACC.label)} — rows</h3>
-    <table><tr><th>Date</th><th class="r">B/F open</th><th class="r">Sell</th><th class="r">Cost</th><th class="r">Cash ±</th><th class="r">Balance</th></tr>
-    ${ACC.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r">${fmtMoney(r.bf)}</td><td class="r">${fmtMoney(r.sell)}</td><td class="r">${fmtMoney(r.cost)}</td><td class="r">${r.inn || r.out ? '+' + Math.round(r.inn).toLocaleString('en-IN') + ' −' + Math.round(r.out).toLocaleString('en-IN') : '—'}</td><td class="r"><b>${fmtMoney(r.balance)}</b></td></tr>`).join('')}
-    <tr class="tot"><td>${esc(ACC.label)} total</td><td class="r">${fmtMoney(ACC.opening)}</td><td class="r">${fmtMoney(t.sell)}</td><td class="r">${fmtMoney(t.cost)}</td><td class="r">—</td><td class="r">${fmtMoney(t.closing)}</td></tr></table></div>` : '';
-  const dayEntries = ACCR.range === 'day' ? `<div style="margin-top:10px"><button class="btn light" onclick="A.cashModal('in')">＋ Cash in</button> <button class="btn light" onclick="A.cashModal('out')">− Cash out</button></div>` : '';
+    <div class="tblwrap"><table><thead><tr><th>Date</th><th class="r">B/F open</th><th class="r">Sell</th><th class="r">Cost</th><th class="r">Cash ±</th><th class="r">Balance</th></tr></thead>
+    <tbody>${ACC.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="r">${fmtMoney(r.bf)}</td><td class="r">${fmtMoney(r.sell)}</td><td class="r">${fmtMoney(r.cost)}</td><td class="r">${r.inn || r.out ? '+' + Math.round(r.inn).toLocaleString('en-IN') + ' −' + Math.round(r.out).toLocaleString('en-IN') : '—'}</td><td class="r"><b>${fmtMoney(r.balance)}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr class="tot"><td>${esc(ACC.label)} total</td><td class="r">${fmtMoney(ACC.opening)}</td><td class="r">${fmtMoney(t.sell)}</td><td class="r">${fmtMoney(t.cost)}</td><td class="r">—</td><td class="r">${fmtMoney(t.closing)}</td></tr></tfoot></table></div></div>` : '';
+  const dsActs = ACCR.range === 'day' ? `<div class="dsacts"><button class="btn light" onclick="A.cashModal('in')">＋ Cash in</button><button class="btn light" onclick="A.cashModal('out')">− Cash out</button></div>` : '';
   return shell('Account', ADMIN_TABS, `
   <div class="head"><h1>Account</h1><button class="btn light" onclick="A.printDaySheet()">🖨 Print day sheet</button></div>
   <div class="floors"><div class="fl">${accRangeSeg()}</div><div class="fl">${accNav()}</div></div>
   <div class="kpi">
     <div class="card"><div class="big">${fmtMoney(ACC.opening + t.sell)}</div><small>Cash in hand (B/F + sell)</small></div>
     <div class="card"><div class="big">${fmtMoney(t.cost)}</div><small>Cost — ${esc(ACC.label)}</small></div>
-    <div class="card"><div class="big" style="color:#0B7A49">${fmtMoney(t.closing)}</div><small>Balance → carries forward</small></div>
-    <div class="card"><div class="big">${pct}%</div><small>Cost vs sell</small></div>
+    <div class="card"><div class="big good">${fmtMoney(t.closing)}</div><small>Balance → carries forward</small></div>
+    <div class="card"><div class="big ${!t.sell ? '' : pct <= 35 ? 'good' : pct <= 60 ? 'warn' : 'bad'}">${pct}%</div><small>Cost vs sell${t.sell ? (pct <= 35 ? ' · healthy' : pct <= 60 ? ' · watch' : ' · too high') : ''}</small></div>
   </div>
   <div class="grid" style="margin-top:14px">
-    <div class="card"><h3>Day sheet — ${esc(ACC.label)}</h3><div class="daysheet">${sheet}${ents}</div>${dayEntries}</div>
+    <div class="card"><div class="dshead"><h3>Day sheet — ${esc(ACC.label)}</h3>${dsActs}</div><div class="daysheet">${sheet}${ents}</div></div>
     ${monthTbl}
   </div>`, true);
 }
@@ -424,17 +424,17 @@ function vSales() {
   const mx = SAL.rows.length ? SAL.rows[0].amt || SAL.rows[0].amt || 1 : 1;
   let body = '';
   if (SALR.level === 'cuisine') {
-    body = `<table><tr><th>Cuisine</th><th class="r">Items sold</th><th class="r">Total ৳</th><th>Share</th></tr>
+    body = `<div class="tblwrap"><table><thead><tr><th>Cuisine</th><th class="r">Items sold</th><th class="r">Total ৳</th><th>Share</th></tr></thead><tbody>
       ${SAL.rows.map(r => `<tr class="click" onclick="A.salesItem('${escA(r.cat)}')"><td><span class="cp"><b style="background:${expColor(r.cat)}"></b>${esc(r.cat)}</span></td><td class="r">${r.qty}</td><td class="r">${fmtMoney(r.amt)}</td><td><div class="share"><b style="width:${mx ? Math.max(4, Math.round(r.amt / SAL.rows[0].amt * 100)) : 0}%"></b></div></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No sales in this period</td></tr>'}
-      ${SAL.rows.length ? `<tr class="tot"><td>Total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr>` : ''}</table>`;
+      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>Total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr></tfoot>` : '</tbody>'}</table></div>`;
   } else if (SALR.level === 'item') {
-    body = `<table><tr><th>Item</th><th class="r">Qty sold</th><th class="r">Total ৳</th><th class="r">Bills</th></tr>
+    body = `<div class="tblwrap"><table><thead><tr><th>Item</th><th class="r">Qty sold</th><th class="r">Total ৳</th><th class="r">Bills</th></tr></thead><tbody>
       ${SAL.rows.map(r => `<tr class="click" onclick="A.salesBills('${r.menuId || ''}', '${escA(r.name)}')"><td>${esc(r.name)}</td><td class="r">${r.qty}</td><td class="r">${fmtMoney(r.amt)}</td><td class="r">${r.bills}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No items</td></tr>'}
-      ${SAL.rows.length ? `<tr class="tot"><td>${esc(SALR.cat)} total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr>` : ''}</table>`;
+      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>${esc(SALR.cat)} total</td><td class="r">${t.itemCount}</td><td class="r">${fmtMoney(t.amt)}</td><td></td></tr></tfoot>` : '</tbody>'}</table></div>`;
   } else {
-    body = `<table><tr><th>Bill</th><th>When</th><th class="r">Qty in bill</th><th class="r">Item amount</th><th class="r">Bill total</th></tr>
+    body = `<div class="tblwrap"><table><thead><tr><th>Bill</th><th>When</th><th class="r">Qty in bill</th><th class="r">Item amount</th><th class="r">Bill total</th></tr></thead><tbody>
       ${SAL.rows.map(r => `<tr class="click" onclick="A.go('/bills')"><td><b>#${r.no}</b> ${r.takeaway ? `<span class="cp">${r.token || ''}</span>` : `<span class="cp">${esc(r.tableName || '')}</span>`}</td><td class="muted">${new Date(r.when).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · ${new Date(r.when).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</td><td class="r">${r.qty}×</td><td class="r">${fmtMoney(r.amt)}</td><td class="r">${fmtMoney(r.total)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No bills</td></tr>'}
-      ${SAL.rows.length ? `<tr class="tot"><td>${SAL.rows.length} bill${SAL.rows.length > 1 ? 's' : ''}</td><td></td><td class="r">${t.qty}×</td><td class="r">${fmtMoney(t.amt)}</td><td class="r">—</td></tr>` : ''}</table>`;
+      ${SAL.rows.length ? `</tbody><tfoot><tr class="tot"><td>${SAL.rows.length} bill${SAL.rows.length > 1 ? 's' : ''}</td><td></td><td class="r">${t.qty}×</td><td class="r">${fmtMoney(t.amt)}</td><td class="r">—</td></tr></tfoot>` : '</tbody>'}</table></div>`;
   }
   const sold = SALR.level === 'bills' ? t.qty : t.itemCount;
   return shell('Sales', ADMIN_TABS, `
@@ -444,7 +444,7 @@ function vSales() {
     <div class="card"><div class="big">${fmtMoney(t.amt)}</div><small>Sales — ${esc(SAL.label)}</small></div>
     <div class="card"><div class="big">${sold == null ? '—' : sold}</div><small>Items sold</small></div>
     <div class="card"><div class="big">${sold && t.amt ? fmtMoney(t.amt / sold) : '—'}</div><small>Average per item</small></div>
-    <div class="card"><div class="big">${SALR.level === 'cuisine' ? t.billCount : SAL.rows.length}</div><small>${SALR.level === 'cuisine' ? 'Bills' : 'Rows'}</small></div>
+    <div class="card"><div class="big">${SALR.level === 'cuisine' ? t.billCount : SAL.rows.length}</div><small>${SALR.level === 'cuisine' ? 'Bills' : SALR.level === 'item' ? 'Items listed' : 'Bills listed'}</small></div>
   </div>
   <div class="card" style="margin-top:14px">${crumb}${body}</div>`, true);
 }
@@ -458,7 +458,7 @@ function vExpenses() {
   const elist = q ? EXP.rows.filter(e => e.date.includes(q) || fmtD(e.date).toLowerCase().includes(q) || e.cat.toLowerCase().includes(q) || (e.details || '').toLowerCase().includes(q) || (e.sub || '').toLowerCase().includes(q) || (e.paidBy || '').toLowerCase().includes(q) || String(e.amount).includes(q)) : EXP.rows;
   const rows = elist.map(e => `<tr><td class="muted">${fmtD(e.date)}</td>
     <td><span class="cp"><b style="background:${expColor(e.cat)}"></b>${e.cat}</span></td>
-    <td style="white-space:normal">${esc(e.details)} ${e.receipt ? '📎' : ''}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}${e.recurring ? `<small>Repeats monthly ↻</small>` : ''}</td>
+    <td style="white-space:normal">${esc(e.details)} ${e.receipt ? '📎' : ''}${e.sub ? `<small>${esc(e.sub)}</small>` : ''}${e.recurring ? '<span class="chip2">↻ monthly</span>' : ''}</td>
     <td>${e.paidBy}</td><td style="text-align:right;font-weight:500">${fmt(e.amount)}</td>
     <td style="width:26px"><button class="del" title="Delete" onclick="A.delExpense('${e.id}')">✕</button></td></tr>`).join('');
   const rngLbl = EXPR.range === 'custom' ? `${EXPR.from || '…'} → ${EXPR.to || '…'}` : EXPR.range === 'day' ? new Date((EXPR.date || EXP.month + '-01') + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }) : EXPR.range === 'year' ? (EXPR.year || dayNow().slice(0, 4)) : mkLbl;
@@ -496,8 +496,8 @@ function vExpenses() {
       </div>
     </div>
     <div class="card" style="padding:15px 10px 12px">
-      <table><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th style="text-align:right">Amount</th><th></th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="6" class="muted" style="padding:14px 8px">${q ? 'No expenses match your search.' : 'No expenses this month.'}</td></tr>`}</tbody></table>
+      <div class="tblwrap" style="max-height:480px"><table><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th style="text-align:right">Amount</th><th></th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6" class="muted" style="padding:14px 8px">${q ? 'No expenses match your search.' : 'No expenses this month.'}</td></tr>`}</tbody></table></div>
       <div class="strip"><div><small>Sales (without VAT)</small><span>${fmt(EXP.salesNet)}</span></div><em>−</em>
         <div><small>Expenses</small><span>${fmt(EXP.total)}</span></div><em>=</em>
         <div><small>Profit so far</small><span style="font-weight:600">${fmt(EXP.salesNet - EXP.total)}</span></div></div>
@@ -722,9 +722,10 @@ A_modals = {
   billReview(oid) {
     const o = ST.orders.find(x => x.id === oid);
     if (!o) return;
-    const row = i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}<button class="del" title="Remove from bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button></span></div>`;
+    const canEdit = o.status === 'bill' && !o.paidEarly && o.status !== 'paid';
+    const row = i => `<div class="row"><span class="q">${canEdit ? `<span class="stepper"><button ${i.qty <= 1 ? 'disabled' : ''} onclick="A.billQty('${o.id}','${i.id}',-1)">−</button><b>${i.qty}×</b><button onclick="A.billQty('${o.id}','${i.id}',1)">+</button></span>` : `${i.qty}×`}</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}<button class="del" title="Remove from bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button></span></div>`;
     modal(`<h3>Bill review · ${o.takeaway && o.token ? o.token + ' #' + o.no : '#' + o.no}</h3>
-    <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live.</div>
+    <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">${canEdit ? 'Change quantity with − / + or remove items — even ones already sent to kitchen. The bill updates live.' : "Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live."}</div>
     ${o.items.map(row).join('') || '<div class="empty">Every item was removed.</div>'}
     <div class="discrow"><span class="dlab">Discount</span>
       <div class="dtyp">
@@ -740,8 +741,9 @@ A_modals = {
       <div class="g"><span>Total</span><span><span class="cur">৳</span>${o.total.toLocaleString('en-IN')}</span></div></div>
     <div class="macts" style="justify-content:space-between">
       <button class="btn light" style="color:var(--red)" onclick="A.voidOrder('${o.id}')">Void bill</button>
-      <div style="display:flex;gap:8px"><button class="btn light" onclick="A.close()">Keep editing</button>
-      <button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.close();A_modals.pay(ST.orders.find(x=>x.id==='${o.id}'))">Take payment →</button></div></div>`);
+      <div style="display:flex;gap:8px"><button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.printBill('${o.id}')"><svg class="i" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Print bill</button>
+      <button class="btn light" onclick="A.close()">Keep editing</button>
+      <button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.close();A_modals.pay(ST.orders.find(x=>x.id==='${o.id}'))">Take payment →</button></div></div>`, 'brw');
   },
   choose(oid, m, groups) {
     modal(`<h3>${esc(m.name)}</h3><div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:14px">Choose option${groups.length > 1 ? 's' : ''} before adding</div>
@@ -1023,6 +1025,18 @@ const A = {
       closeModalFn();
       const o = ST.orders.find(x => x.id === oid);
       if (o && o.status === 'bill') A_modals.billReview(oid);
+    } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async billQty(oid, iid, d) {
+    const o = ST.orders.find(x => x.id === oid), it = o && o.items.find(i => i.id === iid);
+    if (!it) return;
+    const nq = it.qty + d;
+    if (nq < 1) return;
+    try {
+      await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ qty: nq }) });
+      await refresh(); closeModalFn();
+      const oo = ST.orders.find(x => x.id === oid);
+      if (oo && oo.status === 'bill') A_modals.billReview(oid);
     } catch (e) { toast('⚠ ' + e.message); }
   },
   async voidOrder(oid) {

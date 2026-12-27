@@ -517,3 +517,34 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 table .click{cursor:pointer}table .click:hover{background:#FAFAFF}
 #print-root .rcpt1 .lbl2{font-weight:400}
 #print-root .rcpt1 .fr{float:right}
+/* ---------- UI polish: admin tables, KPIs, bill review stepper (theme kept) ---------- */
+.kpi .big{padding-left:2px;font-variant-numeric:tabular-nums}
+.kpi .big.good{color:#0B7A49}
+.kpi .big.warn{color:#B07800}
+.kpi .big.bad{color:var(--red)}
+.tblwrap{border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:560px;background:#fff}
+.tblwrap table{width:100%;border-collapse:collapse}
+.tblwrap th{position:sticky;top:0;z-index:2;background:#F7F8FA;font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:#8A8D96;padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+.tblwrap th.r{text-align:right}
+.tblwrap td{padding:8px 12px;border-top:1px solid #F0F1F4;font-size:12.5px;white-space:nowrap}
+.tblwrap td:first-child{font-weight:600}
+.tblwrap td.r{text-align:right;font-variant-numeric:tabular-nums}
+.tblwrap tbody tr:nth-child(even) td{background:#FAFBFC}
+.tblwrap tbody tr:hover td{background:#F5F3FF}
+.tblwrap tr.click{cursor:pointer}
+.tblwrap tr.tot td{font-weight:700;background:#FBFBFD;border-top:1.5px solid #101217}
+.tblwrap tfoot tr{position:sticky;bottom:0}
+.tblwrap tfoot td{background:#FBFBFD}
+.share{background:#EEF0F4;border-radius:99px}
+.share b{border-radius:99px;background:linear-gradient(90deg,#744CFF,#9B7DF5)}
+.chip2{display:inline-block;font-size:10px;font-weight:600;color:#6D4BD8;background:#F1EEFC;border-radius:99px;padding:2px 8px;margin-left:6px;white-space:nowrap}
+.dshead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.dsacts{display:flex;gap:8px;flex:none}
+.stepper button{cursor:pointer}
+.stepper button:disabled{opacity:.35;cursor:default}
+/* bill review popup: room for quantity steppers */
+.ovl.brw .sheet{width:min(540px,94vw)}
+.ovl.brw .row{grid-template-columns:auto 1fr auto;gap:10px;min-height:30px}
+.ovl.brw .row .q{color:var(--ink)}
+.ovl.brw .stepper{margin-right:2px}
+.ovl.brw .row > span:nth-child(2){font-size:12.5px;font-weight:500}
