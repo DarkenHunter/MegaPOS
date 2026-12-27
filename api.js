@@ -129,6 +129,7 @@ async function handle(req, res) {
         if ('tkParcelFee' in body) db.settings.tkParcelFee = Math.max(0, Math.round(+body.tkParcelFee || 0));
         if ('tkPayFirst' in body) db.settings.tkPayFirst = !!body.tkPayFirst;
         if ('kotMode' in body) db.settings.kotMode = ['off', 'all', 'split'].includes(body.kotMode) ? body.kotMode : 'split';
+        if ('kotSend' in body) db.settings.kotSend = body.kotSend === 'full' ? 'full' : 'latest';
         if ('rollSize' in body) db.settings.rollSize = body.rollSize === '80' ? '80' : '57';
         if ('billStyle' in body) db.settings.billStyle = body.billStyle === '2' ? '2' : '1';
         if ('kotStyle' in body) db.settings.kotStyle = body.kotStyle === '2' ? '2' : '1';

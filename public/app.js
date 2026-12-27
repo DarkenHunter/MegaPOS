@@ -572,6 +572,12 @@ function vSettings() {
           <button type="button" class="${(ST.settings.kotMode || 'split') === 'split' ? 'on' : ''}" onclick="A.kotModeSet('split')">SPLIT</button>
         </div>
         <div class="seg3-lbl"><span>Off</span><span>ALL ORDERS<br>IN ONE KOT</span><span>Separate ORDERS<br>IN Separate KOT</span></div></div>
+      <div class="field" style="margin-top:14px"><label>Ticket content on send</label>
+        <div class="seg2" id="s-ksend-seg" style="margin-top:8px">
+          <button type="button" class="${(ST.settings.kotSend || 'latest') === 'full' ? 'on' : ''}" onclick="A.kotSendSet('full')">FULL KOT</button>
+          <button type="button" class="${(ST.settings.kotSend || 'latest') === 'latest' ? 'on' : ''}" onclick="A.kotSendSet('latest')">LATEST ONLY</button>
+        </div>
+        <div class="muted" style="font-size:10.5px;line-height:16px;margin-top:8px">After items were already sent, print only the newly sent items (ADD-ON ticket) instead of the whole order again. First ticket is always the same. Reprints always print the full order.</div></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Print roll size</div>
@@ -962,6 +968,8 @@ const A = {
   async guests(oid, d) { const o = ST.orders.find(x => x.id === oid); await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ guests: o.guests + d }) }); await refresh(); },
   async send(oid) {
     const oo = ST.orders.find(x => x.id === oid);
+    const hadPending = oo ? oo.items.some(i => !i.sentAt) : false;
+    const hadSent = oo ? oo.items.some(i => i.sentAt) : false;
     const snap = optimistic(oid, o => {
       const t = Date.now();
       o.items.forEach(i => { if (!i.sentAt) i.sentAt = t; });
@@ -971,15 +979,23 @@ const A = {
       await api(`/api/orders/${oid}/send`, { method: 'POST' });
       await refresh();
       const mode = ST.settings.kotMode || 'split';
+      const latestOnly = (ST.settings.kotSend || 'latest') === 'latest';
       if (mode !== 'off' && oo) {
+        const fr = ST.orders.find(x => x.id === oid) || oo;
+        /* latest-only: print just the batch the server stamped on this send (i.batch === fr.sentAt) */
+        const newly = latestOnly && hadPending && fr.sentAt ? fr.items.filter(i => i.sentAt && i.batch === fr.sentAt) : null;
+        if (newly && !newly.length) { toast('Sent to kitchen 🔥 · nothing new to print'); return; }
+        const isAddon = !!(newly && newly.length && hadSent); /* first send prints plain, no ADD-ON badge */
+        const src = isAddon ? { ...fr, items: newly } : fr;
+        const tno = isAddon ? kind => new Set((kind === 'all' ? kotGroupsAll(fr) : kotGroups(fr, kind)).map(g => g.bt || 0)).size : null;
         if (mode === 'all') {
-          const all = kotGroupsAll(oo);
-          if (all.length) A.printKOT(oo, all, 'all');
+          const all = kotGroupsAll(src);
+          if (all.length) A.printKOT(src, all, 'all', tno ? tno('all') : 0);
           toast('Sent to kitchen 🔥 · 1 ticket printed');
         } else {
-          const kl = kotGroups(oo, 'kitchen'), bl = kotGroups(oo, 'barista');
-          if (kl.length) A.printKOT(oo, kl, 'kitchen');
-          if (bl.length) A.printKOT(oo, bl, 'barista');
+          const kl = kotGroups(src, 'kitchen'), bl = kotGroups(src, 'barista');
+          if (kl.length) A.printKOT(src, kl, 'kitchen', tno ? tno('kitchen') : 0);
+          if (bl.length) A.printKOT(src, bl, 'barista', tno ? tno('barista') : 0);
           toast('Sent to kitchen 🔥' + (kl.length || bl.length ? ' · tickets printed' : ''));
         }
       } else toast('Sent to kitchen 🔥');
@@ -1096,7 +1112,7 @@ const A = {
     const pr = document.getElementById('print-root');
     if (pr) pr.classList.toggle('roll80', roll === '80');
   },
-  printKOT(o, items, kind) {
+  printKOT(o, items, kind, addonNo) {
     if (!o || !items || !items.length) return;
     A.rollCss();
     kind = kind || 'kitchen';
@@ -1123,7 +1139,7 @@ const A = {
       <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
       <div class="r-title">${title}${o.takeaway ? '' : ' · #' + o.no}</div>
       ${o.takeaway ? `<div class="r-no">#${o.no}</div>` : ''}
-      <div class="r-dash"></div>
+      ${addonNo ? `<div class="r-dash"><span>ADD-ON · TICKET ${addonNo}</span></div>` : '<div class="r-dash"></div>'}
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
         ${o.takeaway ? '' : `<div class="r-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
@@ -1137,6 +1153,7 @@ const A = {
       <div class="rc-name">${esc(ST.settings.name)}</div>
       <div class="rc-kot">${title}</div>
       ${o.takeaway ? `<div class="rc-sub">#${o.no}</div><div class="rc-tk">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}</div>` : `<div class="rc-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
+      ${addonNo ? `<div class="rc-sub">ADD-ON · TICKET ${addonNo}</div>` : ''}
       <div class="kot-meta"><span>${o.takeaway ? when : '#' + o.no + ' &nbsp; ' + when}</span>${o.takeaway ? '' : `<span>${wline}</span>`}</div>
       <div class="kot-dash"></div>
       <div class="kot-items">${rows}</div>
@@ -1429,6 +1446,7 @@ const A = {
   async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
   async billStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ billStyle: v }) }); await refresh(); toast('Bill print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotStyle: v }) }); await refresh(); toast('KOT print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
+  async kotSendSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotSend: m }) }); await refresh(); toast('On send: ' + (m === 'latest' ? 'LATEST ONLY' : 'FULL KOT')); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
     const body = { name: $('#s-name').value, openingBalance: $('#s-ob') ? +$('#s-ob').value || 0 : undefined, addr: $('#s-addr') ? $('#s-addr').value : undefined, phone: $('#s-phone') ? $('#s-phone').value : undefined, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
