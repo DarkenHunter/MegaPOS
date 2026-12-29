@@ -10,7 +10,7 @@ const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).slice(
 
 /* page → who may open it; the order is also the order in which a first page is chosen */
 const POS_PAGES = { tables: () => can('tables.see'), takeaway: () => can('takeaway'), bookings: () => can('book.see'), orders: () => can('tables.see', 'takeaway', 'bills.pay'), kitchen: () => can('kitchen.see'), barista: () => can('cafe.see'), bills: () => can('bills.see') };
-const ADMIN_PAGES = { dash: () => can('sales.see') && can('exp.see'), account: () => can('account.see'), expenses: () => can('exp.see'), sales: () => can('sales.see'), menu: () => can('menu.see'), staff: () => can('staff.see') };
+const ADMIN_PAGES = { dash: () => can('sales.see') && can('exp.see'), account: () => can('account.see'), expenses: () => can('exp.see'), sales: () => can('sales.see'), menu: () => can('menu.see'), staff: () => can('staff.see'), notifications: () => !!ST && ST.me.how !== 'pin' };
 const SET_PAGES = { settings: () => can('settings.edit', 'settings.tables', 'settings.print', 'menu.cats', 'exp.edit'), bookset: () => can('settings.tables') && can('book.see'), people: () => can('access.people'), roles: () => can('access.roles'), activity: () => can('access.activity'), recovery: () => can('access.recovery', 'access.download'), internet: () => can('settings.edit', 'access.people'), organisation: () => ST.me.owner && ((ST.meta || {}).orgs || []).length > 0 };
 const firstOf = pages => Object.keys(pages).find(k => pages[k]()) || null;
 const pathOf = n => n in POS_PAGES ? '/' + n : n === 'dash' ? '/admin' : '/admin/' + n;
@@ -108,7 +108,10 @@ async function showAuth() {
   return false;
 }
 const restMark = () => `<div class="au-mark">${AUTH.logo ? `<img src="${esc(AUTH.logo)}" alt="">` : LOGO}<b>${esc(AUTH.name)}</b>${AUTHV === 'pin' && AUTH.device ? `<span class="muted">${esc(AUTH.device.name)}</span>` : ''}</div>`;
-const auField = (id, label, attrs, hint) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</div>`;
+/* an eye on every password box (not on 4-digit PINs); a new password is typed twice */
+const pwEye = id => `<button type="button" class="eye" title="Show password" aria-label="Show password" onclick="A.pwToggle('${id}',this)">👁</button>`;
+const auField = (id, label, attrs, hint) => { const pw = attrs.includes('type="password"') && !attrs.includes('inputmode="numeric"'); return `<div class="field"><label for="${id}">${label}</label>${pw ? `<div class="pwrap"><input id="${id}" ${attrs}>${pwEye(id)}</div>` : `<input id="${id}" ${attrs}>`}${hint ? `<small>${hint}</small>` : ''}</div>`; };
+const pwMatch = (a, b, err) => { const x = $('#' + a), y = $('#' + b), e = $(err); if (!x || !y || !e) return; const bad = y.value && x.value !== y.value; if (bad || e.textContent === 'Passwords do not match') formErr(err, bad ? 'Passwords do not match' : ''); };
 function drawAuth() {
   const err = '<div class="au-err" id="au-err" role="alert" hidden></div>';
   if (AUTHV === 'pin') {
@@ -132,7 +135,7 @@ function drawAuth() {
   $('#app').innerHTML = `<div class="au"><form class="au-box" onsubmit="event.preventDefault();A.setup()">${restMark()}<h1>${first ? 'Set up the owner of ' + esc(AUTH.name) : 'New owner password'}</h1>
     <p class="muted">${first ? 'The owner can do everything and adds the other people. Only do this if this is your restaurant.' : 'Type the one-time code, the phone or email you sign in with, and a new password.'}</p>
     ${code ? auField('au-code', 'Setup code', 'autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX"', first && !AUTH.cloud ? 'Or open MegaPOS on the computer it runs on: no code is needed there.' : `You get this code from MegaPOS. It only works for ${esc(AUTH.name)}, once, within 24 hours.`) : ''}
-    ${first ? auField('au-name', 'Your name', 'autocomplete="name" maxlength="40"') : ''}${auField('au-login', 'Phone or email', 'autocomplete="username" autocapitalize="none"')}${auField('au-pass', first ? 'Password' : 'New password', 'type="password" autocomplete="new-password"', 'At least 8 characters.')}${err}
+    ${first ? auField('au-name', 'Your name', 'autocomplete="name" maxlength="40"') : ''}${auField('au-login', 'Phone or email', 'autocomplete="username" autocapitalize="none"')}${auField('au-pass', first ? 'Password' : 'New password', 'type="password" autocomplete="new-password" oninput="pwMatch(\'au-pass\',\'au-pass2\',\'#au-err\')"', 'At least 8 characters.')}${auField('au-pass2', 'Confirm password', 'type="password" autocomplete="new-password" oninput="pwMatch(\'au-pass\',\'au-pass2\',\'#au-err\')"')}${err}
     <button class="btn au-go" id="au-go">${first ? 'Create owner and sign in' : 'Save and sign in'}</button>${first ? '' : '<div class="au-links"><button type="button" class="lnk" onclick="A.authView(\'login\')">Back to sign in</button></div>'}</form></div>`;
   $('#au-box input, .au-box input').focus();
 }
@@ -179,7 +182,7 @@ function personForm(p) {
     ${p && p.self ? '<p class="muted" style="font-size:12px;line-height:18px">Change your own password or PIN from your initials at the top right.</p>' : ''}
     <div class="field" ${p && p.self ? 'hidden' : ''}><label>Signs in with</label><div class="seg2" id="p-how" data-how="${how}"><button type="button" class="${how === 'pin' ? 'on' : ''}" onclick="A.personHow('pin')">PIN</button><button type="button" class="${how === 'pw' ? 'on' : ''}" onclick="A.personHow('pw')">Password</button></div></div>
     <div id="p-pin-box" ${how === 'pin' && !(p && p.self) ? '' : 'hidden'}>${auField('p-pin', p && p.pin ? 'New PIN (leave empty to keep the old one)' : '4-digit PIN', 'inputmode="numeric" maxlength="4" autocomplete="off"', 'Works only on connected devices.')}</div>
-    <div id="p-pw-box" ${how === 'pw' || (p && p.self) ? '' : 'hidden'}>${auField('p-login', 'Phone or email', `autocomplete="off" autocapitalize="none" value="${p ? esc(p.login) : ''}"`)}${p && p.self ? '' : auField('p-pass', p && p.pw ? 'New password (leave empty to keep the old one)' : 'Password', 'type="password" autocomplete="new-password"', 'At least 8 characters. Works on any device.')}</div>
+    <div id="p-pw-box" ${how === 'pw' || (p && p.self) ? '' : 'hidden'}>${auField('p-login', 'Phone or email', `autocomplete="off" autocapitalize="none" value="${p ? esc(p.login) : ''}"`)}${p && p.self ? '' : auField('p-pass', p && p.pw ? 'New password (leave empty to keep the old one)' : 'Password', `type="password" autocomplete="new-password" oninput="pwMatch('p-pass','p-pass2','#p-err')"`, 'At least 8 characters. Works on any device.') + auField('p-pass2', 'Confirm password', `type="password" autocomplete="new-password" oninput="pwMatch('p-pass','p-pass2','#p-err')"`)}</div>
     <div class="au-err" id="p-err" role="alert" hidden></div>
     <div class="macts"><button type="button" class="btn light" onclick="A.close()">Cancel</button><button class="btn">${p ? 'Save' : 'Add person'}</button></div></form>`);
   if (!p) $('#p-name').focus();
@@ -239,10 +242,12 @@ function vActivity() {
 }
 
 Object.assign(window.A, {
+  /* the eye: show or hide what was typed */
+  pwToggle(id, btn) { const i = $('#' + id); if (!i) return; i.type = i.type === 'password' ? 'text' : 'password'; const on = i.type === 'text'; btn.style.color = on ? '#744CFF' : ''; btn.title = on ? 'Hide password' : 'Show password'; btn.setAttribute('aria-label', btn.title); },
   /* sign-in */
   authView(v) { AUTHV = v; PIN = ''; PINTEXT = ''; WHO = null; drawAuth(); },
   signIn() { const login = $('#au-login').value.trim(), password = $('#au-pass').value; if (!login || !password) return authErr('Type your phone or email and your password'); authSend('/api/auth/login', { login, password }, m => { authErr(m); $('#au-pass').select(); }); },
-  setup() { const v = id => ($(id) || {}).value || ''; authSend('/api/auth/setup', { code: v('#au-code'), name: v('#au-name'), login: v('#au-login'), password: v('#au-pass') }); },
+  setup() { const v = id => ($(id) || {}).value || ''; if (v('#au-pass') !== v('#au-pass2')) return authErr('Passwords do not match'); authSend('/api/auth/setup', { code: v('#au-code'), name: v('#au-name'), login: v('#au-login'), password: v('#au-pass') }); },
   forgot() {
     modal(`<h3>Forgot password?</h3><p class="ac-help"><b>Staff and managers:</b> the owner can set a new one in Settings › People and devices.</p><p class="ac-help"><b>Owner:</b> ask MegaPOS for a one-time code, then use the button below.</p>
       <div class="macts"><button class="btn light" onclick="A.close();A.authView('setup')">I have a setup code</button><button class="btn" onclick="A.close()">Close</button></div>`);
@@ -264,11 +269,11 @@ Object.assign(window.A, {
       <div class="macts"><button class="btn" onclick="A.close()">Close</button></div>`);
   },
   ownForm(kind) {
-    const pin = kind === 'pin', a = pin ? 'type="password" inputmode="numeric" maxlength="4"' : 'type="password"';
-    modal(`<form onsubmit="event.preventDefault();A.ownSave('${kind}')"><h3>Change my ${pin ? 'PIN' : 'password'}</h3>${auField('own-old', pin ? 'Current PIN' : 'Current password', a + ' autocomplete="current-password"')}${auField('own-new', pin ? 'New PIN' : 'New password', a + ' autocomplete="new-password"', pin ? '4 digits.' : 'At least 8 characters. Your other devices are signed out.')}
+    const pin = kind === 'pin', a = pin ? 'type="password" inputmode="numeric" maxlength="4"' : 'type="password"', live = pin ? '' : ` oninput="pwMatch('own-new','own-new2','#own-err')"`;
+    modal(`<form onsubmit="event.preventDefault();A.ownSave('${kind}')"><h3>Change my ${pin ? 'PIN' : 'password'}</h3>${auField('own-old', pin ? 'Current PIN' : 'Current password', a + ' autocomplete="current-password"')}${auField('own-new', pin ? 'New PIN' : 'New password', a + ' autocomplete="new-password"' + live, pin ? '4 digits.' : 'At least 8 characters. Your other devices are signed out.')}${pin ? '' : auField('own-new2', 'Confirm new password', 'type="password" autocomplete="new-password"' + live)}
       <div class="au-err" id="own-err" role="alert" hidden></div><div class="macts"><button type="button" class="btn light" onclick="A.close()">Cancel</button><button class="btn">Save</button></div></form>`); $('#own-old').focus();
   },
-  async ownSave(kind) { try { await put('/api/auth/password', 'POST', { current: $('#own-old').value, [kind]: $('#own-new').value }); closeModalFn(); toast(kind === 'pin' ? 'PIN changed ✓' : 'Password changed ✓'); } catch (e) { formErr('#own-err', e.message); } },
+  async ownSave(kind) { if (kind !== 'pin' && $('#own-new').value !== $('#own-new2').value) return formErr('#own-err', 'Passwords do not match'); try { await put('/api/auth/password', 'POST', { current: $('#own-old').value, [kind]: $('#own-new').value }); closeModalFn(); toast(kind === 'pin' ? 'PIN changed ✓' : 'Password changed ✓'); } catch (e) { formErr('#own-err', e.message); } },
   /* people */
   personEdit(id) { personForm(id ? ACS.people.find(p => p.id === id) : null); },
   personHow(h) {
@@ -280,7 +285,7 @@ Object.assign(window.A, {
     const p = id && ACS.people.find(x => x.id === id), how = $('#p-how').dataset.how, v = x => ($(x) || {}).value || '', body = { name: v('#p-name') };
     if (!p || !p.self) body.role = v('#p-role');
     if (p && p.self) { if (v('#p-login').trim() && v('#p-login') !== p.login) body.login = v('#p-login'); }
-    else if (how === 'pw') { if (!p || v('#p-login') !== p.login) body.login = v('#p-login'); if (v('#p-pass')) body.password = v('#p-pass'); if (!body.login && !(p && p.login)) return formErr('#p-err', 'Type a phone number or an email address'); if (!body.password && !(p && p.pw)) return formErr('#p-err', 'Type a password'); }
+    else if (how === 'pw') { if (v('#p-pass') !== v('#p-pass2')) return formErr('#p-err', 'Passwords do not match'); if (!p || v('#p-login') !== p.login) body.login = v('#p-login'); if (v('#p-pass')) body.password = v('#p-pass'); if (!body.login && !(p && p.login)) return formErr('#p-err', 'Type a phone number or an email address'); if (!body.password && !(p && p.pw)) return formErr('#p-err', 'Type a password'); }
     else { if (v('#p-pin')) body.pin = v('#p-pin'); else if (!p || !p.pin) return formErr('#p-err', 'Type a 4-digit PIN'); }
     try { await put(p ? '/api/people/' + id : '/api/people', p ? 'PATCH' : 'POST', body); } catch (e) { return formErr('#p-err', e.message); }
     closeModalFn(); toast(p ? 'Saved ✓' : body.name.trim() + ' added ✓'); await loadAccess(); await refresh(true);

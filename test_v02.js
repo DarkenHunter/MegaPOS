@@ -134,11 +134,19 @@ async function start() {
   DATA = DATA || dir('app'); const port = await freePort(); B = 'http://127.0.0.1:' + port;
   const env = { ...process.env, PORT: port, HOST: '127.0.0.1', MEGAPOS_DATA_DIR: DATA }; delete env.DATABASE_URL;
   server = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) { try { if ((await fetch(B + '/api/state')).ok) return; } catch {} await sleep(100); }
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(B + '/api/auth')).ok) return; } catch {} await sleep(100); }
   throw new Error('server did not start');
 }
-const raw = (p, method = 'GET', body, headers = {}) => fetch(B + p, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
-  .then(async r => ({ code: r.status, body: await r.json().catch(() => null) }));
+let JAR = {};
+const cookieHeader = () => Object.entries(JAR).map(([k, v]) => k + '=' + v).join('; ');
+const keepCookies = r => { (r.headers.getSetCookie ? r.headers.getSetCookie() : []).forEach(c => { const [k, ...v] = c.split(';')[0].split('='); if (/Max-Age=0/.test(c)) delete JAR[k]; else JAR[k] = v.join('='); }); };
+const raw = (p, method = 'GET', body, headers = {}) => fetch(B + p, { method, headers: { 'Content-Type': 'application/json', cookie: cookieHeader(), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  .then(async r => { keepCookies(r); return { code: r.status, body: await r.json().catch(() => null), headers: r.headers }; });
+async function signIn() {
+  const a = (await raw('/api/auth')).body;
+  if (a.setup) await raw('/api/auth/setup', 'POST', { name: 'Rahim Uddin', login: '01711000000', password: 'owner-pass-1' });
+  else if (!a.me) await raw('/api/auth/login', 'POST', { login: '01711000000', password: 'owner-pass-1' });
+}
 const YES = { 'X-Confirm': '1' };
 const post = (p, b) => raw(p, 'POST', b || {}), del = p => raw(p, 'DELETE', undefined, YES);
 const state = async () => (await raw('/api/state')).body;
@@ -228,7 +236,7 @@ async function apiTest() {
 
   console.log('Backups in the app');
   ok((await post('/api/backups')).code === 200, 'Back up now works');
-  const b = (await recov()).backups[0], info = (await raw('/api/backups/' + b.id)).body, dl = await fetch(B + `/api/backups/${b.id}?download=1`);
+  const b = (await recov()).backups[0], info = (await raw('/api/backups/' + b.id)).body, dl = await fetch(B + `/api/backups/${b.id}?download=1`, { headers: { cookie: cookieHeader() } });
   ok(info.bills > 0 && /attachment; filename="megapos-/.test(dl.headers.get('content-disposition')) && (await dl.json()).menu.length === info.items, 'a backup shows what is inside and downloads as a file');
   await post('/api/expenses', { details: 'After backup', amount: 1, cat: 'Uncategorized' });
   const name = (await state()).settings.name;
@@ -247,7 +255,11 @@ async function apiTest() {
 
 async function uiTest() {
   const { chromium } = require('playwright');
-  const browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const browser = await chromium.launch();
+  const uctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const lr = await uctx.request.post(B + '/api/auth/login', { data: { login: '01711000000', password: 'owner-pass-1' } });
+  if (!lr.ok()) throw new Error('ui sign-in failed: ' + lr.status());
+  const page = await uctx.newPage();
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const shot = n => SHOT ? page.screenshot({ path: path.join(SHOT, 'v02-' + n + '.png') }) : null;
   const go = async h => { await page.goto(B + '/#' + h); await page.reload(); await page.waitForSelector('.nav'); await page.waitForTimeout(450); };
@@ -317,7 +329,7 @@ async function uiTest() {
     await page.fill('#ask-in', 'wrong'); const still = await page.isDisabled('#ask-yes'); await page.fill('#ask-in', s.settings.name);
     ok(still && await page.isEnabled('#ask-yes'), 'the wrong name keeps it locked, the right one opens it'); await page.click('#ask-no');
     await go('/admin/settings');
-    ok(/v0\.2-b/.test(await page.locator('#s-data').textContent()), 'Settings shows the version v0.2-b');
+    ok(/v0\.2\.1-a/.test(await page.locator('#s-data').textContent()), 'Settings shows the version v0.2.1-a');
 
     console.log('A double tap on Pay');
     s = await state(); const t3 = s.tables.find(t => !s.orders.some(o => o.tableId === t.id && o.status !== 'paid')), d = await mk(t3.id, 1, true);
@@ -366,8 +378,8 @@ async function uiTest() {
   try {
     if (!only || only === 'store') { await yearTest(); await damageTest(); await killTest(); await backupTest(); }
     if (only !== 'store') {
-      await start(); if (only !== 'ui') await apiTest();
-      server.kill(); await start(); // everything must survive a restart
+      await start(); await signIn(); if (only !== 'ui') await apiTest();
+      server.kill(); await start(); await signIn(); // everything must survive a restart
       await uiTest();
     }
   } catch (e) { fatal = e; }

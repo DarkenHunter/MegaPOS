@@ -15,11 +15,15 @@
     if (o.discType === 'pct') disc = Math.round(sub * Math.min(100, Math.max(0, +o.discVal || 0)) / 100);
     else if (o.discType === 'amt') disc = Math.min(sub, at0(o.discVal));
     if (o.discCap != null) disc = Math.min(disc, Math.round(sub * o.discCap / 100)); // given by someone with a limit: it still holds when items are taken off later
+    if (o.discMax != null) disc = Math.min(disc, at0(o.discMax)); // a coupon's own maximum, in taka
     const parcel = o.takeaway ? at0(o.parcelFlat) + o.items.reduce((t, i) => t + (i.pf || 0) * i.qty, 0) : 0;
     const svc = Math.round((sub - disc) * svcRate / 100);
     const rent = o.rent ? (o.freeAt && sub >= o.freeAt ? 0 : at0(o.rent)) : 0, extra = (o.extras || []).reduce((t, x) => t + (x.amount || 0), 0);
-    const vat = Math.round((sub + parcel - disc + svc + extra + (set.rentVat === false ? 0 : rent)) * vatRate / 100);
-    return { sub, parcel, disc, svc, vat, total: sub + parcel - disc + svc + extra + rent + vat, vatRate, svcRate, ...(o.bookingId ? { rentDue: rent, extra } : {}) };
+    /* the space discount, fixed when the booking was made: a percent or a flat amount off rent + extras */
+    const sd = o.spaceDisc; let sdisc = 0;
+    if (sd && sd.type && (rent || extra)) { const base = rent + extra; sdisc = sd.type === 'pct' ? Math.round(base * Math.min(100, Math.max(0, +sd.val || 0)) / 100) : Math.min(base, at0(sd.val)); if (sd.max != null) sdisc = Math.min(sdisc, at0(sd.max)); }
+    const vat = Math.round((sub + parcel - disc + svc + extra + (set.rentVat === false ? 0 : rent) - sdisc) * vatRate / 100);
+    return { sub, parcel, disc, svc, vat, sdisc, total: sub + parcel - disc + svc + extra + rent - sdisc + vat, vatRate, svcRate, ...(o.bookingId ? { rentDue: rent, extra } : {}) };
   }
   /* the percentage of an old bill, also when Settings say something else now. '' = not known */
   function rateOf(o, k, settings) {

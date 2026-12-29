@@ -117,6 +117,9 @@ function bkForm() {
   const none = list.length || isT ? '' : `<p class="hint">${f.kind === 'L' ? 'There are no lounges yet.' : 'No floor can be booked as a whole yet.'} ${SET_PAGES.bookset() ? `<button type="button" class="lnk" onclick="A.close();A.go('/admin/bookset')">Open Settings › Bookings</button>` : 'The owner can add this in Settings › Bookings.'}</p>`;
   const msg = !at.length ? '' : hit ? `<p class="hint bad">${esc(title(at))} is taken ${bkSpan(hit.from, RL.endOf(hit))} by ${esc(hit.name)}${clean ? `, plus ${clean} min to clean` : ''}. Choose another time or place.</p>` : isT ? `<p class="hint ${cap >= f.guests ? 'good' : 'bad'}">${esc(RL.nameOf(ST, 'T', at))}: ${cap} seats for ${people(f.guests)}${cap >= f.guests ? '' : '. Add another table'}</p>` : f.kind === 'F' ? `<p class="hint">Takes all ${p.tables} tables${onFloor ? ' and ' + esc(onFloor) : ''}. ${B.lockF ? `Nobody else can sit there from ${B.lockMin >= 1440 ? 'that morning' : bkClock(Math.max(0, f.from - B.lockMin))}` : 'The tables are not locked, so other guests can still sit there'}.</p>` : '';
   const warn = also ? `<p class="hint warn2">${esc(also.title)} is also booked ${bkSpan(also.from, also.to)} by ${esc(also.name)}. You can still book it.</p>` : '', word = bkWord(f.d), dis = f.status === 'here' ? 'disabled' : '';
+  /* the space discount: fixed when the booking is saved, off rent + extras. Only for a lounge or floor, only with the permission */
+  const sd = f.spaceDisc || { type: null, val: 0, coupon: '', ref: '' }, sdisc = sd.type && rent ? (sd.type === 'pct' ? Math.round(rent * Math.min(100, Math.max(0, sd.val || 0)) / 100) : Math.min(rent, Math.max(0, sd.val || 0))) : 0;
+  const sdHtml = isT || !can('bills.discount') || !(rent > 0) ? '' : `<div style="margin-top:10px"><div style="font-size:12px;font-weight:600;margin-bottom:5px">Space discount</div><div class="seg" role="group" aria-label="Space discount">${[['pct', '%'], ['amt', '৳'], [null, 'None']].map(([k, l]) => `<button type="button" class="${sd.type === k ? 'on' : ''}" aria-pressed="${sd.type === k}" onclick="A.bkSDisc({type:${k ? `'${k}'` : 'null'}})">${l}</button>`).join('')}</div>${sd.type ? `<div class="bl" style="margin-top:6px"><label for="bk-sd">${sd.type === 'pct' ? 'Percent (%)' : 'Amount (৳)'}</label><input id="bk-sd" inputmode="numeric" value="${sd.val || ''}" placeholder="0" onchange="A.bkSDisc({val:Math.max(0,Math.round(+this.value||0))})"></div><label class="field" style="margin-top:6px">Coupon code (optional)<input id="bk-sdc" maxlength="24" value="${esc(sd.coupon || '')}" oninput="BKF.spaceDisc.coupon=this.value;A.bkSDWhy()" placeholder="e.g. STAFF10" style="text-transform:uppercase"></label><label class="field" style="margin-top:6px">Reference / whose name (optional)<input id="bk-sdr" maxlength="60" value="${esc(sd.ref || '')}" oninput="BKF.spaceDisc.ref=this.value;A.bkSDWhy()" placeholder="e.g. Rafiq (owner)"></label>${discWhyLine((sd.coupon || '').trim().toUpperCase(), (sd.ref || '').trim(), sdisc > 0, 'bk-sd-why')}${sdisc ? `<p style="margin:4px 0 0;font-size:12.5px;color:var(--red,#C8341A)">−${fmt(sdisc)} off the rent</p>` : ''}` : ''}<p class="hint" style="margin:5px 0 0;font-size:11.5px">Fixed once the booking is saved. Off the rent + extras. Needs the discount permission.</p></div>`;
   const html = `<div class="bf"><h3>${f.id ? 'Change booking B-' + f.no : 'New booking'}</h3>
     <h4>When and how many</h4><div class="rowf"><label class="field">Date<input type="date" id="bk-d" value="${f.d}" min="${today}" ${dis} onchange="A.bkF({d:this.value||BKF.d})"></label><label class="field">From<select id="bk-from" onchange="A.bkFrom(+this.value)">${times(f.from)}</select></label><label class="field">Until<select id="bk-to" onchange="A.bkF({to:+this.value,rent:null})">${times(f.to, f.from)}</select></label><div class="field"><label for="bk-g">Guests</label><div class="big-step"><button type="button" aria-label="One less" onclick="A.bkGuests(-1)">−</button><input id="bk-g" inputmode="numeric" value="${f.guests}" onchange="A.bkGuests(0,this.value)"><button type="button" aria-label="One more" onclick="A.bkGuests(1)">+</button></div></div></div>
     <div class="slots">${isT ? '' : slot('Lunch', B.lunch) + slot('Dinner', B.dinner) + slot('Whole day', [B.lunch[0], B.dinner[1]])}</div>
@@ -125,7 +128,7 @@ function bkForm() {
     <h4>Who</h4><div class="rowf"><label class="field">Name<input id="bk-name" maxlength="60" value="${esc(f.name)}" oninput="BKF.name=this.value" placeholder="Name or company"></label><label class="field">Phone<input id="bk-phone" inputmode="tel" maxlength="24" value="${esc(f.phone)}" oninput="BKF.phone=this.value" placeholder="01XXX-XXXXXX"></label></div>
     <div class="rowf" style="margin-top:10px"><label class="field">Occasion (optional)<input id="bk-what" maxlength="40" list="bk-occ" value="${esc(f.what)}" oninput="BKF.what=this.value" placeholder="Birthday, meeting…"><datalist id="bk-occ">${['Birthday', 'Wedding', 'Gaye holud', 'Engagement', 'Aqiqah', 'Meeting', 'Office dinner'].map(o => `<option>${o}`).join('')}</datalist></label><label class="field" style="flex:2 1 220px">Note (optional)<input id="bk-note" maxlength="200" value="${esc(f.note || '')}" oninput="BKF.note=this.value" placeholder="Cake, decoration, baby chair…"></label></div></div>
   <div class="bs"><h5>${word}${word === bkDay(f.d) ? '' : ', ' + bkDay(f.d)}</h5><div class="bn">${at.length ? esc(title(at)) : 'No place chosen yet'}</div><p>${bkSpan(f.from, f.to)}<br>${people(f.guests)}</p><hr>
-    ${isT ? '<p style="margin:0">A table costs nothing to book. Guests pay for what they eat.</p>' : `<div class="bl"><label for="bk-rent">Rent</label><input id="bk-rent" inputmode="numeric" value="${rent}" onchange="A.bkF({rent:Math.max(0,Math.round(+this.value||0))})"></div>${f.rent != null && f.rent !== auto && at.length ? `<p style="margin:0">Normal price ${fmt(auto)}</p>` : ''}${p && p.freeAt ? `<p class="hint good" style="margin-top:2px">Rent is free when they eat for ${fmt(p.freeAt)} or more</p>` : ''}`}
+    ${isT ? '<p style="margin:0">A table costs nothing to book. Guests pay for what they eat.</p>' : `<div class="bl"><label for="bk-rent">Rent</label><input id="bk-rent" inputmode="numeric" value="${rent}" onchange="A.bkF({rent:Math.max(0,Math.round(+this.value||0))})"></div>${f.rent != null && f.rent !== auto && at.length ? `<p style="margin:0">Normal price ${fmt(auto)}</p>` : ''}${p && p.freeAt ? `<p class="hint good" style="margin-top:2px">Rent is free when they eat for ${fmt(p.freeAt)} or more</p>` : ''}`}${sdHtml}
     ${f.id || !can('bills.pay') ? '' : `<div class="bl" style="margin-top:6px"><label for="bk-adv">Advance now</label><input id="bk-adv" inputmode="numeric" placeholder="0" value="${f.adv || ''}" oninput="BKF.adv=Math.max(0,Math.round(+this.value||0))"></div><div class="meth" role="group" aria-label="Paid with">${BK_PAY.map(m => `<button type="button" class="pill ${f.by === m ? 'on' : ''}" aria-pressed="${f.by === m}" onclick="A.bkF({by:'${m}'})">${m}</button>`).join('')}</div>`}
     <div style="margin-top:auto;padding-top:14px">${f.err ? `<div class="err" role="alert">${esc(f.err)}</div>` : ''}<button type="button" class="btn" id="bk-save" onclick="A.bkSave()">${f.then ? 'Save, the guests sit there now' : f.id ? 'Save changes' : also ? 'Book anyway' : 'Confirm booking'}</button>${f.id || isT ? '' : '<button type="button" class="btn light" onclick="A.bkSave(1)">Keep on hold for 24 hours</button>'}<button type="button" class="btn light" onclick="A.close()">Cancel</button></div></div>`;
   if (old) { $('#modal-root .sheet').innerHTML = html; $('.bf').scrollTop = y; } else modal(html, 'book');
@@ -146,7 +149,7 @@ function bkInfo(o) {
 function bkPlace(o) {
   if (!('rent' in o)) return ''; const b = bkOf(o), t = RL.totals(o, ST.settings), edit = b && can('book.edit'), p = b && RL.place(ST, b.kind, b.at[0]), free = o.rent && !t.rentDue; if (!o.rent && !(o.extras || []).length && !edit) return '';
   const word = !b ? '' : p && p.price === 'hour' ? `, ${Math.ceil((b.to - b.from) / 60)} hours` : ', ' + { lunch: 'lunch', dinner: 'dinner', day: 'whole day' }[RL.slotOf(b.from, b.to)];
-  return `<div class="place"><div class="sec" style="margin:2px 0 0"><span>Place and extras</span><span>not for the kitchen</span></div>${o.rent ? `<div class="row"><span>Rent${word}${free ? `<small>Free: the food is over ${fmt(o.freeAt)}</small>` : ''}</span><span></span><span>${free ? `<s>${fmt(o.rent)}</s>` : fmt(o.rent)}</span></div>` : ''}${(o.extras || []).map(x => `<div class="row"><span>${esc(x.name)}</span><span>${fmt(x.amount)}</span>${edit ? `<button class="del" title="Remove" aria-label="Remove ${esc(x.name)}" onclick="A.bkUncharge('${b.id}','${x.id}')">✕</button>` : '<span></span>'}</div>`).join('')}${edit ? `<button class="nchip" style="font-size:12px;padding:3px 10px;margin-top:4px" onclick="A.bkCharge('${b.id}')">+ Decoration, sound, cake…</button>` : ''}</div>`;
+  return `<div class="place"><div class="sec" style="margin:2px 0 0"><span>Place and extras</span><span>not for the kitchen</span></div>${o.rent ? `<div class="row"><span>Rent${word}${free ? `<small>Free: the food is over ${fmt(o.freeAt)}</small>` : ''}</span><span></span><span>${free ? `<s>${fmt(o.rent)}</s>` : fmt(o.rent)}</span></div>` : ''}${o.spaceDisc && o.sdisc ? `<div class="row"><span>Space discount${o.spaceDisc.type === 'pct' ? ` (${o.spaceDisc.val}%)` : ''}${o.spaceDisc.ref ? ` · ${esc(o.spaceDisc.ref)}` : ''}</span><span></span><span style="color:var(--red,#C8341A)">−${fmt(o.sdisc)}</span></div>` : ''}${(o.extras || []).map(x => `<div class="row"><span>${esc(x.name)}</span><span>${fmt(x.amount)}</span>${edit ? `<button class="del" title="Remove" aria-label="Remove ${esc(x.name)}" onclick="A.bkUncharge('${b.id}','${x.id}')">✕</button>` : '<span></span>'}</div>`).join('')}${edit ? `<button class="nchip" style="font-size:12px;padding:3px 10px;margin-top:4px" onclick="A.bkCharge('${b.id}')">+ Decoration, sound, cake…</button>` : ''}</div>`;
 }
 /* before the guests come: the food goes to the kitchen by itself, or someone presses the button */
 function bkAuto(o) {
@@ -212,6 +215,49 @@ async function autoSend() {
 
 /* ---------- Settings › Bookings ---------- */
 const bkPrice = p => p.price === 'hour' ? fmt(p.hour) + ' an hour' : `Lunch ${fmt(p.lunch)} · Dinner ${fmt(p.dinner)}`;
+/* notification intervals: a local copy while editing (BKN), sent all at once with Save intervals.
+   The "30 minutes before" row is one of the extra reminders, kept at its own index (BKN30) */
+let BKN = null, BKN30 = -1;
+function bkNotifsInit() {
+  if (BKN) return; const n = ST.settings.notifs || {};
+  BKN = { advOn: n.advOn !== false, advDays: n.advDays ?? 2, dayOn: n.dayOn !== false, dayAt: n.dayAt || '09:00', beforeOn: n.beforeOn !== false, beforeVal: n.beforeVal ?? 2, beforeUnit: n.beforeUnit === 'minutes' ? 'minutes' : 'hours', dueOn: n.dueOn !== false, dueAt: n.dueAt || '10:00', sound: n.sound !== false, recOn: n.recOn !== false, extra: (n.extra || []).map(x => ({ val: x.val, unit: x.unit, on: x.on !== false })) };
+  BKN30 = BKN.extra.findIndex(x => x.unit === 'minutes' && x.val === 30);
+  if (BKN30 < 0 && BKN.extra.length < 8) { BKN30 = BKN.extra.length; BKN.extra.push({ val: 30, unit: 'minutes', on: false }); }
+}
+/* the same limits as the server, so what is sent is what stays */
+function bkNotifClean() {
+  const n = BKN, clamp = (v, a, b) => Math.min(b, Math.max(a, Math.round(+v || 0))), hm = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null;
+  return { advOn: !!n.advOn, advDays: clamp(n.advDays, 0, 14), dayOn: !!n.dayOn, dayAt: hm(n.dayAt) || '09:00', beforeOn: !!n.beforeOn, beforeVal: clamp(n.beforeVal, 1, 72), beforeUnit: n.beforeUnit === 'minutes' ? 'minutes' : 'hours', dueOn: !!n.dueOn, dueAt: hm(n.dueAt) || '10:00', sound: !!n.sound, recOn: !!n.recOn, extra: n.extra.slice(0, 8).map(x => ({ val: clamp(x.val, 1, 72), unit: ['hours', 'minutes', 'days'].includes(x.unit) ? x.unit : 'hours', on: !!x.on })) };
+}
+function bkNotifCard() {
+  bkNotifsInit(); const n = BKN;
+  const row = (l, s, ctl) => `<div class="irow"><div class="il"><b>${l}</b><small>${s}</small></div><div class="ic">${ctl}</div></div>`;
+  const num = (v, js) => `<input class="numin" type="number" inputmode="numeric" min="1" max="72" value="${v}" oninput="${js}">`;
+  const units = (v, js, days) => `<span class="unit"><select onchange="${js}">${['hours', 'minutes', ...(days ? ['days'] : [])].map(u => `<option value="${u}" ${u === v ? 'selected' : ''}>${u}</option>`).join('')}</select></span>`;
+  const time = (v, js) => `<span class="timein"><input type="time" value="${v}" oninput="${js}"></span>`;
+  const x30 = BKN30 >= 0 ? n.extra[BKN30] : null;
+  return `<div class="card"><div class="ch"><h2>Notification intervals</h2><span class="pill">Bell reminders</span></div><p>When the bell reminds staff about a booking. Reminders repeat until someone opens them.</p>
+    ${row('Advance reminder (days before)', 'Default: 2 days before the booking date', `<input class="numin" type="number" inputmode="numeric" min="0" max="14" value="${n.advDays}" oninput="BKN.advDays=Math.min(14,Math.max(0,Math.round(+this.value||0)))"><span class="unit">days</span>${swBtn(n.advOn, `A.bkNotif('advOn')`, 'Advance reminder')}`)}
+    ${row('Day of booking', 'Reminds staff at the start of the day', time(n.dayAt, 'BKN.dayAt=this.value') + swBtn(n.dayOn, `A.bkNotif('dayOn')`, 'Day of booking'))}
+    ${row('Before booking time', 'Default: 2 hours before guests arrive', num(n.beforeVal, 'BKN.beforeVal=Math.min(72,Math.max(1,Math.round(+this.value||1)))') + units(n.beforeUnit, 'BKN.beforeUnit=this.value') + swBtn(n.beforeOn, `A.bkNotif('beforeOn')`, 'Before booking time'))}
+    ${x30 ? row('30 minutes before', 'Optional, off at first — last call for the floor', num(x30.val, `BKN.extra[${BKN30}].val=Math.min(72,Math.max(1,Math.round(+this.value||1)))`) + `<span class="unit">minutes</span>` + swBtn(x30.on, `A.bkNotifExtra(${BKN30})`, '30 minutes before')) : ''}
+    ${row('Due expense reminder', 'Shows daily in the bell until marked paid', time(n.dueAt, 'BKN.dueAt=this.value') + swBtn(n.dueOn, `A.bkNotif('dueOn')`, 'Due expense reminder'))}
+    ${row('Sound on new notification', 'A soft chime on the counter PC and open tablets', swBtn(n.sound, `A.bkNotif('sound')`, 'Sound on new notification'))}
+    ${row('Recurring payment reminder', 'Before each monthly due day — rent, salary, bills', swBtn(n.recOn, `A.bkNotif('recOn')`, 'Recurring payment reminder'))}
+    ${n.extra.map((x, i) => i === BKN30 ? '' : row('Custom reminder', 'Before the booking starts', num(x.val, `BKN.extra[${i}].val=Math.min(72,Math.max(1,Math.round(+this.value||1)))`) + units(x.unit, `BKN.extra[${i}].unit=this.value`, 1) + swBtn(x.on, `A.bkNotifExtra(${i})`, 'Custom reminder') + `<button type="button" class="del" title="Remove" aria-label="Remove reminder" onclick="A.bkNotifDel(${i})">✕</button>`)).join('')}
+    <div class="ni-add"><button type="button" class="btn light mini" onclick="A.bkNotifAdd()" ${n.extra.length >= 8 ? 'disabled' : ''}>＋ Add another reminder</button><span class="small muted">${n.extra.length >= 8 ? 'Up to 8 reminders' : 'e.g. 1 day before, 4 hours before…'}</span></div>
+    <div class="macts" style="margin-top:14px"><button type="button" class="btn" onclick="A.bkNotifSave()">Save intervals</button></div></div>`;
+}
+/* Google Calendar: the honest version. A token-gated subscribe link, refreshed by Google on its own schedule — not an instant push */
+function bkIcsCard() {
+  const tok = ST.settings.icsToken, head = `<div class="ch"><h2>Google Calendar sync</h2><span class="pill">Subscribe feed</span></div>`;
+  if (!tok) return `<div class="card">${head}<p>Bookings can go to Google Calendar through a subscribe link. The link is only shown to people who can see the settings.</p></div>`;
+  const url = location.origin + '/api/bookings/ics?token=' + tok;
+  return `<div class="card">${head}<p>In Google Calendar: Other calendars › From URL → paste this link → Add calendar. Bookings appear as events.</p>
+    <div class="field"><label for="bk-ics">Subscribe link</label><div style="display:flex;gap:6px;align-items:center"><input id="bk-ics" readonly value="${esc(url)}" style="flex:1;min-width:0" onclick="this.select()"><button type="button" class="btn light" style="flex:0 0 auto" onclick="A.bkIcsCopy()">Copy link</button></div></div>
+    <div class="fl" style="margin-top:8px"><a class="btn light" href="${esc(url)}" target="_blank" rel="noopener">Download .ics</a><a class="btn light" href="${esc(url)}" target="_blank" rel="noopener">Open feed</a></div>
+    <p class="hint" style="margin-top:10px">This is a subscribe link. Google refreshes it periodically (often every few hours), so edits and cancellations in MegaPOS appear on the next refresh — not instantly. Instant push needs a Google account connection (OAuth), which is not set up here. Editing an event inside Google does not change the booking.</p></div>`;
+}
 function vBookSet() {
   const B = RL.bkOf(ST), rentVat = ST.settings.rentVat !== false, opt = (l, v) => l.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join(''), hours = v => opt([...new Set([...Array.from({ length: 37 }, (_, i) => 360 + i * 30), v])].sort((a, b) => a - b).map(m => [m, bkClock(m)]), v);
   const slot = (k, l) => `<div class="field">${l}<div class="two-t"><select aria-label="${l} from" onchange="A.bkSlot('${k}',0,+this.value)">${hours(B[k][0])}</select><select aria-label="${l} until" onchange="A.bkSlot('${k}',1,+this.value)">${hours(B[k][1])}</select></div></div>`;
@@ -222,7 +268,7 @@ function vBookSet() {
     ${[['lockT', 'Lock booked tables'], ['lockF', 'Lock booked floors']].map(([k, l]) => `<div class="lrow2" style="grid-template-columns:1fr auto"><div><b>${l}</b><small>${B[k] ? 'Nobody else can sit there or book it' : 'Not locked. MegaPOS only shows the booking'}</small></div>${swBtn(B[k], `A.bkSet({${k}:${!B[k]}})`, l)}</div>`).join('')}
     ${B.lockT || B.lockF ? `<label class="field" style="margin:6px 0 0">Lock from<select style="height:40px" onchange="A.bkSet({lockMin:+this.value})">${opt([[30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, 'The whole day']], B.lockMin)}</select></label>` : ''}</div>
   <div class="card"><h2>Rules</h2><p>For all bookings.</p>${slot('lunch', 'Lunch')}${slot('dinner', 'Dinner')}<div class="g2"><label class="field">A table is booked for<select onchange="A.bkSet({tableMin:+this.value})">${opt([[60, '1 hour'], [90, '1.5 hours'], [120, '2 hours'], [150, '2.5 hours'], [180, '3 hours'], [240, '4 hours']], B.tableMin)}</select></label><label class="field">Guests are late after<select onchange="A.bkSet({late:+this.value})">${opt([[10, '10 minutes'], [15, '15 minutes'], [20, '20 minutes'], [30, '30 minutes'], [60, '1 hour']], B.late)}</select></label></div>
-    ${ST.settings.vatRate ? `<div class="lrow2" style="grid-template-columns:1fr auto"><div><b>VAT on rent</b><small>Ask your accountant if this is right for you</small></div>${swBtn(rentVat, `A.bkSet({rentVat:${!rentVat}})`, 'VAT on rent')}</div>` : ''}</div></div></div>`);
+    ${ST.settings.vatRate ? `<div class="lrow2" style="grid-template-columns:1fr auto"><div><b>VAT on rent</b><small>Ask your accountant if this is right for you</small></div>${swBtn(rentVat, `A.bkSet({rentVat:${!rentVat}})`, 'VAT on rent')}</div>` : ''}</div>${bkNotifCard()}${bkIcsCard()}</div></div>`);
 }
 
 /* ---------- actions ---------- */
@@ -252,10 +298,18 @@ Object.assign(window.A, {
   bkAdd(kind = 'T', id, d, from, to) {
     const B = RL.bkOf(ST), today = bkToday(), next = Math.ceil((bkNow() + 15) / 30) * 30; if (!d) d = VIEW.name === 'bookings' && BKV.view === 'day' && BKV.d > today ? BKV.d : today;
     if (from == null) { if (d === today && next > 1380) d = bkPlus(today, 1); const start = kind === 'T' ? 1170 : B.dinner[0]; from = d === today ? Math.max(start, next) : start; to = kind === 'T' ? Math.min(1440, from + B.tableMin) : Math.max(B.dinner[1], Math.min(1440, from + 60)); }
-    BKF = { id: null, d, from, to, kind, at: id ? [id] : [], guests: kind === 'T' ? 4 : 25, name: '', phone: '', what: '', note: '', rent: null, adv: 0, by: 'Cash' }; $('#modal-root').innerHTML = ''; bkForm();
+    BKF = { id: null, d, from, to, kind, at: id ? [id] : [], guests: kind === 'T' ? 4 : 25, name: '', phone: '', what: '', note: '', rent: null, adv: 0, by: 'Cash', spaceDisc: { type: null, val: 0, coupon: '', ref: '' } }; $('#modal-root').innerHTML = ''; bkForm();
   },
-  bkEdit(id) { const b = bkGet(id); BKF = { ...b, order: b.orderId, at: [...b.at], rent: b.rent, err: '' }; $('#modal-root').innerHTML = ''; bkForm(); },
+  bkEdit(id) { const b = bkGet(id); BKF = { ...b, order: b.orderId, at: [...b.at], rent: b.rent, err: '', spaceDisc: { type: b.spaceDisc?.type || null, val: b.spaceDisc?.val || 0, coupon: b.spaceDisc?.coupon || '', ref: b.spaceDisc?.ref || '' } }; $('#modal-root').innerHTML = ''; bkForm(); },
   bkF(o) { Object.assign(BKF, { err: '' }, o); bkForm(); },
+  bkSDisc(o) { if (!BKF.spaceDisc) BKF.spaceDisc = { type: null, val: 0, coupon: '', ref: '' }; Object.assign(BKF.spaceDisc, o); bkForm(); },
+  /* the space discount's why line updates live while typing, same rule as the bill panel */
+  bkSDWhy() {
+    const el = $('#bk-sd-why'); if (!el || !BKF || !BKF.spaceDisc) return;
+    const sd = BKF.spaceDisc;
+    const w = discWhy((sd.coupon || '').trim().toUpperCase(), (sd.ref || '').trim(), !!sd.type && (+sd.val || 0) > 0);
+    el.className = 'whyline ' + w.cls; el.innerHTML = w.tag + '<span>' + w.html + '</span>';
+  },
   bkFrom(v) { const len = BKF.to - BKF.from; A.bkF({ from: v, to: Math.min(1440, Math.max(v + 30, v + len)), rent: null }); },
   bkGuests(n, v) { A.bkF({ guests: Math.min(2000, Math.max(1, (v == null ? BKF.guests : Math.round(+v) || 1) + n)) }); },
   bkKind(k) {
@@ -271,7 +325,7 @@ Object.assign(window.A, {
   },
   async bkSave(hold) {
     const f = BKF, btn = $('#bk-save'); if (!f || btn.disabled) return; if (!f.at.length) return bkErr('Choose a place first.'); if (!f.name.trim() || !f.phone.trim()) return bkErr('Write the name and phone of the guest.');
-    const body = { d: f.d, from: f.from, to: f.to, kind: f.kind, at: f.at, guests: f.guests, name: f.name, phone: f.phone, what: f.what, note: f.note, ...(f.rent != null ? { rent: f.rent } : {}), ...(f.id ? {} : { hold: !!hold, adv: f.adv || 0, method: f.by }) }; let b; btn.disabled = true;
+    const body = { d: f.d, from: f.from, to: f.to, kind: f.kind, at: f.at, guests: f.guests, name: f.name, phone: f.phone, what: f.what, note: f.note, ...(f.rent != null ? { rent: f.rent } : {}), ...(f.kind !== 'T' && can('bills.discount') ? { spaceDisc: f.spaceDisc && f.spaceDisc.type ? { type: f.spaceDisc.type, val: Math.max(0, Math.round(+f.spaceDisc.val || 0)), coupon: (f.spaceDisc.coupon || '').trim().toUpperCase(), ref: f.spaceDisc.ref || '' } : null } : {}), ...(f.id ? {} : { hold: !!hold, adv: f.adv || 0, method: f.by }) }; let b; btn.disabled = true;
     try { b = await put('/api/bookings' + (f.id ? '/' + f.id : ''), f.id ? 'PATCH' : 'POST', body); } catch (e) { await refresh(true).catch(() => {}); if (BKF === f && $('.bf')) bkErr(e.message); return; }
     BKF = null; BKOLD = {}; closeModalFn(); await refresh(); BKV.d = b.d; if (f.then) return A.bkHere(b.id); A.go('/b/' + b.id);
     toast(f.id ? 'Booking changed ✓' : b.status === 'hold' ? 'Kept on hold. An advance confirms it' : 'Booked ✓ Now you can add food'); if (!f.id && b.pays.length) A.bkReceipt(b.id, b.pays.length - 1, b);
@@ -348,5 +402,16 @@ Object.assign(window.A, {
     try { await put('/api/lounges' + (id ? '/' + id : ''), id ? 'PATCH' : 'POST', body); } catch (e) { return formErr('#bn-err', e.message); } closeModalFn(); await refresh(); toast(body.name.trim() + (id ? ' saved ✓' : ' added ✓ You can book it now'));
   },
   bkLoungeDel(id) { const p = ST.lounges.find(x => x.id === id); ask({ t: `Delete ${p.name}?`, y: 'Yes, delete lounge', p: 'It can no longer be booked. Past bills do not change. A lounge with bookings cannot be deleted.', fn: async () => { await api('/api/lounges/' + id, DEL); await refresh(); toast(p.name + ' deleted'); } }); },
+  /* notification intervals: typing goes straight into BKN (no re-render, so the input keeps focus); switches and buttons re-render */
+  bkNotif(k, v) { if (!BKN) return; BKN[k] = v === undefined ? !BKN[k] : v; render(); },
+  bkNotifExtra(i, k, v) { const x = BKN && BKN.extra[i]; if (!x) return; if (k == null) x.on = !x.on; else x[k] = v; render(); },
+  bkNotifAdd() { if (!BKN) return; if (BKN.extra.length >= 8) return toast('Up to 8 reminders'); BKN.extra.push({ val: 4, unit: 'hours', on: true }); render(); },
+  bkNotifDel(i) { if (!BKN || !BKN.extra[i]) return; BKN.extra.splice(i, 1); if (i === BKN30) BKN30 = -1; else if (i < BKN30) BKN30--; render(); },
+  async bkNotifSave() { if (!BKN) return; const notifs = bkNotifClean(); BKN = null; BKN30 = -1; await A.bkSet({ notifs }); toast('Notification intervals saved ✓'); },
+  async bkIcsCopy() {
+    const url = location.origin + '/api/bookings/ics?token=' + (ST.settings.icsToken || '');
+    try { await navigator.clipboard.writeText(url); toast('Link copied ✓'); }
+    catch (e) { const el = $('#bk-ics'); if (el) { el.select(); try { document.execCommand('copy'); toast('Link copied ✓'); } catch (e2) { toast('⚠ Copy did not work — select the link and copy it by hand'); } } }
+  },
 });
 const bkNum = (k, l, v) => `<div class="field"><label for="bn-${k}">${l}</label><input id="bn-${k}" type="number" min="0" inputmode="numeric" value="${v || 0}"></div>`;

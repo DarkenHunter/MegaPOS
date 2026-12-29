@@ -53,6 +53,23 @@ function dropOrder(db, o) {
   if (o.items.length) core.toTrash(db, 'order', 'Order for ' + core.orderLabel(o), o.total, { row: o, at });
 }
 
+/* a calendar feed of the bookings: Google (or any calendar) subscribes to it; edits and cancellations follow on its next refresh */
+function buildIcs(db) {
+  const esc = t => String(t || '').replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  const stamp = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const local = (d, min) => d.replace(/-/g, '') + 'T' + String(Math.floor(min / 60)).padStart(2, '0') + String(min % 60).padStart(2, '0') + '00';
+  const live = (db.bookings || []).filter(b => ['ok', 'hold', 'here', 'done'].includes(b.status));
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MegaPOS//Bookings//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:' + esc(db.settings.name + ' \u2014 Bookings'), 'X-WR-TIMEZONE:Asia/Dhaka'];
+  live.forEach(b => {
+    lines.push('BEGIN:VEVENT', 'UID:' + b.id + '@megapos', 'DTSTAMP:' + stamp(b.createdAt || Date.now()),
+      'DTSTART;TZID=Asia/Dhaka:' + local(b.d, b.from), 'DTEND;TZID=Asia/Dhaka:' + local(b.d, Math.min(1440, b.to)),
+      'SUMMARY:' + esc(b.name + (b.what ? ' \u00b7 ' + b.what : '')),
+      'DESCRIPTION:' + esc(`${b.title} \u00b7 ${b.guests} guests \u00b7 ${b.phone}${b.pays && b.pays.length ? ' \u00b7 advance paid' : ''}`),
+      'LOCATION:' + esc(b.title), 'STATUS:' + (b.status === 'done' ? 'CONFIRMED' : 'TENTATIVE'), 'END:VEVENT');
+  });
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
 /* every failure ends here as an answer: an error that got away would stop the whole server for every tablet */
 async function handle(req, res) {
   try { await answer(req, res); } catch (e) {
@@ -80,6 +97,12 @@ async function answer(req, res) {
   return store.within(r[1], () => serve(req, res, url, '/api' + r[2], m));
 }
 async function serve(req, res, url, p, m) {
+  if (p === '/api/bookings/ics' && m === 'GET') {
+    const db = await store.read(), token = url.searchParams.get('token') || '';
+    if (!db.settings.icsToken || token !== db.settings.icsToken) return json(res, 403, { error: 'This calendar link is not right' });
+    res.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(buildIcs(db));
+  }
   {
     if (req.rid) req.visit = await team.visitOf(req) || await org.visitOf(req); // someone of the MegaPOS team, or of its organisation, opened this restaurant
     const via = req.visit && req.visit.org ? org : team;
@@ -140,32 +163,34 @@ async function serve(req, res, url, p, m) {
     }
     if (p === '/api/expenses' && m === 'GET') {
       const db = await store.read();
+      const dueAll = db.expenses.filter(e => e.due && !e.paidOn).sort((a, b) => (a.dueDate || a.date).localeCompare(b.dueDate || b.date));
+      /* a due expense belongs to the day it was PAID, not the day it was entered; while unpaid it is
+         only listed (as a reminder) under its entry period and never added to any total */
+      const dayOf = e => (e.due ? e.paidOn : e.date) || null;
+      const counted = e => !(e.due && !e.paidOn);
+      const inRange = (e, a, b) => { const d = dayOf(e); if (d) return d >= a && d <= b; return e.date >= a && e.date <= b; };
+      const sortRows = rows => rows.sort((a, b) => (dayOf(b) || b.date).localeCompare(dayOf(a) || a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+      const build = (rows, extra) => {
+        const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
+        rows.forEach(e => { if (counted(e)) byCat[e.cat] = (byCat[e.cat] || 0) + e.amount; });
+        const due = rows.filter(e => !counted(e));
+        return { rows, byCat, total: rows.reduce((s, e) => s + (counted(e) ? e.amount : 0), 0), dueTotal: due.reduce((s, e) => s + e.amount, 0), dueN: due.length, dueAll, ...extra };
+      };
+      const comingUpFor = mk => db.recurring.map(r => ({ ...r, due: core.recDue(r) })).sort((a, b) => a.due.localeCompare(b.due));
       let from = url.searchParams.get('from'), to = url.searchParams.get('to');
       if (from && to) {
         if (from > to) [from, to] = [to, from];
-        const rows = db.expenses.filter(e => e.date >= from && e.date <= to).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
-        const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
-        rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-        return answer(200, { month: from.slice(0, 7), custom: true, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
+        return answer(200, build(sortRows(db.expenses.filter(e => inRange(e, from, to))), { month: from.slice(0, 7), custom: true, salesNet: 0, comingUp: comingUpFor(core.monthKey()) }));
       }
       const yk = url.searchParams.get('year');
-      if (yk) {
-        const rows = db.expenses.filter(e => e.date.startsWith(yk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
-        const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
-        rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-        return answer(200, { month: yk + '-01', year: yk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
-      }
+      if (yk) return answer(200, build(sortRows(db.expenses.filter(e => inRange(e, yk + '-01-01', yk + '-12-31'))), { month: yk + '-01', year: yk, salesNet: 0, comingUp: comingUpFor(core.monthKey()) }));
       const mk = url.searchParams.get('month') || core.monthKey();
-      const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
-      const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
-      rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
+      const rows = sortRows(db.expenses.filter(e => inRange(e, mk + '-01', mk + '-31')));
       const paid = db.orders.filter(o => {
         const t = o.status === 'paid' ? o.paidAt : (o.paidEarly && o.status !== 'paid' ? o.earlyPayAt : null);
         return !!t && core.dayKey(t).startsWith(mk);
       });
-      const todayDom = +core.dayKey().slice(8);
-      const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : core.nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
-      return answer(200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0) + core.besides(o), 0) + core.keptIn(db, d => d.startsWith(mk)), comingUp });
+      return answer(200, build(rows, { month: mk, salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0) + core.besides(o), 0) + core.keptIn(db, d => d.startsWith(mk)), comingUp: comingUpFor(mk) }));
     }
 
     /* ---------- mutating endpoints (atomic) ---------- */
@@ -198,6 +223,11 @@ async function serve(req, res, url, p, m) {
       const e = { id: core.uid('e_'), date: body.date || core.dayKey(), cat: String(body.cat || ''), details: body.details || '',
         sub: body.sub || '', paidBy: body.paidBy || 'Cash', amount: Math.round(+body.amount || 0), receipt: !!body.receipt, recurring: null, createdAt: Date.now() };
       if (!e.amount) return json(res, 400, { error: 'Amount required' });
+      if (body.due) {
+        e.due = true; e.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate || '') ? body.dueDate : e.date;
+        if (e.dueDate < e.date) return json(res, 400, { error: 'The due date cannot be before the entry date' });
+        e.paidOn = null; e.paidBy = null;
+      } else e.paidOn = e.date;
       return run(db => {
         if (!e.cat) e.cat = core.catHas(db, 'expense', core.UNCATEGORIZED) ? core.UNCATEGORIZED : db.expCats[0][0];
         if (!core.catHas(db, 'expense', e.cat)) return { code: 400, body: { error: 'No expense category named ' + e.cat } };
@@ -216,7 +246,10 @@ async function serve(req, res, url, p, m) {
       const en = { id: core.uid('ce_'), when: +body.when || Date.now(), dir: body.dir === 'out' ? 'out' : 'in', label: String(body.label || '').trim().slice(0, 60), paidBy: String(body.paidBy || 'Cash').trim().slice(0, 20), amount: Math.round(+body.amount || 0) };
       if (!en.amount || en.amount <= 0) return json(res, 400, { error: 'Amount must be positive' });
       if (!en.label) return json(res, 400, { error: 'Label required' });
-      return run(db => { db.cashEntries.push(en); return { code: 200, body: en }; });
+      return run(db => {
+        if (en.dir === 'out') { const pot = core.pots(db)[en.paidBy], have = pot ? pot.available : 0; if (en.amount > have) return { code: 409, body: { error: `${en.paidBy} only holds \u09f3${have.toLocaleString('en-IN')} \u2014 you cannot take out \u09f3${en.amount.toLocaleString('en-IN')}` } }; }
+        db.cashEntries.push(en); return { code: 200, body: en };
+      });
     }
     if ((mt = p.match(/^\/api\/cash-entries\/([\w-]+)$/)) && m === 'DELETE') {
       return run(db => {
@@ -274,7 +307,8 @@ async function serve(req, res, url, p, m) {
         if ('kotStyle' in body) db.settings.kotStyle = body.kotStyle === '2' ? '2' : '1';
         if ('addr' in body) db.settings.addr = String(body.addr || '').trim().slice(0, 120);
         if ('phone' in body) db.settings.phone = String(body.phone || '').trim().slice(0, 30);
-        if ('openingBalance' in body) db.settings.openingBalance = Math.max(-1000000000, Math.min(1000000000, Math.round(+body.openingBalance || 0)));
+        if ('openingBalance' in body) { const v = Math.max(-1000000000, Math.min(1000000000, Math.round(+body.openingBalance || 0))); const o = db.settings.openingByMethod || { Cash: 0, bKash: 0, Nagad: 0, Card: 0, Bank: 0 }; o.Cash = v; db.settings.openingByMethod = o; db.settings.openingBalance = core.METHODS.reduce((t, k) => t + (+o[k] || 0), 0); }
+        if (body.openingByMethod && typeof body.openingByMethod === 'object') { const o = {}; core.METHODS.forEach(k => { o[k] = Math.max(-1000000000, Math.min(1000000000, Math.round(+body.openingByMethod[k] || 0))); }); db.settings.openingByMethod = o; db.settings.openingBalance = core.METHODS.reduce((t, k) => t + o[k], 0); }
         return { code: 200, body: db.settings };
       });
     }
@@ -638,9 +672,9 @@ async function serve(req, res, url, p, m) {
     }
 
     if (p === '/api/staff/payroll' && m === 'GET') {
-      const db = await slDb();
       const period = /^\d{4}-\d{2}$/.test(url.searchParams.get('period') || '') ? url.searchParams.get('period') : core.monthKey();
-      core.slEnsurePayroll(db, period);
+      /* materialize the payslips so the ids we hand out are real records the pay/adjustment routes can find */
+      const db = await store.mutate(d => { core.slEnsurePayroll(d, period); return null; }, { action: 'payroll view' }).then(r => r.db);
       const rows = db.slPayroll.filter(r => r.period === period).map(r => {
         const e = db.slEmployees.find(x => x.id === r.employeeId);
         return { ...r, employee: e ? { id: e.id, name: e.fullName, callName: e.callName || String(e.fullName || '').split(' ')[0], role: e.roleTitle, dept: e.department, hourlyRate: e.hourlyRate } : null,
@@ -772,6 +806,14 @@ async function serve(req, res, url, p, m) {
             if (access.overCap(o, o.discType, o.discVal, cap)) o.discVal = 0; // ৳50 became 50%: more than this person may give
             if (cap < 100 && o.discVal) o.discCap = cap; else delete o.discCap;
           }
+          if ('discCoupon' in body) {
+            const code = String(body.discCoupon || '').toUpperCase();
+            if (code) { const ch = o.bookingId ? 'Booking food' : o.takeaway ? 'Takeaway' : 'Table'; const r = core.couponCheck(db, code, { sub: o.sub, channel: ch, phone: o.customerPhone }); if (r.error) return { code: 400, body: { error: r.error } }; o.discCoupon = code; o.discType = r.cp.type; o.discVal = r.cp.val; o.discMax = r.cp.max || null; if (cap < 100 && access.overCap(o, o.discType, o.discVal, cap)) return { code: 403, body: { error: `The largest discount for your role is ${cap}%` } }; }
+            else { delete o.discCoupon; delete o.discMax; }
+          }
+          if ('discMax' in body && !('discCoupon' in body)) { if (body.discMax == null) delete o.discMax; else o.discMax = Math.max(0, Math.round(+body.discMax || 0)); }
+          if ('discRef' in body) o.discRef = String(body.discRef || '').trim().slice(0, 60);
+          if (o.discType) o.discBy = asked.me.name;
           if ('waiter' in body) o.waiter = String(body.waiter || '').trim().slice(0, 40); // '' clears — all-chips model
           if ('waiters' in body && Array.isArray(body.waiters)) o.waiters = [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
           /* chips invariant: a waiter-less order promotes its first additional waiter */
@@ -782,7 +824,11 @@ async function serve(req, res, url, p, m) {
             if ('pickupAt' in body) o.pickupAt = +body.pickupAt > 0 ? +body.pickupAt : null;
             if ('parcelFlat' in body) o.parcelFlat = Math.max(0, Math.round(+body.parcelFlat || 0));
           }
-          if (o.status !== 'paid' && !o.paidEarly) Object.assign(o, core.totals(o, db.settings)); // a paid bill keeps its amounts, also after a VAT change
+          if (o.status !== 'paid' && !o.paidEarly) {
+            Object.assign(o, core.totals(o, db.settings)); // a paid bill keeps its amounts, also after a VAT change
+            /* the role limit counts the food and space discounts together */
+            if (cap < 100 && (o.disc + (o.sdisc || 0)) > Math.round(((o.sub || 0) + (o.rentDue || 0) + (o.extra || 0)) * cap / 100)) { o.discType = null; o.discVal = 0; delete o.discCoupon; delete o.discMax; delete o.discCap; Object.assign(o, core.totals(o, db.settings)); }
+          }
           return { code: 200, body: o };
         }
         if (o.bookingId && o.status !== 'paid') return { code: 409, body: { error: 'This order belongs to a booking. Open the booking to cancel it', booking: o.bookingId } };

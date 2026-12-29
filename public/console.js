@@ -46,7 +46,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.preventDefault(); C.close(); }
   if (e.key === 'Tab') { const f = $$('.sheet button, .sheet input, .sheet select, .sheet textarea, .sheet a').filter(x => !x.disabled), i = f.indexOf(document.activeElement); if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); } }
 });
-const field = (id, label, attrs = '', hint = '') => `<div class="field"><label for="${id}">${label}</label><input class="in" id="${id}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</div>`;
+/* an eye on every password box; a new password is typed twice */
+const pwEye = id => `<button type="button" class="eye" title="Show password" aria-label="Show password" onclick="C.pwToggle('${id}',this)">👁</button>`;
+const field = (id, label, attrs = '', hint = '') => `<div class="field"><label for="${id}">${label}</label>${/type="password"/.test(attrs) ? `<div class="pwrap"><input class="in" id="${id}" ${attrs}>${pwEye(id)}</div>` : `<input class="in" id="${id}" ${attrs}>`}${hint ? `<small>${hint}</small>` : ''}</div>`;
+const pwMatch = (a, b) => { const x = $('#' + a), y = $('#' + b), e = $('#li-e'); if (!x || !y || !e) return; const bad = y.value && x.value !== y.value; if (bad || e.textContent === 'Passwords do not match') { e.textContent = bad ? 'Passwords do not match' : ''; e.hidden = !bad; } };
 const pick = (id, label, list, on, more = '') => `<div class="field"><label for="${id}">${label}</label><select class="in" id="${id}" ${more}>${list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(on) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
 const val = id => { const e = $('#' + id); return e ? e.value.trim() : ''; };
 const formEnd = (yes, no = 'Cancel') => `<div class="err" id="sh-e" role="alert" hidden></div><div class="acts"><button type="button" class="btn light" onclick="C.close()">${no}</button><button class="btn">${yes}</button></div></form>`;
@@ -222,7 +225,7 @@ const vLogin = () => box(`<h1>MegaPOS team sign-in</h1><p>For the MegaPOS team o
 function vSetup() {
   const s = SETUP;
   if (s.step === 1) return box(`<h1>${INFO.first ? 'Set up the console' : 'Use your code'}</h1><p>${INFO.first ? 'Nobody uses this console yet. Type the one-time code to become its first admin.' : 'For a first sign-in, a new password or a new phone.'}</p><form onsubmit="event.preventDefault();C.setupCode()">${field('su-code', 'One-time code', 'autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX"')}${errBox}<button class="btn">Continue</button></form>${INFO.first ? '' : '<button class="lnk" onclick="C.setup(0)">Back to sign in</button>'}`);
-  if (s.step === 2) return box(`<h1>${s.known ? 'Welcome, ' + esc(s.name) : 'Your account'}</h1><p>${s.known ? 'Choose a password for ' + esc(s.email) + '.' : 'You will use this to sign in to the console.'}</p><form onsubmit="event.preventDefault();C.setupStart()">${s.known ? '' : field('su-name', 'Your name', 'autocomplete="name" maxlength="40"') + field('su-mail', 'Email', 'type="email" autocomplete="username" autocapitalize="none"')}${field('su-pass', 'Password', 'type="password" autocomplete="new-password"', 'At least 8 characters.')}${errBox}<button class="btn">Continue</button></form>`);
+  if (s.step === 2) return box(`<h1>${s.known ? 'Welcome, ' + esc(s.name) : 'Your account'}</h1><p>${s.known ? 'Choose a password for ' + esc(s.email) + '.' : 'You will use this to sign in to the console.'}</p><form onsubmit="event.preventDefault();C.setupStart()">${s.known ? '' : field('su-name', 'Your name', 'autocomplete="name" maxlength="40"') + field('su-mail', 'Email', 'type="email" autocomplete="username" autocapitalize="none"')}${field('su-pass', 'Password', `type="password" autocomplete="new-password" oninput="pwMatch('su-pass','su-pass2')"`, 'At least 8 characters.')}${field('su-pass2', 'Confirm password', `type="password" autocomplete="new-password" oninput="pwMatch('su-pass','su-pass2')"`)}${errBox}<button class="btn">Continue</button></form>`);
   box(`<h1>Connect your phone</h1><p>Signing in needs a code from your phone, because this console opens every restaurant.</p><ol class="steps"><li>Install <b>Google Authenticator</b> or a similar app.</li><li>In the app, add an account and scan this picture.</li><li>Type the 6 digits the app shows.</li></ol><div class="qr">${s.qr}</div><details style="margin-bottom:14px"><summary>I cannot scan it</summary><p class="muted" style="margin-top:6px">Type this key in the app: <b style="user-select:all">${esc(s.secret)}</b></p></details>
     <form onsubmit="event.preventDefault();C.setupFinish()">${field('su-otp', '6-digit code', 'inputmode="numeric" maxlength="7" autocomplete="one-time-code"')}${errBox}<button class="btn">Finish and sign in</button></form>`);
   $('#su-otp').focus();
@@ -253,6 +256,8 @@ async function start() {
 const url = x => '/restaurants/' + D.one.id + x;
 
 window.C = {
+  /* the eye: show or hide what was typed */
+  pwToggle(id, btn) { const i = $('#' + id); if (!i) return; i.type = i.type === 'password' ? 'text' : 'password'; const on = i.type === 'text'; btn.style.color = on ? '#744CFF' : ''; btn.title = on ? 'Hide password' : 'Show password'; btn.setAttribute('aria-label', btn.title); },
   close: closeAll, copy, menu(open) { $('.side').classList.toggle('open', open); $('.phonebar button').setAttribute('aria-expanded', open); const s = $('.shade'); if (s) s.remove(); if (open) { $('.lay').insertAdjacentHTML('beforeend', '<div class="shade" onclick="C.menu(false)"></div>'); $('.side a').focus(); } else $('.phonebar button').focus(); },
   yes() { const o = ASK; once(async () => { $('#ask-yes').disabled = true; await o.fn(); }, e => { sheetErr(e); const b = $('#ask-yes'); if (b) b.disabled = false; }); },
   /* sign-in */
@@ -260,7 +265,7 @@ window.C = {
   signOut() { once(async () => { await api('/auth/logout', 'POST'); location.reload(); }); },
   setup(on) { SETUP = on ? { step: 1 } : null; on ? vSetup() : vLogin(); },
   setupCode() { once(async () => { const code = val('su-code'), r = await api('/auth/code', 'POST', { code }); SETUP = { ...r, step: 2, code }; vSetup(); }, loginErr); },
-  setupStart() { once(async () => { const r = await api('/auth/start', 'POST', { code: SETUP.code, name: val('su-name'), email: val('su-mail'), password: $('#su-pass').value }); SETUP = { ...SETUP, ...r, step: 3 }; vSetup(); }, loginErr); },
+  setupStart() { if ($('#su-pass').value !== $('#su-pass2').value) return loginErr(new Error('Passwords do not match')); once(async () => { const r = await api('/auth/start', 'POST', { code: SETUP.code, name: val('su-name'), email: val('su-mail'), password: $('#su-pass').value }); SETUP = { ...SETUP, ...r, step: 3 }; vSetup(); }, loginErr); },
   setupFinish() { once(async () => { await api('/auth/finish', 'POST', { code: SETUP.code, otp: val('su-otp') }); SETUP = null; await start(); }, loginErr); },
   /* restaurants */
   search(v) { Q = v; $('#rows').innerHTML = rowsOf(); }, filter(k) { FILTER = k; draw(); },

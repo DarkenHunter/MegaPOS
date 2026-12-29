@@ -83,3 +83,9 @@ td{padding:12px 20px;border-bottom:1px solid #ECEEF2;vertical-align:middle;overf
 @keyframes stay{30%{transform:scale(1.012)}}
 @media(prefers-reduced-motion:reduce){.again,.ovl.stay .sheet{animation:none}}
 @media print{.again{display:none}}
+
+/* password eye sits inside the field, at its right edge */
+.pwrap{position:relative}
+.pwrap .in{padding-right:40px}
+.pwrap .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:0;background:transparent;border-radius:8px;display:grid;place-items:center;color:#8A8D96;cursor:pointer;font-size:15px;line-height:1}
+.pwrap .eye:hover{background:#F1F2F5}

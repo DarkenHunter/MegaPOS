@@ -20,7 +20,7 @@ const number = (db, o) => { if (o.no == null) o.no = db.settings.seq++; }; // a 
 function follow(db, b, o = orderOf(db, b)) {
   if (!OPEN.includes(b.status)) return; b.title = RL.titleOf(db, b.kind, b.at); if (!o || o.status === 'paid') return;
   Object.assign(o, { bookingId: b.id, bookNo: b.no, place: b.kind, tableName: RL.nameOf(db, b.kind, b.at), guests: b.guests, customerName: b.name, customerPhone: b.phone, rent: b.rent, freeAt: b.freeAt || 0,
-    extras: b.extras.map(x => ({ ...x })), adv: paidIn(b), advs: b.pays.map(({ at, amount, method }) => ({ at, amount, method })) });
+    spaceDisc: b.spaceDisc ? { ...b.spaceDisc } : null, extras: b.extras.map(x => ({ ...x })), adv: paidIn(b), advs: b.pays.map(({ at, amount, method }) => ({ at, amount, method })) });
   if (!o.waiting) { o.tableIds = b.kind === 'T' ? [...b.at] : []; o.tableId = o.tableIds[0] || null; }
   Object.assign(o, core.totals(o, db.settings));
 }
@@ -75,8 +75,24 @@ function read(c, b) {
   const name = text(v('name'), 60), phone = text(v('phone'), 24); if (!name || !phone) return no(400, 'Write the name and phone of the guest');
   if (moved) { const x = RL.clash(db, q); if (x) return no(409, `${RL.titleOf(db, q.kind, q.at)} is taken at that time by ${x.name}, ${clock(x.from)} to ${clock(RL.endOf(x))}`, { taken: 1 }); }
   const p = RL.place(db, q.kind, q.at[0]), auto = RL.rentOf(db, q.kind, q.at, q.from, q.to), { id, ...keep } = q;
+  const rent = q.kind === 'T' ? 0 : body.rent != null ? whole(body.rent) : moved || !b ? auto : b.rent;
+  /* the space discount: a percent or a flat amount off rent + extras, fixed when the booking is saved */
+  let spaceDisc = b && b.spaceDisc || null;
+  if ('spaceDisc' in body) {
+    const g = body.spaceDisc || {}, type = ['pct', 'amt'].includes(g.type) ? g.type : null;
+    if (!type || q.kind === 'T' || !rent) spaceDisc = null;
+    else {
+      if (!c.me.perms.has('bills.discount')) return no(403, 'Giving a discount needs the bills.discount permission');
+      const val = whole(g.val), cap = c.me.cap;
+      if (type === 'pct' && (val > 100 || (cap < 100 && val > cap))) return no(403, `The largest discount for your role is ${cap}%`);
+      if (type === 'amt' && cap < 100 && val > Math.round(rent * cap / 100)) return no(403, `The largest discount for your role is ${cap}%`);
+      let max = null, coupon = '';
+      if (g.coupon) { const r = core.couponCheck(db, String(g.coupon).toUpperCase(), { sub: rent, channel: 'Booking rent' }); if (r.error) return no(400, r.error); coupon = r.cp.code; max = r.cp.max || null; }
+      spaceDisc = { type, val, max, coupon, ref: text(g.ref, 60), by: c.me.name };
+    }
+  }
   return { ok: { ...keep, name, phone, what: text(v('what'), 40), note: text(v('note'), 200), guests: Math.min(GUESTS, Math.max(1, Math.round(+v('guests') || 1))),
-    rent: q.kind === 'T' ? 0 : body.rent != null ? whole(body.rent) : moved || !b ? auto : b.rent, freeAt: q.kind === 'T' ? 0 : moved || !b ? p.freeAt || 0 : b.freeAt } };
+    rent, spaceDisc, freeAt: q.kind === 'T' ? 0 : moved || !b ? p.freeAt || 0 : b.freeAt } };
 }
 
 const pay = (c, amount, method) => ({ id: core.uid('bp_'), at: Date.now(), amount, method: METHODS.includes(method) ? method : 'Cash', by: c.me.name });
@@ -170,6 +186,16 @@ const DO = {
       ['lunch', 'dinner', 'extra', 'freeAt'].forEach(x => { if (x in g) f[x] = whole(g[x]); }); k.floors[name] = f;
     }
     if ('rentVat' in body) { db.settings.rentVat = !!body.rentVat; renamed(db); }
+    if (body.notifs && typeof body.notifs === 'object') {
+      const n = db.settings.notifs, g = body.notifs, hm = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '');
+      ['advOn', 'dayOn', 'beforeOn', 'dueOn', 'sound'].forEach(x => { if (x in g) n[x] = !!g[x]; });
+      if ('advDays' in g) n.advDays = Math.min(14, Math.max(0, whole(g.advDays)));
+      if ('dayAt' in g && hm(g.dayAt)) n.dayAt = g.dayAt;
+      if ('dueAt' in g && hm(g.dueAt)) n.dueAt = g.dueAt;
+      if ('beforeVal' in g) n.beforeVal = Math.min(72, Math.max(1, whole(g.beforeVal)));
+      if (['hours', 'minutes'].includes(g.beforeUnit)) n.beforeUnit = g.beforeUnit;
+      if (Array.isArray(g.extra)) n.extra = g.extra.slice(0, 8).map(x => ({ val: Math.min(72, Math.max(1, whole(x.val))), unit: ['hours', 'minutes', 'days'].includes(x.unit) ? x.unit : 'hours', on: x.on !== false }));
+    }
     return yes({ ok: 1 });
   },
 };

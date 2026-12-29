@@ -11,7 +11,7 @@ const FEATURES = [
   { id: 'takeaway', name: 'Takeaway', about: 'Takeaway orders with tokens and packing charge', first: 'everyone', perms: ['takeaway'] },
   { id: 'bookings', name: 'Bookings', about: 'Tables, lounges and whole floors booked ahead, with advances', first: 'everyone', perms: ['book.see', 'book.edit', 'book.cancel'] },
   { id: 'staff', name: 'Staff', about: 'Schedule, attendance, leave and salaries', first: 'everyone', perms: ['staff.see', 'staff.attendance', 'staff.schedule', 'staff.edit', 'staff.pay'] },
-  { id: 'account', name: 'Account', about: 'Cash balance, money in and money out', first: 'everyone', perms: ['account.see', 'cash.edit'] },
+  { id: 'account', name: 'Account', about: 'Cash balance, money in and money out', first: 'everyone', perms: ['account.see', 'cash.edit', 'acc.store'] },
 ];
 const stageOf = (f, stages) => (stages || {})[f.id] || f.first;
 /* own: true | false | undefined = chosen for this restaurant. Off for everyone always wins, so a broken feature can be stopped at once */

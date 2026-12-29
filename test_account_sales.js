@@ -1,13 +1,27 @@
-/* MegaPOS — Account / Expenses ranges / Sales drill and finance loader tests (Playwright). */
+/* MegaPOS — Account / Expenses ranges / Sales drill and finance loader tests (Playwright).
+   Self-contained: starts its own server on a free port with its own temporary data folder,
+   so it never touches data/db.json or a running MegaPOS. Run: node test_account_sales.js */
 const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path'), os = require('os'), net = require('net');
+const { spawn } = require('child_process');
+for (const k of ['DATABASE_URL', 'MEGAPOS_SETUP', 'MEGAPOS_RESTAURANT', 'MEGAPOS_OWNER_CODE']) delete process.env[k];
 let pass = 0, fail = 0, fatal = null;
 const ok = (cond, msg) => { if (cond) { pass++; console.log('  ✓ ' + msg); } else { fail++; console.log('  ✗ FAIL ' + msg); } };
 const fmt = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const freePort = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 
 (async () => {
+  const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'megapos-acc-')), DATA = path.join(ROOT, 'data'); fs.mkdirSync(DATA);
+  const PORT = await freePort(), B = 'http://localhost:' + PORT;
+  const server = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, MEGAPOS_DATA_DIR: DATA, PORT, HOST: '127.0.0.1' }, stdio: 'ignore' });
+  for (let i = 0; i < 60; i++) { try { if ((await fetch(B + '/api/auth')).ok) break; } catch {} await sleep(100); }
   const browser = await chromium.launch();
-  const page = await browser.newPage();
-  const B = 'http://localhost:3000', D1 = '2099-06-01', D2 = '2099-06-02', YEAR = '2099';
+  const ctx = await browser.newContext();
+  const setup = await ctx.request.post(B + '/api/auth/setup', { data: { name: 'Rahim Uddin', login: '01711000000', password: 'owner-pass-1' } });
+  if (!setup.ok()) throw new Error('owner setup failed: ' + setup.status());
+  const page = await ctx.newPage();
+  const D1 = '2099-06-01', D2 = '2099-06-02', YEAR = '2099';
   const errors = [];
   let originalOpening = null;
   page.on('pageerror', e => { errors.push(e.message); console.log('  ⚡PAGEERR:', e.message); });
@@ -70,12 +84,14 @@ const fmt = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
     ok(ledger.includes('Brought forward') && ledger.includes('Cash before costs') && ledger.includes('Closing balance'), 'Account ledger shows B/F, cash before costs and closing balance');
     await page.locator('.fin-range[data-range="month"]').click();
     await page.waitForSelector('.fin-table tfoot');
-    ok((await page.locator('.fin-table tfoot').innerText()).includes('Total / closing'), 'Account Month view renders balance history and totals');
+    ok((await page.locator('.fin-table tfoot', { hasText: 'Total / closing' }).innerText()).includes('Total / closing'), 'Account Month view renders balance history and totals');
     await page.locator('.fin-range[data-range="day"]').click();
     await page.waitForSelector('.fin-ledger');
     const todayBtn = page.locator('.fin-btn', { hasText: 'Today' });
     if (await todayBtn.count()) { await todayBtn.click(); await page.waitForTimeout(300); }
 
+    /* the per-method cap is real: give Cash enough to hold before taking out */
+    await api('/api/cash-entries', { method: 'POST', body: { dir: 'in', label: '__acc float', paidBy: 'Cash', amount: 100000, when: Date.now() } });
     const before = await api('/api/account?range=day');
     await page.evaluate(() => A.cashModal('out'));
     await page.waitForSelector('#ce-label');
@@ -176,6 +192,8 @@ const fmt = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
     try { await cleanup(); ok(true, 'test data and opening balance restored'); } catch (e) { ok(false, 'cleanup failed: ' + e.message); }
     console.log(`\nRESULT: ${pass} pass, ${fail} fail` + (fatal ? '\nFATAL ' + (fatal.stack || fatal.message) : ''));
     await browser.close();
+    server.kill();
+    try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch {}
     process.exit(fail || fatal ? 1 : 0);
   }
 })();

@@ -329,7 +329,107 @@ const DO = {
     if (body.password) l.pw = await hash(body.password); else l.pin = await hash(String(body.pin));
     endSessions(db, x.id, me.session); note(db, me, { kind: 'people', text: `Changed their own ${body.password ? 'password' : 'PIN'}` }); return yes();
   },
+  addCoupon({ db, me, body }) {
+    const code = String(body.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+    if (code.length < 3) return no(400, 'A coupon code needs at least 3 letters or numbers');
+    if (db.coupons.some(c => c.code === code && !c.deletedAt)) return no(409, 'There is already a coupon called ' + code);
+    const cp = couponBody(db, body, { id: core.uid('cp_'), code, createdAt: Date.now() });
+    if (cp.code === 400 || cp.error) return cp.error ? no(400, cp.error) : cp;
+    db.coupons.push(cp); note(db, me, { kind: 'settings', text: `Added the coupon ${code}` }); return yes(cp);
+  },
+  editCoupon({ db, me, body, id }) {
+    const cp = db.coupons.find(c => c.id === id && !c.deletedAt); if (!cp) return no(404, 'This coupon was already deleted');
+    const next = couponBody(db, body, cp); if (next.error) return no(400, next.error);
+    Object.assign(cp, next); note(db, me, { kind: 'settings', text: `Changed the coupon ${cp.code}` }); return yes(cp);
+  },
+  deleteCoupon({ db, me, id }) {
+    const at = db.coupons.findIndex(c => c.id === id && !c.deletedAt); if (at < 0) return no(404, 'This coupon was already deleted');
+    const cp = db.coupons[at]; cp.deletedAt = Date.now(); core.toTrash(db, 'coupon', cp.code, 0, { row: cp, at });
+    note(db, me, { kind: 'settings', text: `Deleted the coupon ${cp.code}` }); return yes({ ok: 1 });
+  },
+  addStored({ db, me, body }) {
+    const person = String(body.person || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!person) return no(400, 'Write the name of the person');
+    const method = core.METHODS.includes(body.method) ? body.method : 'Cash', amount = Math.round(+body.amount || 0);
+    if (amount <= 0) return no(400, 'Write the amount');
+    const have = core.pots(db)[method].available;
+    if (amount > have) return no(409, `${method} only holds \u09f3${have.toLocaleString('en-IN')} \u2014 you cannot store \u09f3${amount.toLocaleString('en-IN')}`);
+    const st = { id: core.uid('st_'), person, why: String(body.why || '').trim().slice(0, 80), method, amount, at: Date.now(), by: me.name, returns: [] };
+    db.stored.push(st); note(db, me, { kind: 'money', text: `Stored \u09f3${amount.toLocaleString('en-IN')} with ${person} from ${method}` }); return yes(core.storedView(st));
+  },
+  returnStored({ db, me, body, id }) {
+    const st = db.stored.find(x => x.id === id); if (!st) return no(404, 'This stored entry no longer exists');
+    const left = core.storedLeft(st), back = Math.round(+body.back || 0), receipt = Math.round(+body.receipt || 0);
+    if (back < 0 || receipt < 0 || back + receipt <= 0) return no(400, 'Write how much comes back');
+    if (back + receipt > left) return no(409, `Only \u09f3${left.toLocaleString('en-IN')} is still with ${st.person}`);
+    const at = Date.now();
+    if (back) st.returns.push({ amount: back, kind: 'back', at, by: me.name });
+    if (receipt) {
+      st.returns.push({ amount: receipt, kind: 'receipt', at, by: me.name });
+      const cat = core.catHas(db, 'expense', body.cat) ? body.cat : core.UNCATEGORIZED;
+      db.expenses.push({ id: core.uid('e_'), date: core.dayKey(), cat, details: `Stored receipt \u00b7 ${st.person}`, sub: '', paidBy: 'Stored', fromStored: st.id, amount: receipt, receipt: true, recurring: null, createdAt: at });
+    }
+    note(db, me, { kind: 'money', text: `${st.person} returned \u09f3${(back + receipt).toLocaleString('en-IN')}${receipt ? ` (\u09f3${receipt.toLocaleString('en-IN')} as a receipt)` : ''}` });
+    return yes(core.storedView(st));
+  },
+  deleteStored({ db, me, id }) {
+    const at = db.stored.findIndex(x => x.id === id); if (at < 0) return no(404, 'This stored entry was already deleted');
+    const st = db.stored[at]; if ((st.returns || []).length) return no(409, 'This entry already has returns. It cannot be deleted');
+    db.stored.splice(at, 1); core.toTrash(db, 'stored', `${st.person} \u00b7 ${st.why || 'stored'}`, st.amount, { row: st, at });
+    note(db, me, { kind: 'money', text: `Deleted the stored entry for ${st.person}` }); return yes({ ok: 1 });
+  },
+  payExpense({ db, me, body, id }) {
+    const e = db.expenses.find(x => x.id === id); if (!e) return no(404, 'This expense was already deleted');
+    if (!e.due) return no(409, 'This expense is already paid');
+    if (e.paidOn) return no(409, 'This expense was already paid on ' + e.paidOn);
+    e.paidOn = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : core.dayKey();
+    e.paidBy = core.METHODS.includes(body.method) ? body.method : 'Cash';
+    note(db, me, { kind: 'money', text: `Paid the due expense ${e.details || e.cat}, \u09f3${e.amount.toLocaleString('en-IN')} by ${e.paidBy}` }); return yes(e);
+  },
+  addRecurring({ db, me, body }) {
+    const v = recBody(db, body, null); if (v.error) return no(400, v.error);
+    const r = { id: core.uid('rc_'), ...v }; db.recurring.push(r);
+    note(db, me, { kind: 'money', text: `Added the recurring cost ${r.label}, ৳${r.amount.toLocaleString('en-IN')} on day ${r.dom}` }); return yes(r);
+  },
+  editRecurring({ db, me, body, id }) {
+    const r = db.recurring.find(x => x.id === id); if (!r) return no(404, 'This recurring cost was already deleted');
+    const v = recBody(db, body, r); if (v.error) return no(400, v.error);
+    Object.assign(r, v);
+    note(db, me, { kind: 'money', text: `Changed the recurring cost ${r.label}` }); return yes(r);
+  },
+  deleteRecurring({ db, me, id }) {
+    const at = db.recurring.findIndex(x => x.id === id); if (at < 0) return no(404, 'This recurring cost was already deleted');
+    const r = db.recurring[at]; db.recurring.splice(at, 1); core.toTrash(db, 'recurring', r.label, r.amount, { row: r, at });
+    note(db, me, { kind: 'money', text: `Deleted the recurring cost ${r.label}` }); return yes({ ok: 1 });
+  },
 };
+/* a recurring cost's fields, checked the same way when added and changed */
+function recBody(db, body, base) {
+  const b = base || {};
+  const label = String(body.label == null ? b.label || '' : body.label).trim().slice(0, 60);
+  if (!label) return { error: 'Give the recurring cost a name' };
+  const amount = Math.round(+(body.amount == null ? b.amount : body.amount) || 0);
+  if (!(amount > 0)) return { error: 'Write the amount' };
+  const dom = Math.round(+(body.dom == null ? b.dom : body.dom) || 0);
+  if (!(dom >= 1 && dom <= 31)) return { error: 'Day of month must be between 1 and 31' };
+  const cat = String(body.cat || b.cat || 'Other');
+  if (!core.catHas(db, 'expense', cat)) return { error: 'Unknown category' };
+  return { label, amount, dom, cat, note: String(body.note == null ? b.note || '' : body.note).trim().slice(0, 120) };
+}
+/* a coupon's fields, checked the same way when added and changed */
+function couponBody(db, body, base) {
+  const type = body.type === 'amt' ? 'amt' : 'pct', val = Math.round(+body.val || 0);
+  if (val <= 0) return { error: 'Write the discount value' };
+  if (type === 'pct' && val > 100) return { error: 'A percent cannot be more than 100' };
+  const channels = {}; let anyCh = false;
+  core.CHANNELS.forEach(k => { channels[k] = !!(body.channels || {})[k]; if (channels[k]) anyCh = true; });
+  if (!anyCh) return { error: 'Choose where the coupon works' };
+  const day = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
+  return { ...base, type, val, campaign: String(body.campaign || '').trim().slice(0, 40),
+    max: type === 'pct' && +body.max > 0 ? Math.round(+body.max) : null, min: Math.max(0, Math.round(+body.min || 0)),
+    channels, from: day(body.from), until: day(body.until), usesMax: Math.max(0, Math.round(+body.usesMax || 0)) || null,
+    perPhone: Math.max(0, Math.round(+body.perPhone || 0)) || null, on: body.on !== false };
+}
 const limit = n => n >= 100 ? 'No limit' : n + '%';
 
 function accessPage({ db, me }) {
@@ -370,10 +470,18 @@ const booking = c => c.db.bookings.find(b => b.id === c.id);
 const emp = (db, id) => (db.slEmployees.find(e => e.id === id) || {}).fullName || 'someone';
 
 function discount(c, o) {
-  const b = c.body; if (!('discType' in b) && !('discVal' in b)) return true;
+  const b = c.body, keys = ['discType', 'discVal', 'discCoupon', 'discMax'];
+  if (!keys.some(k => k in b) && !('discRef' in b)) return true;
+  if (!c.me.perms.has('bills.discount')) return 'bills.discount';
+  /* a booking's food discount is given on the final bill — or on the pre-bill when there is no rent */
+  if (o.bookingId && o.waiting && o.rent && keys.some(k => k in b)) return no(409, 'The food discount is given on the final bill, when the guests are here');
+  if ('discCoupon' in b && b.discCoupon) {
+    const ch = o.bookingId ? 'Booking food' : o.takeaway ? 'Takeaway' : 'Table';
+    const r = core.couponCheck(c.db, String(b.discCoupon).toUpperCase(), { sub: o.sub, channel: ch, phone: o.customerPhone });
+    if (r.error) return no(400, r.error);
+  }
   const type = 'discType' in b ? (['pct', 'amt'].includes(b.discType) ? b.discType : null) : o.discType || null, val = type ? ('discVal' in b ? Math.max(0, Math.round(+b.discVal || 0)) : +o.discVal || 0) : 0;
   if (type === (o.discType || null) && val === (type ? +o.discVal || 0 : 0)) return true;
-  if (!c.me.perms.has('bills.discount')) return 'bills.discount';
   /* only the type changed: the amount is dropped when it would be too much (see api.js) */
   return !('discVal' in b) || !overCap(o, type, val, c.me.cap) || no(403, `The largest discount for your role is ${limit(c.me.cap)}`);
 }
@@ -507,7 +615,7 @@ const RULES = [
   ['GET', /^\/api\/orders\/([\w-]+)$/, { p: readOrder, out: orderOut }],
   ['POST', /^\/api\/orders$/, { p: c => { const stop = store.hooks && store.hooks.block(); return stop || first(need(c, c.body.tableId ? 'orders.take' : 'takeaway'), newOrders(c)); }, out: orderOut }],
   ['PATCH', /^\/api\/orders\/([\w-]+)$/, { out: orderOut, snap: c => { const o = order(c); return o && { type: o.discType || null, val: +o.discVal || 0, disc: o.disc }; },
-    p: c => { const o = order(c); if (!o) return any('orders.take', 'takeaway', 'bills.pay')(c); const d = discount(c, o); if (d !== true) return d; return Object.keys(c.body).every(k => k === 'discType' || k === 'discVal') ? any('bills.discount', take(o), 'bills.pay')(c) : any(take(o), 'bills.pay')(c); },
+    p: c => { const o = order(c); if (!o) return any('orders.take', 'takeaway', 'bills.pay')(c); const d = discount(c, o); if (d !== true) return d; return Object.keys(c.body).every(k => ['discType', 'discVal', 'discRef', 'discCoupon', 'discMax'].includes(k)) ? any('bills.discount', take(o), 'bills.pay')(c) : any(take(o), 'bills.pay')(c); },
     note: (c, o) => c.was && (c.was.type !== (o.discType || null) || c.was.val !== (+o.discVal || 0)) && (o.disc || c.was.disc) ? { kind: 'money', text: `Changed the discount on bill #${o.no}`, from: taka(c.was.disc), to: taka(o.disc) + (o.discType === 'pct' ? ` (${o.discVal}%)` : '') } : null }],
   ['DELETE', /^\/api\/orders\/([\w-]+)$/, c => { const o = order(c); return !o ? any('orders.take', 'takeaway', 'orders.cancel')(c) : settled(o) ? need(c, 'bills.delete') : o.items.length ? need(c, 'orders.cancel') : need(c, take(o)); }],
   ['POST', /^\/api\/orders\/([\w-]+)\/items$/, { p: c => { const o = order(c); return o ? need(c, take(o)) : any('orders.take', 'takeaway')(c); }, out: orderOut }],
@@ -529,6 +637,20 @@ const RULES = [
   ['DELETE', /^\/api\/lounges\/([\w-]+)$/, { p: 'settings.tables', do: BK.DO.deleteLounge }],
   ['POST', /^\/api\/bookset$/, { p: 'settings.tables', do: BK.DO.settings, note: c => { const b = c.body, on = v => v ? 'on' : 'off'; return { kind: 'settings', text: 'lockT' in b ? `Switched Lock booked tables ${on(b.lockT)}` : 'lockF' in b ? `Switched Lock booked floors ${on(b.lockF)}` : 'rentVat' in b ? `Switched VAT on rent ${on(b.rentVat)}` : b.floor ? `Changed the booking of the whole ${b.floor.name}` : 'Changed the rules for bookings' }; } }],
 
+  /* discounts report, coupons, stored money, paying a due expense (v0.3) */
+  ['GET', /^\/api\/discounts$/, { p: 'sales.see', get: c => core.discounts(c.db, { range: c.q.get('range') || 'month', date: c.q.get('date'), month: c.q.get('month'), year: c.q.get('year'), from: c.q.get('from'), to: c.q.get('to') }) }],
+  ['GET', /^\/api\/coupon-check$/, { p: 'bills.discount', get: c => { const r = core.couponCheck(c.db, String(c.q.get('code') || '').toUpperCase(), { sub: +c.q.get('sub') || 0, channel: c.q.get('channel') || 'Table', phone: c.q.get('phone') || '' }); return r.error ? { error: r.error } : { ok: 1, cp: r.cp }; } }],
+  ['GET', /^\/api\/coupons$/, { p: 'settings.coupons', get: c => ({ rows: c.db.coupons.filter(x => !x.deletedAt).map(cp => ({ ...cp, uses: c.db.orders.filter(o => o.discCoupon === cp.code).length + (c.db.bookings || []).filter(b => b.spaceDisc && b.spaceDisc.coupon === cp.code).length })) }) }],
+  ['POST', /^\/api\/coupons$/, { p: 'settings.coupons', do: DO.addCoupon }],
+  ['PATCH', /^\/api\/coupons\/([\w-]+)$/, { p: 'settings.coupons', do: DO.editCoupon }],
+  ['DELETE', /^\/api\/coupons\/([\w-]+)$/, { p: 'settings.coupons', do: DO.deleteCoupon }],
+  ['POST', /^\/api\/stored$/, { p: 'acc.store', do: DO.addStored }],
+  ['POST', /^\/api\/stored\/([\w-]+)\/return$/, { p: 'acc.store', do: DO.returnStored }],
+  ['DELETE', /^\/api\/stored\/([\w-]+)$/, { p: 'acc.store', do: DO.deleteStored }],
+  ['POST', /^\/api\/expenses\/([\w-]+)\/pay$/, { p: 'exp.edit', do: DO.payExpense }],
+  ['POST', /^\/api\/recurring$/, { p: 'exp.add', do: DO.addRecurring }],
+  ['PATCH', /^\/api\/recurring\/([\w-]+)$/, { p: 'exp.edit', do: DO.editRecurring }],
+  ['DELETE', /^\/api\/recurring\/([\w-]+)$/, { p: 'exp.edit', do: DO.deleteRecurring }],
   ['POST', /^\/api\/auth\/password$/, { p: () => true, do: DO.own }],
   ['GET', /^\/api\/access$/, { p: any('access.people', 'access.roles'), get: accessPage }],
   ['POST', /^\/api\/people$/, { p: 'access.people', do: DO.addPerson }],
@@ -589,10 +711,10 @@ function viewOrder(o, me) {
   if (has('bills.see') || has('bills.pay') || (o.takeaway ? has('takeaway') : has('tables.see'))) return o;
   if (!has('kitchen.see') && !has('cafe.see')) return null;
   /* kitchen screens: what to cook, no money and no phone numbers */
-  const { sub, vat, disc, discType, discVal, discCap, parcel, parcelFlat, total, paidAmt, change, method, customerPhone, svc, rent, rentDue, extra, extras, freeAt, adv, advs, ...k } = o;
+  const { sub, vat, disc, discType, discVal, discCap, discMax, discCoupon, discRef, discBy, sdisc, spaceDisc, parcel, parcelFlat, total, paidAmt, change, method, customerPhone, svc, rent, rentDue, extra, extras, freeAt, adv, advs, ...k } = o;
   return { ...k, items: o.items.map(({ price, pf, ...i }) => ({ ...i, sel: (i.sel || []).map(({ d, ...s }) => s) })) };
 }
-function viewSettings(s, me) { if (me.perms.has('account.see') || me.perms.has('settings.edit')) return s; const { openingBalance, ...rest } = s; return rest; }
+function viewSettings(s, me) { if (me.perms.has('account.see') || me.perms.has('settings.edit')) return s; const { openingBalance, openingByMethod, icsToken, ...rest } = s; return rest; }
 function viewEmp(e, me) { if (me.perms.has('staff.pay')) return e; const { baseRate, hourlyRate, payType, ...rest } = e; return rest; }
 function viewRules(r, me) { return me.perms.has('staff.pay') ? r : { graceMinutes: r.graceMinutes, weeklyHoursCap: r.weeklyHoursCap }; }
 function view(db, me) {
@@ -600,6 +722,7 @@ function view(db, me) {
   const out = { ...s, me: publicMe(me), settings: viewSettings(s.settings, me), orders: s.orders.map(o => viewOrder(o, me)).filter(Boolean) };
   if (!has('tables.see') && !has('bills.see')) out.tables = s.tables.map(({ id, name, seats, floor }) => ({ id, name, seats, floor, status: 'free' }));
   if (!has('book.see')) out.bookings = [];
+  out.reminders = (s.reminders || []).filter(r => r.kind === 'booking' ? has('book.see') : has('exp.see'));
   if (!takes && !has('menu.see')) out.menu = [];
   if (!has('exp.see')) { out.expCats = []; out.expUse = {}; }
   if (!has('bills.see')) { out.todayTotal = out.todayBills = out.todayAdv = 0; out.todayPaid = has('takeaway') ? s.todayPaid.filter(x => x.takeaway).map(({ total, method, ...x }) => x) : []; }

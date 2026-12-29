@@ -35,6 +35,14 @@
 .fin-metric.positive .fin-metric-value{color:var(--fin-green)}
 .fin-metric.negative .fin-metric-value{color:var(--fin-red)}
 .fin-metric.warning .fin-metric-value{color:var(--fin-amber)}
+/* discounts: campaign (coupon) vs knowing owner (reference) vs unattributed */
+.fin-metric.camp .fin-metric-value{color:var(--fin-purple)}
+.fin-metric.know .fin-metric-value{color:var(--fin-green)}
+.fin-metric.plain .fin-metric-value{color:var(--fin-amber)}
+.fin-metric.camp .fin-metric-label::before,.fin-metric.know .fin-metric-label::before,.fin-metric.plain .fin-metric-label::before{content:'';width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px;vertical-align:1px}
+.fin-metric.camp .fin-metric-label::before{background:var(--fin-purple)}
+.fin-metric.know .fin-metric-label::before{background:var(--fin-green)}
+.fin-metric.plain .fin-metric-label::before{background:#FFC53D}
 .fin-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr);gap:14px;margin-top:14px;align-items:start}
 .fin-grid.equal{grid-template-columns:repeat(2,minmax(0,1fr))}
 .fin-card{background:#fff;border:1px solid var(--fin-line);border-radius:14px;padding:18px;min-width:0}
@@ -143,3 +151,13 @@
 @media(max-width:760px){.fin-top{align-items:flex-start}.fin-title{font-size:23px}.fin-toolbar{align-items:flex-start}.fin-period{width:100%;justify-content:space-between}.fin-grid,.fin-grid.equal{grid-template-columns:1fr}.fin-profit{grid-template-columns:1fr;gap:10px}.fin-profit-operator{display:none}.fin-sales-row{grid-template-columns:28px minmax(0,1fr) 95px 16px;padding:13px 14px}.fin-sales-row .fin-share-cell,.fin-sales-row .fin-sales-qty{display:none}.bill-row{grid-template-columns:minmax(0,1fr) auto 30px;grid-template-areas:"identity method print" "time total print";gap:5px 10px;padding:12px}.bill-identity{grid-area:identity}.bill-time{grid-area:time}.bill-method{grid-area:method;justify-self:end}.bill-total{grid-area:total}.bill-print{grid-area:print;align-self:center}.fin-date{flex:1;min-width:120px}.fin-period-label{flex:1;justify-content:center}}
 @media(max-width:480px){.fin-metrics{grid-template-columns:1fr 1fr;gap:8px}.fin-metric{padding:14px 13px}.fin-metric-value{font-size:20px}.fin-metric-label{font-size:9px}.fin-card{padding:15px}.fin-ranges{width:100%;display:grid;grid-template-columns:repeat(4,1fr)}.fin-range{padding:0 5px}.fin-actions{width:100%}.fin-actions .fin-btn{flex:1}.fin-table th,.fin-table td{padding:9px 10px}}
 @media print{#print-root .kot-batch-label{color:#000}#print-root .kot-page{break-after:page;page-break-after:always}#print-root .kot-page:last-child{break-after:auto;page-break-after:auto}}
+
+/* v0.3: segmented toggle, warning badge, discount breakdown rows */
+.seg{display:inline-flex;background:#EFF1F4;border-radius:9999px;padding:4px;gap:4px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;border-radius:9999px;padding:6px 14px;font-size:12px;font-weight:600;color:#4c515c;cursor:pointer;white-space:nowrap}
+.seg button.on{background:#fff;color:#03060E;box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.fin-badge.warning{background:#fff4dc;color:#b25e09}
+.fin-disc-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(110px,.7fr) 120px 20px;align-items:center;gap:13px;width:100%;padding:13px 18px;border:0;border-bottom:1px solid #f0f1f4;text-align:left;cursor:pointer;background:none;font:inherit}
+.fin-disc-row:last-child{border-bottom:0}
+.fin-disc-row:hover{background:#faf9ff}
+@media(max-width:760px){.fin-disc-row{grid-template-columns:minmax(0,1fr) 100px 16px}.fin-disc-row .fin-share-cell{display:none}}

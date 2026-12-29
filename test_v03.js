@@ -173,6 +173,19 @@ async function permissionTest() {
     ['bills.pay', bk('POST', '/pay', { amount: 5 })], ['book.cancel', bk('POST', '/cancel', {})], ['book.cancel+bills.pay', bk('POST', '/cancel', { back: 50 }, 9, { adv: 50 })], ['book.cancel+bills.pay', bk('POST', '/giveback', { amount: 5 }, 9, { adv: 50 })],
     ['settings.tables', () => ['POST', '/api/lounges', { name: nm('L') }]], ['settings.tables', at('PATCH', () => mk('/api/lounges', { name: nm('L') })(), '/api/lounges/:id', { cap: 5 })], ['settings.tables', at('DELETE', () => mk('/api/lounges', { name: nm('L') })(), '/api/lounges/:id')], ['settings.tables', ['POST', '/api/bookset', { late: 20 }]],
     ['access.recovery|access.download', ['GET', '/api/recovery']], ['', ['POST', '/api/auth/password', { current: 'x' }], 400],
+    /* v0.3: discounts report, coupons, stored money, paying a due expense */
+    ['sales.see', ['GET', '/api/discounts?range=month']], ['bills.discount', ['GET', '/api/coupon-check?code=NOPE&sub=100']],
+    ['settings.coupons', ['GET', '/api/coupons']],
+    ['settings.coupons', () => ['POST', '/api/coupons', { code: nm('CP').replace(/\s/g, ''), type: 'pct', val: 5, channels: { Table: true } }]],
+    ['settings.coupons', at('PATCH', mk('/api/coupons', { code: nm('CP').replace(/\s/g, ''), type: 'pct', val: 5, channels: { Table: true } }), '/api/coupons/:id', { val: 6, channels: { Table: true } })],
+    ['settings.coupons', at('DELETE', mk('/api/coupons', { code: nm('CP').replace(/\s/g, ''), type: 'pct', val: 5, channels: { Table: true } }), '/api/coupons/:id')],
+    ['acc.store', ['POST', '/api/stored', { person: nm('P'), method: 'Cash', amount: 5 }]],
+    ['acc.store', at('POST', mk('/api/stored', { person: nm('P'), method: 'Cash', amount: 5 }), '/api/stored/:id/return', { back: 2 })],
+    ['acc.store', at('DELETE', mk('/api/stored', { person: nm('P'), method: 'Cash', amount: 5 }), '/api/stored/:id')],
+    ['exp.edit', at('POST', mk('/api/expenses', { amount: 4, cat: 'Uncategorized', due: true, dueDate: today }), '/api/expenses/:id/pay', { method: 'Cash' })],
+    ['exp.add', () => ['POST', '/api/recurring', { label: nm('Rec'), cat: 'Rent', amount: 100, dom: 5 }]],
+    ['exp.edit', at('PATCH', mk('/api/recurring', { label: nm('Rec'), cat: 'Rent', amount: 100, dom: 5 }), '/api/recurring/:id', { amount: 200 })],
+    ['exp.edit', at('DELETE', mk('/api/recurring', { label: nm('Rec'), cat: 'Rent', amount: 100, dom: 5 }), '/api/recurring/:id')],
   ];
   /* instead of these, more than one permission opens the door */
   const OTHER = { 'orders.take': ['bills.pay', 'kitchen.ready', 'bills.discount'], takeaway: ['bills.pay', 'kitchen.ready', 'bills.discount', 'bills.see', 'kitchen.see', 'cafe.see', 'orders.take'], 'tables.see': ['bills.see', 'bills.pay', 'kitchen.see', 'cafe.see'], 'kitchen.ready': ['orders.take', 'takeaway', 'bills.pay'], 'menu.edit': ['menu.price'], 'staff.edit': ['staff.pay'] };

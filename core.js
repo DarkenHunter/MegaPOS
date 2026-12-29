@@ -1,7 +1,7 @@
 /* MegaPOS — core logic: constants, helpers, seed data, dashboard math. Pure functions only. */
 const roles = require('./roles'), RL = require('./public/rules');
 const TZ = 'Asia/Dhaka';
-const VERSION = 'v0.2-b'; // shown in Settings
+const VERSION = 'v0.2.1-a'; // shown in Settings
 
 /* ---------- time helpers (all "days" are Asia/Dhaka days) ---------- */
 let _fmtDay = null, _fmtHM = null;
@@ -147,7 +147,7 @@ function seed() {
   [['F1', 4], ['F2', 4], ['F3', 4], ['F4', 4], ['F5', 6], ['F6', 6]].forEach(([n, s]) => tables.push({ id: n, name: n, seats: s, floor: 'First floor' }));
   [['C1', 8], ['C2', 8]].forEach(([n, s]) => tables.push({ id: n, name: n, seats: s, floor: 'Family cabin' }));
 
-  const settings = { name: 'MegaPOS Demo Restaurant', vatRate: 5, currency: '৳', seq: 1042,
+  const settings = { name: 'MegaPOS Demo Restaurant', vatRate: 5, currency: '৳', seq: 1042, openingBalance: 50000,
     staff: ['Karim', 'Sohel', 'Ripa'] };
   const rate = settings.vatRate;
   const orders = [];
@@ -270,14 +270,14 @@ function summary(db, day) {
     byCuisine[i.cat] = (byCuisine[i.cat] || 0) + i.price * i.qty;
     qty[i.name] = (qty[i.name] || 0) + i.qty;
   }));
-  const cashExpToday = db.expenses.filter(e => e.date === day && e.paidBy === 'Cash').reduce((s, e) => s + e.amount, 0);
+  const cashExpToday = db.expenses.filter(e => (e.due ? e.paidOn : e.date) === day && e.paidBy === 'Cash' && !e.fromStored).reduce((s, e) => s + e.amount, 0);
   const sales30 = [];
   for (let i = 29; i >= 0; i--) { const d = dayKey(new Date(Date.now() - i * 86400000).getTime()); sales30.push({ day: d, total: 0 }); }
   const at30 = new Map(sales30.map(x => [x.day, x])); all.forEach(x => { const r = at30.get(x.day); if (r) r.total += x.amount; });
   const yTotal = sales30[28].total;
   const yCuisine = {}; paidOn(sales30[28].day).forEach(o => o.items.forEach(i => yCuisine[i.cat] = (yCuisine[i.cat] || 0) + i.price * i.qty));
   const mk = monthKey(new Date(day + 'T12:00:00Z').getTime());
-  const exp = db.expenses.filter(e => e.date.startsWith(mk));
+  const exp = db.expenses.filter(e => ((e.due ? e.paidOn : e.date) || '').startsWith(mk));
   const expTotal = exp.reduce((s, e) => s + e.amount, 0);
   const byCat = {};
   db.expCats.forEach(([c]) => byCat[c] = 0);
@@ -286,12 +286,18 @@ function summary(db, day) {
   const buckets = { food, salary, rest: expTotal - food - salary }; // custom categories count as "rest"
   const monthPaid = db.orders.filter(o => o.status === 'paid' && dayKey(o.paidAt).startsWith(mk));
   const salesNet = monthPaid.reduce((s, o) => s + o.sub + besides(o), 0) + keptIn(db, d => d.startsWith(mk));
-  const tkOrders = paid.filter(o => o.takeaway), dineOrders = paid.filter(o => !o.takeaway);
+  const tkOrders = paid.filter(o => o.takeaway && !o.bookingId), dineOrders = paid.filter(o => !o.takeaway && !o.bookingId);
+  const bkMoney = now.filter(x => x.b || (x.o && x.o.bookingId)), bkTotal = sum(bkMoney);
+  const bkIds = [...new Set(bkMoney.map(x => x.b ? x.b.id : x.o.bookingId))];
+  const P = pots(db), stored = (db.stored || []).map(storedView);
+  const dueList = db.expenses.filter(e => e.due && !e.paidOn);
   const todayDom = +day.slice(8);
-  const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
+  const comingUp = db.recurring.map(r => ({ ...r, due: recDue(r) })).sort((a, b) => a.due.localeCompare(b.due));
   return { day, collected, bills: paid.length, avgBill: paid.length ? Math.round(paid.reduce((s, o) => s + o.total, 0) / paid.length) : 0, advances: sum(now.filter(x => x.b)),
     byMethod, cashExpToday, cuisine: byCuisine, top: Object.entries(qty).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([name, q]) => ({ name, qty: q })),
-    tk: { tkN: tkOrders.length, tkTotal: tkOrders.reduce((s, o) => s + o.total, 0), dineN: dineOrders.length, dineTotal: collected - tkOrders.reduce((s, o) => s + o.total, 0) },
+    tk: { tkN: tkOrders.length, tkTotal: tkOrders.reduce((s, o) => s + o.total, 0), dineN: dineOrders.length, dineTotal: collected - tkOrders.reduce((s, o) => s + o.total, 0) - bkTotal },
+    bk: { n: bkIds.length, total: bkTotal, adv: sum(now.filter(x => x.b && x.amount > 0)), finals: sum(now.filter(x => x.o && x.o.bookingId)), back: sum(now.filter(x => x.b && x.amount < 0)) },
+    drawer: P.Cash.available, storedTotal: stored.reduce((s, x) => s + x.left, 0), dueTotal: dueList.reduce((s, e) => s + e.amount, 0), dueN: dueList.length,
     sales30, yTotal, yCuisine, month: { key: mk, expTotal, byCat, buckets, salesNet, profit: salesNet - expTotal, comingUp } };
 }
 
@@ -327,6 +333,7 @@ function state(db) {
   return { settings: db.settings, cats: uncLast([...db.cats]), expCats: uncLast([...db.expCats]), expUse, menu: db.menu, tables,
     orders: act.map(o => { const b = o.bookingId && books.get(o.bookingId); return b ? { ...o, book: { d: b.d, from: b.from, to: b.to, auto: b.auto, status: b.status } } : { ...o }; }),
     lounges: db.lounges, bk: db.bk, bookings: require('./bookings').current(db), todayPaid, todayTotal: sum(got), todayAdv: sum(got.filter(x => x.b)), todayBills: todayAll.length, staffList,
+    reminders: reminders(db),
     sl: { employees, presets: db.slPresets, rules: db.slRules, leave, audit: (db.slAudit || []).slice(0, 20) } };
 }
 
@@ -491,7 +498,7 @@ function migrateKotBatchNumbers(db) {
 /* Uncategorized is always the last category, in both lists, whatever was added or put back */
 const uncLast = l => { const i = l.findIndex(c => String(c[0]).toLowerCase() === 'uncategorized'); if (i >= 0 && i < l.length - 1) l.push(l.splice(i, 1)[0]); return l; };
 const ensureUnc = db => { [db.cats, db.expCats].forEach(l => { if (Array.isArray(l) && !l.some(c => String(c[0]).toLowerCase() === 'uncategorized')) l.push([UNCATEGORIZED, UNC_COLOR]); }); };
-const DB_VERSION = 17;
+const DB_VERSION = 19;
 function migrateMenu(db) {
   if (db.menuVer >= DB_VERSION) return;
   migrateTo14(db);
@@ -504,6 +511,22 @@ function migrateMenu(db) {
   db.bk = { ...RL.BK, floors: {}, ...(db.bk || {}) };
   const s = db.settings; if (typeof s.svcRate !== 'number') s.svcRate = 0; if (typeof s.rentVat !== 'boolean') s.rentVat = true; if (!Number.isFinite(s.bkSeq)) s.bkSeq = 100;
   roles.addBookings(db);
+  /* v18 — coupons, stored (2nd-hand) money, due expenses, notification intervals, per-method opening balances */
+  db.coupons = Array.isArray(db.coupons) ? db.coupons : [];
+  db.stored = Array.isArray(db.stored) ? db.stored : [];
+  if (!s.notifs) s.notifs = { advDays: 2, advOn: true, dayAt: '09:00', dayOn: true, beforeVal: 2, beforeUnit: 'hours', beforeOn: true, extra: [], dueAt: '10:00', dueOn: true, sound: true };
+  if (!s.openingByMethod) s.openingByMethod = { Cash: Math.round(+s.openingBalance || 0), bKash: 0, Nagad: 0, Card: 0, Bank: 0 };
+  if (!s.icsToken) s.icsToken = uid('ics_').slice(4) + uid('').slice(0, 8);
+  roles.addMoney(db);
+  /* v19 — recurring costs become editable plans with a category and a stable id */
+  db.recurring = Array.isArray(db.recurring) ? db.recurring : [];
+  db.recurring.forEach(r => {
+    if (!r.id) r.id = uid('rc_');
+    if (!r.cat) r.cat = /rent/i.test(r.label || '') ? 'Rent' : /salar/i.test(r.label || '') ? 'Salary' : /pdb|electric|power|bill/i.test(r.label || '') ? 'Electricity' : 'Other';
+    if (!Number.isFinite(r.dom)) r.dom = 1;
+    if (!Number.isFinite(r.amount)) r.amount = 0;
+  });
+  if (typeof s.notifs.recOn !== 'boolean') s.notifs.recOn = true;
   db.menuVer = DB_VERSION;
 }
 function migrateTo14(db) {
@@ -657,6 +680,9 @@ function restoreTrash(db, id) {
     if (!has(o.items, d.row)) putBack(o.items, d.row, d.at);
     Object.assign(o, totals(o, db.settings));
   } else if (['booking', 'lounge', 'charge'].includes(t.kind)) { const why = require('./bookings').restore(db, t); if (why) return why; }
+  else if (t.kind === 'coupon') { if (db.coupons.some(c => c.code === d.row.code && !c.deletedAt)) return 'There is already a coupon called ' + d.row.code; d.row.deletedAt = null; if (!has(db.coupons, d.row)) putBack(db.coupons, d.row, d.at); }
+  else if (t.kind === 'stored') { if (!has(db.stored, d.row)) putBack(db.stored, d.row, d.at); }
+  else if (t.kind === 'recurring') { if (!has(db.recurring, d.row)) putBack(db.recurring, d.row, d.at); }
   else if (t.kind === 'person') {
     if (!db.roles.some(r => r.id === d.row.role)) return 'The role of this person was deleted. Restore the role first';
     if (db.people.some(p => p.name.toLowerCase() === d.row.name.toLowerCase())) return 'There is already someone named ' + d.row.name;
@@ -692,11 +718,38 @@ function catUsage(db, type, name) {
 
 /* ---------- Account: brought-forward chain (B/F + sell - cost ± cash entries) ---------- */
 function moneyFlows(db) {
-  const sell = {}, cost = {}, inn = {}, out = {};
-  takings(db).forEach(x => { sell[x.day] = (sell[x.day] || 0) + x.amount; });
-  db.expenses.forEach(e => { cost[e.date] = (cost[e.date] || 0) + (e.amount || 0); });
-  (db.cashEntries || []).forEach(en => { const d = dayKey(en.when); (en.dir === 'out' ? out : inn)[d] = (en.dir === 'out' ? out : inn)[d] || 0; (en.dir === 'out' ? out : inn)[d] += en.amount; });
-  return { sell, cost, inn, out };
+  const sell = {}, cost = {}, inn = {}, out = {}, store = {}, back = {};
+  const add = (o, d, v) => { o[d] = (o[d] || 0) + v; };
+  takings(db).forEach(x => { add(sell, x.day, x.amount); });
+  db.expenses.forEach(e => { const d = e.due ? e.paidOn : e.date; if (d && !e.fromStored) add(cost, d, e.amount || 0); }); // a due expense counts on the day it is paid; a stored receipt never touched the drawer
+  (db.cashEntries || []).forEach(en => { const d = dayKey(en.when); add(en.dir === 'out' ? out : inn, d, en.amount); });
+  (db.stored || []).forEach(st => { add(store, dayKey(st.at), st.amount); (st.returns || []).forEach(r => { if (r.kind === 'back') add(back, dayKey(r.at), r.amount); }); }); // a receipt was spent from the stored money, it does not come back to the drawer
+  return { sell, cost, inn, out, store, back };
+}
+/* the five money pots: what each method holds right now. A receipt brought back from stored money is an expense,
+   but it does not take money out of a pot again — it already left when the money was stored */
+const METHODS = ['Cash', 'bKash', 'Nagad', 'Card', 'Bank'];
+function pots(db) {
+  const open = db.settings.openingByMethod || { Cash: +db.settings.openingBalance || 0 };
+  const p = Object.fromEntries(METHODS.map(k => [k, { bf: Math.round(+open[k] || 0), inn: 0, exp: 0, ci: 0, co: 0, stored: 0 }]));
+  const add = (k, f, v) => { if (!p[k]) p[k] = { bf: 0, inn: 0, exp: 0, ci: 0, co: 0, stored: 0 }; p[k][f] += v; };
+  takings(db).forEach(x => add(x.method, 'inn', x.amount));
+  db.expenses.forEach(e => { const d = e.due ? e.paidOn : e.date; if (d && !e.fromStored) add(e.paidBy || 'Cash', 'exp', e.amount || 0); });
+  (db.cashEntries || []).forEach(en => add(en.paidBy || 'Cash', en.dir === 'out' ? 'co' : 'ci', en.amount));
+  (db.stored || []).forEach(st => { add(st.method, 'stored', st.amount); (st.returns || []).forEach(r => { if (r.kind === 'back') add(st.method, 'stored', -r.amount); }); }); // only money given back returns to the pot; a receipt stays out as spending
+  METHODS.forEach(k => { const x = p[k]; x.available = x.bf + x.inn - x.exp + x.ci - x.co - x.stored; });
+  return p;
+}
+const storedLeft = st => st.amount - (st.returns || []).reduce((s, r) => s + r.amount, 0);
+const storedView = st => ({ ...st, left: storedLeft(st) });
+/* channel x method for a range: how the money was made */
+function matrix(db, start, end) {
+  const rows = { Table: {}, Takeaway: {}, Bookings: {} };
+  takings(db).filter(x => x.day >= start && x.day <= end).forEach(x => {
+    const ch = x.b ? 'Bookings' : x.o && x.o.bookingId ? 'Bookings' : x.o && x.o.takeaway ? 'Takeaway' : 'Table';
+    rows[ch][x.method] = (rows[ch][x.method] || 0) + x.amount;
+  });
+  return rows;
 }
 const LBL = { month: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'] };
 function accRange(q) {
@@ -712,9 +765,9 @@ function account(db, q) {
   const { start, end, label } = accRange(q);
   const F = moneyFlows(db);
   const open = +db.settings.openingBalance || 0;
-  const days = [...new Set([...Object.keys(F.sell), ...Object.keys(F.cost), ...Object.keys(F.inn), ...Object.keys(F.out)])].sort();
+  const days = [...new Set([...Object.keys(F.sell), ...Object.keys(F.cost), ...Object.keys(F.inn), ...Object.keys(F.out), ...Object.keys(F.store), ...Object.keys(F.back)])].sort();
   let bf = open;
-  for (const d of days) { if (d >= start) break; bf += (F.sell[d] || 0) - (F.cost[d] || 0) + (F.inn[d] || 0) - (F.out[d] || 0); }
+  for (const d of days) { if (d >= start) break; bf += (F.sell[d] || 0) - (F.cost[d] || 0) + (F.inn[d] || 0) - (F.out[d] || 0) - (F.store[d] || 0) + (F.back[d] || 0); }
   const inRange = days.filter(d => d >= start && d <= end);
   if (q.range === 'year') {
     /* one row per month: aggregate flows, running balance month to month */
@@ -723,20 +776,21 @@ function account(db, q) {
       const dd = inRange.filter(d => d.startsWith(mk));
       const sell = dd.reduce((s, d) => s + (F.sell[d] || 0), 0), cost = dd.reduce((s, d) => s + (F.cost[d] || 0), 0);
       const inn = dd.reduce((s, d) => s + (F.inn[d] || 0), 0), out = dd.reduce((s, d) => s + (F.out[d] || 0), 0);
-      const balance = bf + sell - cost + inn - out;
-      const row = { day: mk + '-01', label: new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }), bf, sell, cost, inn, out, balance };
+      const store = dd.reduce((s, d) => s + (F.store[d] || 0), 0), back = dd.reduce((s, d) => s + (F.back[d] || 0), 0);
+      const balance = bf + sell - cost + inn - out - store + back;
+      const row = { day: mk + '-01', label: new Date(mk + '-02T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' }), bf, sell, cost, inn, out, store, back, balance };
       bf = balance;
       return row;
     });
     return finishAccount(db, q, { start, end, label, bf, rows, entries: (db.cashEntries || []).filter(en => { const d = dayKey(en.when); return d >= start && d <= end; }).sort((a, b) => b.when - a.when) });
   }
   const rows = inRange.map(d => {
-    const sell = F.sell[d] || 0, cost = F.cost[d] || 0, inn = F.inn[d] || 0, out = F.out[d] || 0;
-    const balance = bf + sell - cost + inn - out;
+    const sell = F.sell[d] || 0, cost = F.cost[d] || 0, inn = F.inn[d] || 0, out = F.out[d] || 0, store = F.store[d] || 0, back = F.back[d] || 0;
+    const balance = bf + sell - cost + inn - out - store + back;
     const label = q.range === 'year'
       ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' })
       : `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-    const row = { day: d, label, bf, sell, cost, inn, out, balance };
+    const row = { day: d, label, bf, sell, cost, inn, out, store, back, balance };
     bf = balance;
     return row;
   });
@@ -746,8 +800,11 @@ function finishAccount(db, q, { start, end, label, bf, rows, entries }) {
   const opening = rows.length ? rows[0].bf : bf;
   const closing = rows.length ? rows[rows.length - 1].balance : bf;
   const t = k => rows.reduce((s, r) => s + r[k], 0);
+  const P = pots(db), inHand = METHODS.reduce((s, k) => s + P[k].available, 0);
+  const stored = (db.stored || []).map(storedView).sort((a, b) => b.at - a.at);
   return { range: q.range || 'day', label, start, end, opening, rows, entries,
-    totals: { sell: t('sell'), cost: t('cost'), inn: t('inn'), out: t('out'), closing } };
+    pots: P, methods: METHODS, matrix: matrix(db, start, end), stored, storedTotal: stored.reduce((s, x) => s + x.left, 0), inHand,
+    totals: { sell: t('sell'), cost: t('cost'), inn: t('inn'), out: t('out'), store: t('store'), back: t('back'), closing } };
 }
 /* ---------- Sales drill: cuisine -> item -> bills ---------- */
 function salesRange(db, q) {
@@ -804,6 +861,92 @@ function sales(db, q) {
   const name = rows.length ? (q.name || '') : '';
   return { level: 'bills', label, name, rows, totals: { qty: rows.reduce((s, r) => s + r.qty, 0), amt: rows.reduce((s, r) => s + r.amt, 0) } };
 }
+/* ---------- Discounts report: every discount given, by coupon, reference and person ---------- */
+function discounts(db, q) {
+  const { start, end, label } = accRange(q);
+  const inR = t => { const d = dayKey(t); return d >= start && d <= end; };
+  const rows = [];
+  db.orders.forEach(o => {
+    const t = o.status === 'paid' ? o.paidAt : o.paidEarly ? o.earlyPayAt : null;
+    if (!t || !inR(t) || !(o.disc > 0)) return;
+    rows.push({ id: o.id, no: o.bookingId ? 'B-' + o.bookNo : '#' + o.no, date: dayKey(t), channel: o.bookingId ? 'Booking' : o.takeaway ? 'Takeaway' : 'Table',
+      kind: o.bookingId ? 'Booking food' : o.discCoupon ? 'Coupon' : 'Manual', coupon: o.discCoupon || '', ref: o.discRef || '', by: o.discBy || '', base: o.sub || 0, disc: o.disc });
+  });
+  (db.bookings || []).forEach(b => {
+    const sd = b.spaceDisc; if (!sd || !sd.type) return;
+    const o = db.orders.find(x => x.id === b.orderId) || b.kept;
+    const t = o && (o.status === 'paid' ? o.paidAt : o.paidEarly ? o.earlyPayAt : null);
+    if (!t || !inR(t) || !(o.sdisc > 0)) return;
+    rows.push({ id: b.id, no: 'B-' + b.no, date: dayKey(t), channel: 'Booking', kind: 'Booking rent', coupon: sd.coupon || '', ref: sd.ref || '', by: sd.by || b.by || '', base: (o.rentDue || 0) + (o.extra || 0), disc: o.sdisc });
+  });
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  /* why each discount was given: a coupon means a campaign; a written reference without a coupon
+     means the customer knows the owner; neither is unattributed. The buckets never mix. */
+  rows.forEach(r => { r.why = r.coupon ? 'camp' : r.ref ? 'ref' : 'plain'; });
+  const group = k => { const m = {}; rows.forEach(r => { const key = r[k]; if (!key) return; (m[key] = m[key] || { uses: 0, amt: 0, camp: 0 }); m[key].uses++; m[key].amt += r.disc; if (r.coupon) m[key].camp += r.disc; }); return Object.entries(m).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.amt - a.amt); };
+  const bucket = r => r.coupon || (r.ref ? 'Knowing owner (no coupon)' : 'Unattributed');
+  const cm = {}; rows.forEach(r => { const k = bucket(r); (cm[k] = cm[k] || { uses: 0, amt: 0 }); cm[k].uses++; cm[k].amt += r.disc; });
+  const byCampaign = Object.entries(cm).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.amt - a.amt);
+  const total = rows.reduce((s, r) => s + r.disc, 0);
+  const refs = [...new Set([...db.orders.map(o => o.discRef), ...(db.bookings || []).map(b => b.spaceDisc && b.spaceDisc.ref)].filter(Boolean))].sort();
+  return { label, start, end, rows, total, bills: rows.length, couponTotal: rows.filter(r => r.coupon).reduce((s, r) => s + r.disc, 0), refTotal: rows.filter(r => r.ref).reduce((s, r) => s + r.disc, 0),
+    campTotal: rows.filter(r => r.why === 'camp').reduce((s, r) => s + r.disc, 0), knowTotal: rows.filter(r => r.why === 'ref').reduce((s, r) => s + r.disc, 0), plainTotal: rows.filter(r => r.why === 'plain').reduce((s, r) => s + r.disc, 0),
+    byCoupon: group('coupon'), byRef: group('ref'), byStaff: group('by'), byCampaign, refs };
+}
+/* ---------- coupon conditions, checked the same way on the server and the screen ---------- */
+const CHANNELS = ['Table', 'Takeaway', 'Booking food', 'Booking rent'];
+function couponCheck(db, code, { sub = 0, channel = 'Table', phone = '' } = {}, day = dayKey()) {
+  const cp = (db.coupons || []).find(c => c.code === code && !c.deletedAt);
+  if (!cp) return { error: 'No coupon called ' + code };
+  if (!cp.on) return { error: code + ' is switched off' };
+  if (cp.from && day < cp.from) return { error: code + ' starts on ' + cp.from };
+  if (cp.until && day > cp.until) return { error: code + ' ended on ' + cp.until };
+  if (!(cp.channels || {})[channel]) return { error: code + ' does not apply to ' + channel.toLowerCase() };
+  if (cp.min && sub < cp.min) return { error: code + ' needs a bill of at least \u09f3' + cp.min.toLocaleString('en-IN') };
+  const uses = db.orders.filter(o => o.discCoupon === code).length + (db.bookings || []).filter(b => b.spaceDisc && b.spaceDisc.coupon === code).length;
+  if (cp.usesMax && uses >= cp.usesMax) return { error: code + ' has already been used ' + uses + ' times' };
+  if (cp.perPhone && phone && db.orders.filter(o => o.discCoupon === code && o.customerPhone === phone).length >= cp.perPhone) return { error: code + ' was already used for this phone' };
+  return { cp };
+}
+/* the next day a monthly recurring cost falls due, clamped to the length of the month */
+function recDue(r, now = Date.now()) {
+  const today = dayKey(now), mk = today.slice(0, 7), dom = Math.min(31, Math.max(1, Math.round(+r.dom || 1)));
+  const clamp = m2 => { const d = new Date(Date.parse(m2 + '-01T12:00:00Z')); const len = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate(); return m2 + '-' + String(Math.min(dom, len)).padStart(2, '0'); };
+  const thisDue = clamp(mk);
+  return thisDue >= today ? thisDue : clamp(nextMonth(mk));
+}
+/* ---------- the bell: booking reminders and daily due-payment reminders ---------- */
+function reminders(db, now = Date.now()) {
+  const n = db.settings.notifs || {}, out = [], today = dayKey(now);
+  const atTime = (d, hm) => Date.parse(d + 'T' + (hm || '09:00') + ':00+06:00');
+  const addD = (d, k) => dayKey(Date.parse(d + 'T12:00:00Z') + k * 86400000);
+  const fmtD = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
+  const clock = m => { const h = Math.floor(m / 60); return (h % 12 || 12) + ':' + String(m % 60).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+  (db.bookings || []).forEach(b => {
+    if (!['ok', 'hold', 'here'].includes(b.status) || b.d < addD(today, -1)) return;
+    const start = Date.parse(b.d + 'T00:00:00+06:00') + b.from * 60000, end = Date.parse(b.d + 'T00:00:00+06:00') + b.to * 60000;
+    const push = (id, at, title, sub) => { if (at <= now && now < end) out.push({ id: id + ':' + b.id, kind: 'booking', at, title, sub }); };
+    const info = `${b.title} \u00b7 ${fmtD(b.d)} \u00b7 ${clock(b.from)} \u00b7 ${b.guests} guests`;
+    if (n.advOn !== false) push('adv', atTime(addD(b.d, -(n.advDays || 2)), n.dayAt), `In ${n.advDays || 2} days \u00b7 ${b.name}`, info);
+    if (n.dayOn !== false) push('day', atTime(b.d, n.dayAt), `Today \u00b7 ${b.name}`, info);
+    if (n.beforeOn !== false) push('before', start - (n.beforeVal || 2) * (n.beforeUnit === 'minutes' ? 60000 : 3600000), `Starts soon \u00b7 ${b.name}`, info);
+    (n.extra || []).forEach((x, i) => { if (x.on !== false) push('x' + i, start - (x.val || 1) * (x.unit === 'minutes' ? 60000 : x.unit === 'days' ? 86400000 : 3600000), `Reminder \u00b7 ${b.name}`, info); });
+  });
+  if (n.dueOn !== false) (db.expenses || []).filter(e => e.due && !e.paidOn).forEach(e => {
+    const at = atTime(today, n.dueAt);
+    if (at <= now) out.push({ id: 'due:' + e.id + ':' + today, kind: 'due', at, title: `${e.details || e.cat} \u09f3${e.amount.toLocaleString('en-IN')} \u2014 ${e.dueDate < today ? 'overdue' : e.dueDate === today ? 'due today' : 'due ' + fmtD(e.dueDate)}`, sub: 'Entered ' + fmtD(e.date) + ' \u00b7 reminds daily until paid' });
+  });
+  if (n.recOn !== false) (db.recurring || []).forEach(r => {
+    const due = recDue(r, now), lead = n.advDays || 2;
+    const at = atTime(addD(due, -lead), n.dayAt), end = Date.parse(due + 'T23:59:59+06:00');
+    if (at <= now && now <= end) {
+      const days = Math.round((Date.parse(due + 'T12:00:00Z') - Date.parse(today + 'T12:00:00Z')) / 86400000);
+      out.push({ id: 'rec:' + r.id + ':' + due, kind: 'rec', at, title: `${days <= 0 ? 'Due today' : days === 1 ? 'Tomorrow' : 'In ' + days + ' days'} \u00b7 ${r.label} \u09f3${r.amount.toLocaleString('en-IN')}`, sub: `Recurring \u00b7 day ${r.dom} each month${r.cat ? ' \u00b7 ' + r.cat : ''}` });
+    }
+  });
+  return out.sort((a, b) => b.at - a.at).slice(0, 60);
+}
 module.exports = { TZ, VERSION, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS, UNCATEGORIZED,
   pickSel, mkItem, totals, takings, besides, keptIn, mkOrder, saneOpts, validateSel, seed, summary, state, catList, catHas, catMove, uncLast, catUsage, prune, migrateMenu, DB_VERSION, TRASH_DAYS, goLive, toTrash, restoreTrash, orderLabel, lineAmount, account, sales, figures,
-  calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF };
+  calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF,
+  pots, METHODS, storedLeft, storedView, matrix, discounts, couponCheck, CHANNELS, reminders, recDue };

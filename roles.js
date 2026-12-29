@@ -9,16 +9,16 @@ const GROUPS = [
   ['Kitchen and cafe', [['kitchen.see', 'See the kitchen board'], ['cafe.see', 'See the cafe board'], ['kitchen.ready', 'Mark items ready']]],
   ['Bills and payment', [['bills.see', 'See bills'], ['bills.pay', 'Take payment'], ['bills.discount', 'Give a discount'], ['bills.reprint', 'Reprint a bill'], ['bills.delete', 'Delete a paid bill']]],
   ['Menu', [['menu.see', 'See the menu'], ['menu.edit', 'Add and change items'], ['menu.price', 'Change prices'], ['menu.cats', 'Manage categories'], ['menu.delete', 'Delete items']]],
-  ['Money', [['sales.see', 'See sales'], ['exp.see', 'See expenses'], ['exp.add', 'Add expenses'], ['exp.edit', 'Change or delete expenses'], ['account.see', 'See the account balance'], ['cash.edit', 'Add cash in or out']]],
+  ['Money', [['sales.see', 'See sales'], ['exp.see', 'See expenses'], ['exp.add', 'Add expenses'], ['exp.edit', 'Change or delete expenses'], ['account.see', 'See the account balance'], ['cash.edit', 'Add cash in or out'], ['acc.store', 'Store money / give to a person']]],
   ['Staff', [['staff.see', 'See staff'], ['staff.attendance', 'Record attendance'], ['staff.schedule', 'Manage schedule and leave'], ['staff.edit', 'Change staff details'], ['staff.pay', 'See and pay salaries']]],
-  ['Settings', [['settings.edit', 'Change restaurant settings'], ['settings.tables', 'Manage floors and tables'], ['settings.print', 'Change printing and kitchen tickets']]],
+  ['Settings', [['settings.edit', 'Change restaurant settings'], ['settings.tables', 'Manage floors and tables'], ['settings.print', 'Change printing and kitchen tickets'], ['settings.coupons', 'Manage coupons']]],
   ['Access and recovery', [['access.people', 'Manage people and devices'], ['access.roles', 'Manage roles'], ['access.activity', 'See activity'], ['access.recovery', 'Restore deleted data'], ['access.download', 'Download data']]],
 ];
 const ALL = GROUPS.flatMap(g => g[1].map(x => x[0]));
 const LABEL = Object.fromEntries(GROUPS.flatMap(g => g[1]));
 
 /* changing something also needs seeing it */
-const SEE = { 'orders.take': 'tables.see', 'cash.edit': 'account.see', 'book.edit': 'book.see', 'book.cancel': 'book.see' };
+const SEE = { 'orders.take': 'tables.see', 'cash.edit': 'account.see', 'acc.store': 'account.see', 'book.edit': 'book.see', 'book.cancel': 'book.see' };
 [['bills', ['pay', 'discount', 'reprint', 'delete']], ['menu', ['edit', 'price', 'cats', 'delete']], ['exp', ['add', 'edit']], ['staff', ['attendance', 'schedule', 'edit', 'pay']]]
   .forEach(([k, l]) => l.forEach(x => { SEE[k + '.' + x] = k + '.see'; }));
 const clean = list => { const s = new Set((Array.isArray(list) ? list : []).filter(k => ALL.includes(k))); [...s].forEach(k => SEE[k] && s.add(SEE[k])); return ALL.filter(k => s.has(k)); };
@@ -39,7 +39,7 @@ const FLOOR = ['tables.see', 'orders.take', 'takeaway', 'book.see', 'book.edit',
 /* discMax = largest discount in percent; 100 = no limit */
 const defaults = () => [
   { id: 'owner', name: 'Owner', perms: [], discMax: 100 }, // always everything, see permsOf
-  { id: 'manager', name: 'Manager', perms: clean([...[0, 1, 2, 3, 4, 5].flatMap(group), 'staff.see', 'staff.attendance', 'staff.schedule', 'access.activity']), discMax: 100 },
+  { id: 'manager', name: 'Manager', perms: clean([...[0, 1, 2, 3, 4, 5].flatMap(group), 'staff.see', 'staff.attendance', 'staff.schedule', 'access.activity', 'settings.coupons']), discMax: 100 },
   { id: 'cashier', name: 'Cashier', perms: clean([...FLOOR, 'bills.pay', 'bills.reprint', 'exp.add']), discMax: 5 },
   { id: 'waiter', name: 'Waiter', perms: clean(FLOOR), discMax: 5 },
   { id: 'kitchen', name: 'Kitchen', perms: ['kitchen.see', 'cafe.see', 'kitchen.ready'], discMax: 5 },
@@ -62,6 +62,10 @@ function prepare(db) {
 function addBookings(db) {
   db.roles.forEach(r => { if (r.id === 'owner' || r.perms.includes('book.see')) return; const p = r.perms, more = [p.includes('orders.take') && 'book.edit', p.includes('orders.cancel') && 'book.cancel'].filter(Boolean); if (more.length) r.perms = clean([...p, ...more]); });
 }
+/* v18: whoever keeps the cash book may store money; whoever edits settings may manage coupons */
+function addMoney(db) {
+  db.roles.forEach(r => { if (r.id === 'owner') return; const p = r.perms, more = [(p.includes('cash.edit') || p.includes('account.see')) && 'acc.store', p.includes('settings.edit') && 'settings.coupons'].filter(Boolean); if (more.length) r.perms = clean([...p, ...more]); });
+}
 
 const DAY = 86400000, SHORT = new Set(['order', 'sign', 'clock']), MOST = 6000;
 /* everyday lines stay a week, everything else and everything MegaPOS or an organisation changed 120 days */
@@ -73,4 +77,4 @@ function prune(db, now = Date.now()) {
   if (db.sessions.some(s => s.until < now)) db.sessions = db.sessions.filter(s => s.until >= now);
 }
 
-module.exports = { SHARE, PARTS, firstShare, orgPerms, GROUPS, ALL, LABEL, SEE, clean, defaults, permsOf, capOf, LISTS, keep, strip, prepare, addBookings, prune };
+module.exports = { SHARE, PARTS, firstShare, orgPerms, GROUPS, ALL, LABEL, SEE, clean, defaults, permsOf, capOf, LISTS, keep, strip, prepare, addBookings, addMoney, prune };
