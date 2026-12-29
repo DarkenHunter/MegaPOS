@@ -87,6 +87,9 @@ const ICO = {
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>',
 };
 
+/* salaries: only for people with "See and pay salaries" (the server leaves the amounts out for everyone else) */
+const slPay = () => can('staff.pay');
+
 /* ---------- data loading ---------- */
 const SLSEQ = {};
 async function loadSL() {
@@ -99,11 +102,11 @@ async function loadSL() {
     const seq = SLSEQ[key] = (SLSEQ[key] || 0) + 1;
     try { const d = await api(url); if (SLSEQ[key] === seq) assign(d); } catch (e) { console.warn('SL load', e.message); }
   };
-  if (VIEW.sub === 'dashboard') { await grab('dash', `/api/staff/dashboard?period=${SLDASH}`, d => SLV.dash = d); await grab('payroll', `/api/staff/payroll?period=${SLDASH}`, d => SLV.payroll = d); }
+  if (VIEW.sub === 'dashboard') { await grab('dash', `/api/staff/dashboard?period=${SLDASH}`, d => SLV.dash = d); if (slPay()) await grab('payroll', `/api/staff/payroll?period=${SLDASH}`, d => SLV.payroll = d); }
   if (VIEW.sub === 'schedule') await grab('schedule', `/api/staff/schedule?week=${SLW}`, d => SLV.schedule = d);
   if (VIEW.sub === 'attendance') await grab('att', `/api/staff/attendance?date=${SLD}`, d => SLV.att = d);
   if (VIEW.sub === 'payroll') await grab('payroll', `/api/staff/payroll?period=${SLP}`, d => SLV.payroll = d);
-  if (VIEW.sub === 'staff') await grab('payroll', `/api/staff/payroll?period=${SLP}`, d => SLV.payroll = d);
+  if (VIEW.sub === 'staff' && slPay()) await grab('payroll', `/api/staff/payroll?period=${SLP}`, d => SLV.payroll = d);
 }
 const slReload = async (...keys) => { for (const k of keys) SLV[k] = null; await loadSL(); };
 
@@ -113,7 +116,7 @@ const SL_CTA = { dashboard: ['New payout', "A.slGo('payroll')"], schedule: ['Add
 function slHero() {
   const T = {
     dashboard: null,
-    schedule: ['Weekly schedule', `${slRange(SLW)} · shifts, presets & labor cost`],
+    schedule: ['Weekly schedule', `${slRange(SLW)} · shifts${slPay() ? ', presets & labor cost' : ' and presets'}`],
     attendance: ['Attendance', 'Daily arrival & departure log with auto-flagging'],
     leave: ['Leave & early exits', 'Approve requests and track paid & sick balances'],
     payroll: ['Payroll & payouts', `${slMonthLbl(SLP)} · salary sheet, bonuses & deductions`],
@@ -124,7 +127,7 @@ function slHero() {
   const [cta, fn] = SL_CTA[VIEW.sub] || SL_CTA.dashboard;
   return `
   <section class="sl-hero">
-    <div><h1>${T ? T[0] : `${greet}, Manager!`}</h1><p>${T ? T[1] : `${esc(ST.settings.name)} · Live shift coverage, attendance & payroll overview`}</p></div>
+    <div><h1>${T ? T[0] : `${greet}, ${esc(ST.me.name.split(' ')[0])}!`}</h1><p>${T ? T[1] : `${esc(ST.settings.name)} · Live shift coverage${slPay() ? ', attendance & payroll' : ' and attendance'} overview`}</p></div>
     <button class="sl-ctab" onclick="${fn}">${ICO.plus}<span>${cta}</span></button>
   </section>`;
 }
@@ -156,7 +159,7 @@ function slChrome(body) {
   const unread = pending && !SL_SEEN;
   return `<div class="sl-root" onclick="A.slMenuClose()">
     <div class="sl-brand">
-      <nav class="sl-nav">${SL_TABS.map(([id, l]) => `<button class="sl-navtab ${VIEW.sub === id ? 'on' : ''}" onclick="A.slGo('${id}')">${l}</button>`).join('')}</nav>
+      <nav class="sl-nav">${SL_TABS.filter(t => t[0] !== 'payroll' || slPay()).map(([id, l]) => `<button class="sl-navtab ${VIEW.sub === id ? 'on' : ''}" onclick="A.slGo('${id}')">${l}</button>`).join('')}</nav>
       <div class="sl-utils">
         <button class="sl-icobtn" title="Payroll & attendance rules" onclick="A.slRules()">${ICO.gear}</button>
         <button class="sl-icobtn" title="Notifications" onclick="event.stopPropagation();A.slBell()">${ICO.bell}${unread ? '<span class="sl-notifdot"></span>' : ''}</button>
@@ -176,7 +179,7 @@ function slBellPop() {
 
 /* ---------- VIEW 1: dashboard ---------- */
 function slViewDashboard() {
-  const D = SLV.dash, P = SLV.payroll;
+  const D = SLV.dash, pay = slPay(), P = pay ? SLV.payroll : { rows: [] };
   if (!D || !P) return slBoot();
   const list = slFiltered();
   const rows = P.rows.filter(r => list.some(e => e.id === r.employeeId));
@@ -198,7 +201,7 @@ function slViewDashboard() {
   const accChev = open => open ? ICO.chevD : ICO.chevR;
   return `
   <div class="sl-grid12">
-    <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
+    <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between${pay ? '' : ';align-self:start'}">
       <div>
         <div class="sl-ch"><h2>My team</h2><button class="sl-pill sl-g" style="padding:6px 13px;font-size:12px;display:inline-flex;align-items:center;gap:5px" onclick="A.slEditEmp()">${ICO.plus} Add staff</button></div>
         <div class="sl-teamcard">
@@ -209,7 +212,7 @@ function slViewDashboard() {
             <div><span class="l">Clocked in</span><b class="tnum">${presentCount + lateOrEarly}</b></div>
           </div>
         </div>
-        <div class="sl-netrow"><div class="l">${ICO.wallet} Net payroll</div><div class="v">${slCur(totalNet)}</div></div>
+        ${pay ? `<div class="sl-netrow"><div class="l">${ICO.wallet} Net payroll</div><div class="v">${slCur(totalNet)}</div></div>
         <div style="display:flex;flex-direction:column;gap:2px;font-size:13px">
           <button class="sl-accbtn" onclick="A.slAcc('pb')"><span class="l">${accChev(SL_ACC.pb)} Payroll breakdown</span><span class="v tnum">${slCur(totalNet)}</span></button>
           ${SL_ACC.pb ? `<div class="sl-accbody">
@@ -219,13 +222,13 @@ function slViewDashboard() {
           <button class="sl-accbtn" onclick="A.slAcc('dp')"><span class="l">${accChev(SL_ACC.dp)} Departments</span><span class="v tnum" style="color:#6B7280">${list.filter(e => e.status === 'active').length} staff</span></button>
           ${SL_ACC.dp ? `<div class="sl-accbody">
             ${['Kitchen', 'Service', 'Delivery'].map(d => `<div class="row"><span>${d === 'Kitchen' ? 'Kitchen (BOH)' : d === 'Service' ? 'Service (FOH)' : 'Delivery'}</span><span class="tnum" style="color:#374151">${slCur(deptNet(d))}</span></div>`).join('')}</div>` : ''}
-        </div>
+        </div>` : `<div class="sl-depts">${['Kitchen', 'Service', 'Delivery'].map(d => `<div><span>${d}</span><b class="tnum">${list.filter(e => e.department === d && e.status === 'active').length}</b></div>`).join('')}</div>`}
       </div>
       <div class="sl-teamfoot"><span>${pendingLeave} pending leave requests</span><button class="sl-link" onclick="A.slGo('leave')">Review &rarr;</button></div>
     </div>
     <div class="sl-colr">
-      <div class="sl-row2">
-        <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
+      <div class="sl-row2" ${pay ? '' : 'style="grid-template-columns:1fr"'}>
+        ${pay ? `<div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between">
           <div class="sl-ch"><h2>Payroll plan</h2><button class="sl-view" onclick="A.slGo('payroll')">View details ${ICO.chevR}</button></div>
           <div class="sl-well">
             <div style="display:flex;align-items:flex-end;gap:10px">
@@ -239,7 +242,7 @@ function slViewDashboard() {
             </div>
           </div>
         </div>
-        <div class="sl-bento sl-p5 sl-attcard" style="display:flex;flex-direction:column;justify-content:space-between">
+        ` : ''}<div class="sl-bento sl-p5 sl-attcard" style="display:flex;flex-direction:column;justify-content:space-between">
           <div class="sl-ch"><h2>Attendance today</h2><button class="sl-link" style="font-size:11px" onclick="A.slGo('attendance')">Live log &rarr;</button></div>
           <div class="sl2-gwrap">
             <svg viewBox="0 0 302 262" style="position:absolute;inset:0;width:100%;height:100%">${slAttArc(presentCount, lateOrEarly, offAll)}
@@ -249,7 +252,7 @@ function slViewDashboard() {
           </div>
         </div>
       </div>
-      <div class="sl-row2">
+      ${pay ? `<div class="sl-row2">
         <div class="sl-bento sl-p5" style="display:flex;flex-direction:column;justify-content:space-between;min-height:175px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px"><span style="font-size:14px;font-weight:500;color:#111827">Base &amp; OT payout</span><span style="font-size:11px;color:#9CA3AF">Past 6 months ▾</span></div>
           <div class="sl-trend"><div><div class="amt tnum"><span style="color:#9CA3AF;font-weight:400">৳</span>${slK(cur)}</div>
@@ -262,17 +265,17 @@ function slViewDashboard() {
             <div class="up wh"><b>${upB >= 0 ? '↑' : '↓'}</b>${Math.abs(upB)}%</div></div>
             <div class="sl-chartbox">${slSpline(trB, '#ffffff', '#fff')}</div></div>
         </div>
-      </div>
+      </div>` : ''}
       <div class="sl-bento sl-p5">
         <div class="sl-ch" style="align-items:flex-start"><div><h2>Today's arrival &amp; departure</h2><p style="font-size:12px;color:#6B7280;margin:2px 0 0">Quickly clock staff in/out or inspect late arrivals and early exits</p></div>
           <button class="sl-pill sl-g" onclick="A.slGo('attendance')">Open full attendance</button></div>
         <div class="sl-twrap"><table class="sl-table" style="min-width:680px"><thead><tr>
-          <th>Employee</th><th>Shift</th><th>Arrived</th><th>Left</th><th>Status</th><th class="r">Net Pay</th><th class="r">Action</th></tr></thead><tbody>
+          <th>Employee</th><th>Shift</th><th>Arrived</th><th>Left</th><th>Status</th>${pay ? '<th class="r">Net Pay</th>' : ''}<th class="r">Action</th></tr></thead><tbody>
           ${punches.slice(0, 8).map(p => { const canIn = !p.in && p.status !== 'On Leave' && p.status !== 'Absent'; const canOut = p.in && !p.out;
             return `<tr><td><div class="nm">${esc(p.name)}</div><div class="sub">${esc(p.role)} · ${p.dept}</div></td>
             <td class="tnum" style="color:#374151">${p.shiftStart || '—'} – ${p.shiftEnd || '—'}</td>
             <td class="tnum" style="font-weight:600">${p.in || '—'}</td><td class="tnum" style="font-weight:600">${p.out || '—'}</td>
-            <td>${slBadge(p.status)}</td><td class="r tnum" style="font-weight:600">${slCur(netOf(p.id))}</td>
+            <td>${slBadge(p.status)}</td>${pay ? `<td class="r tnum" style="font-weight:600">${slCur(netOf(p.id))}</td>` : ''}
             <td class="r" style="white-space:nowrap">${canIn ? `<button class="sl-pill sl-b" onclick="A.slPunch('${p.id}','in')">Clock In</button>` : ''}
             ${canOut ? `<button class="sl-pill sl-p" onclick="A.slPunch('${p.id}','out')">Clock Out</button>` : ''}
             ${!canIn && !canOut ? `<button class="sl-pill sl-xs" onclick="A.slPayslip('${p.id}')">Payslip</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" style="color:#6B7280;padding:16px 0">No staff match the current filter.</td></tr>'}
@@ -299,9 +302,9 @@ function slViewSchedule() {
   const presetBtn = (id, name) => { const p = ST.sl.presets.find(x => x.id === id);
     return `<button class="sl-cellbtn sl-chip c-${id}" style="padding:5px 11px" onclick="A.slPresetsModal()" title="Click to edit ${name} preset">${name} <span style="opacity:.8;font-size:9px">${p.start.slice(0, 5)}–${p.end.slice(0, 5)}</span></button>`; };
   return `
-  <div class="sl-kpis s3">
+  <div class="sl-kpis ${slPay() ? 's3' : 's2'}">
     <div class="sl-bento sl-kpi"><div class="l">Scheduled hours (${esc(weekTag)})</div><div class="v tnum">${totalH} hrs</div></div>
-    <div class="sl-bento sl-kpi"><div class="l">Estimated weekly labor</div><div class="v tnum"><span style="color:#9CA3AF">৳</span>${slF(est)}</div></div>
+    ${slPay() ? `<div class="sl-bento sl-kpi"><div class="l">Estimated weekly labor</div><div class="v tnum"><span style="color:#9CA3AF">৳</span>${slF(est)}</div></div>` : ''}
     <div class="sl-grad sl-kpi" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><div><div class="l" style="color:rgba(255,255,255,.8)">Presets or custom times</div><div style="font-size:14px;font-weight:500;margin-top:4px;color:#fff">Click any cell or preset pill</div></div>
       <button class="sl-pill" style="background:#fff;color:#5A36F5;font-size:12px;font-weight:600;padding:9px 14px;white-space:nowrap" onclick="A.slCopyWeek()">Copy last week</button></div>
   </div>
@@ -349,7 +352,7 @@ function slViewAttendance() {
   <div class="sl-bento sl-p5">
     <div class="sl-ch" style="align-items:flex-start">
       <div><h2>Daily Attendance Log — ${longDate}</h2>
-      <p style="font-size:12px;color:#6B7280;margin:2px 0 0">Grace period: ${R.graceMinutes} min · Late penalty: ৳${slF(R.latePenaltyAmount)} · Early exit penalty: ৳${slF(R.earlyPenaltyAmount)}</p></div>
+      <p style="font-size:12px;color:#6B7280;margin:2px 0 0">Grace period: ${R.graceMinutes} min${slPay() ? ` · Late penalty: ৳${slF(R.latePenaltyAmount)} · Early exit penalty: ৳${slF(R.earlyPenaltyAmount)}` : ''}</p></div>
       <div style="display:flex;align-items:center;gap:8px">
         <button class="sl-pill sl-g sl-circ" title="Previous day" onclick="A.slDay(-1)">${ICO.chevL}</button>
         <input type="date" value="${A2.date}" onchange="A.slSetDate(this.value)" style="border:1px solid var(--sborder);border-radius:9999px;padding:7px 13px;font-size:12.5px;color:#111827;background:#fff;font-family:inherit">
@@ -470,7 +473,7 @@ function slViewPayroll() {
 
 /* ---------- VIEW 6: staff directory ---------- */
 function slViewStaff() {
-  const P = SLV.payroll;
+  const P = slPay() ? SLV.payroll : null;
   const list = slFiltered();
   const netOf = id => { if (!P) return null; const r = P.rows.find(x => x.employeeId === id); return r ? r.netPay : null; };
   const fd = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Dhaka' });
@@ -481,17 +484,17 @@ function slViewStaff() {
       <div class="hd"><div class="who"><div class="avaw">${slInit(e.fullName)}</div>
         <div><div class="nm">${esc(e.fullName)}</div><div class="rl">${esc(e.roleTitle)} · ${e.department}</div></div></div>
         ${slBadge(st)}</div>
-      <div class="tiles">
+      ${slPay() ? `<div class="tiles">
         <div class="tile"><div class="l">Monthly Base</div><div class="v tnum">৳${slF(e.baseRate)}</div></div>
-        <div class="tile"><div class="l">Net Est.</div><div class="v pur tnum">${net != null ? '৳' + slF(net) : '—'}</div></div></div>
+        <div class="tile"><div class="l">Net Est.</div><div class="v pur tnum">${net != null ? '৳' + slF(net) : '—'}</div></div></div>` : ''}
       <div class="lines">
         <div class="row"><span>Joined</span><span>${fd(e.joinDate)}</span></div>
         <div class="row"><span>Paid Leave Left</span><span style="font-weight:500">${Math.max(0, e.paidLeaveAnnual - e.paidUsed)} days</span></div>
         <div class="row"><span>Phone</span><span>${esc(e.phone || '—')}</span></div></div>
-      <div class="acts">
+      ${can('staff.edit', 'staff.pay') ? `<div class="acts">
         <button class="sl-pill sl-g" onclick="A.slAdjustFor('${e.id}')">Bonus / Penalty</button>
         <button class="sl-pill sl-blk" onclick="A.slPayslip('${e.id}')">View Payslip</button>
-        <button class="sl-pill sl-wht" style="flex:0 0 auto;padding:9px 13px" onclick="A.slEditEmp('${e.id}')">✎</button></div>
+        <button class="sl-pill sl-wht" style="flex:0 0 auto;padding:9px 13px" onclick="A.slEditEmp('${e.id}')">✎</button></div>` : ''}
     </div>`; }).join('') || '<p style="font-size:13px;color:#6B7280">No staff match the current filter.</p>'}</div>`;
 }
 
@@ -571,7 +574,7 @@ Object.assign(window.A, {
       ${slField('Action', `<div class="sl-chips"><button type="button" class="sl-chip c-evening on" id="slp-in" onclick="this.classList.add('on');document.getElementById('slp-out').classList.remove('on')">Clock in</button><button type="button" class="sl-chip c-off" id="slp-out" onclick="this.classList.add('on');document.getElementById('slp-in').classList.remove('on')">Clock out</button></div>`)}
       ${slActs(null, "A.slPunchGo()", 'Log →')}`);
   },
-  async slPunchGo() { const type = sl$('#slp-out').classList.contains('on') ? 'out' : 'in'; closeModalFn(); await A.slPunch(sl$('#slp-emp').value, type); },
+  async slPunchGo() { const type = sl$('#slp-out').classList.contains('on') ? 'out' : 'in', who = sl$('#slp-emp').value; closeModalFn(); await A.slPunch(who, type); },
   slFix(logId) {
     const row = (SLV.att || {}).rows && SLV.att.rows.find(r => r.log && r.log.id === logId);
     if (!row) return; const l = row.log;
@@ -778,18 +781,19 @@ Object.assign(window.A, {
       ${slField('Call name — shown in POS waiter suggestions', slIn('se-call', e ? (e.callName || '') : '', 'Short name, e.g. Karim'))}
       ${slField('Role', slIn('se-role', e ? e.roleTitle : '', 'Waiter / Chef / Cashier'))}
       ${slField('Department', slSel('se-dept', [['Kitchen', 'Kitchen (BOH)'], ['Service', 'Service (FOH)'], ['Delivery', 'Delivery']], e ? e.department : 'Service'))}
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      ${slPay() ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         ${slField('Monthly base salary (৳)', slIn('se-base', e ? e.baseRate : '', '12000', 'number'))}
-        ${slField('Hourly OT rate (৳/h)', slIn('se-hourly', e ? e.hourlyRate : '', '58', 'number'))}</div>
+        ${slField('Hourly OT rate (৳/h)', slIn('se-hourly', e ? e.hourlyRate : '', '58', 'number'))}</div>` : ''}
       ${slField('Phone', slIn('se-phone', e ? e.phone : '', '01XXX-XXXXXX'))}
       ${e ? '' : slField('Joining date', slIn('se-join', slToday(), '', 'date'))}
       ${slActs(e ? `<button class="sl-pill sl-wht" style="color:#DC2626" onclick="A.slToggleEmp('${e.id}')">${e.status === 'inactive' ? 'Activate' : 'Set Inactive'}</button>` : '', `A.slSaveEmp('${e ? e.id : ''}')`, `${e ? 'Save' : 'Add'} →`)}`);
+    if (e && !can('staff.edit')) document.querySelectorAll('#modal-root .sheet input, #modal-root .sheet select').forEach(x => { x.disabled = !['se-base', 'se-hourly'].includes(x.id); }); // may change the salary only
   },
   async slSaveEmp(id) {
-    const body = { fullName: sl$('#se-name').value, callName: sl$('#se-call') ? sl$('#se-call').value : '', roleTitle: sl$('#se-role').value, department: sl$('#se-dept').value,
-      baseRate: +sl$('#se-base').value || 0, hourlyRate: +sl$('#se-hourly').value || 0, phone: sl$('#se-phone').value };
+    const body = { fullName: sl$('#se-name').value, callName: sl$('#se-call') ? sl$('#se-call').value : '', roleTitle: sl$('#se-role').value, department: sl$('#se-dept').value, phone: sl$('#se-phone').value };
+    if (slPay()) Object.assign(body, { baseRate: +sl$('#se-base').value || 0, hourlyRate: +sl$('#se-hourly').value || 0 });
     if (!body.fullName.trim()) return toast('⚠ Name required');
-    if (body.hourlyRate <= 0) body.hourlyRate = Math.max(30, Math.round(body.baseRate / 208));
+    if (slPay() && body.hourlyRate <= 0) body.hourlyRate = Math.max(30, Math.round(body.baseRate / 208));
     if (!id) body.paidLeaveAnnual = 12;
     try {
       await api(id ? `/api/staff/employees/${id}` : '/api/staff/employees', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });

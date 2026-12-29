@@ -6,7 +6,7 @@ const B = 'http://localhost:3000';
 const SHOT = process.env.MEGAPOS_SHOT_DIR;
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log('  ✓ ' + msg); } else { fail++; console.log('  ✗ FAIL ' + msg); } };
-const hdr = { 'Content-Type': 'application/json' };
+const hdr = { 'Content-Type': 'application/json', 'X-Confirm': '1' };
 const call = async (p, method, body) => { const r = await fetch(B + p, { method: method || 'GET', headers: hdr, body: body ? JSON.stringify(body) : undefined }); return { code: r.status, body: await r.json() }; };
 const cat = body => call('/api/categories', 'POST', body);
 const state = async () => (await call('/api/state')).body;
@@ -132,8 +132,8 @@ const rgb = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).jo
     await row(TEA).locator('.fdel').click();
     await page.waitForSelector('#cd-yes');
     ok(/Are you sure you want to delete/.test(await sheet().textContent()), 'empty category goes straight to the confirmation');
-    await page.click('#modal-root >> text=Cancel');
-    ok(await row(TEA).count() === 1, 'Cancel keeps it');
+    await page.click('#modal-root >> text=No, keep it');
+    ok(await row(TEA).count() === 1, 'No keeps it');
     await row(TEA).locator('.fdel').click(); await page.click('#cd-yes'); await row(TEA).waitFor({ state: 'detached' });
     ok(true, 'empty category deleted');
 
@@ -144,7 +144,7 @@ const rgb = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).jo
     ok(await page.inputValue('#cd-to') === 'Uncategorized', 'move target defaults to Uncategorized');
     await page.selectOption('#cd-to', 'Thai'); await page.click('#cd-next');
     ok((await sheet().textContent()).includes(`Are you sure you want to delete “${SOUP}”`), 'second step asks for confirmation');
-    await page.click('#modal-root >> text=Back');
+    await page.click('#modal-root >> text=No, go back');
     ok(await page.inputValue('#cd-to') === 'Thai', 'Back keeps the choice');
     await page.click('#cd-next'); await page.click('#cd-yes'); await row(SOUP).waitFor({ state: 'detached' });
     s = await state();
@@ -170,7 +170,7 @@ const rgb = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).jo
     const before = (await state()).menu.length;
     await row(TEMP).locator('.fdel').click(); await page.waitForSelector('.catwarn');
     await page.check('input[value="delete"]'); await page.click('#cd-next');
-    ok(/permanently deleted/.test(await sheet().textContent()), 'confirmation says the items are deleted for good');
+    ok(/will be deleted with it/.test(await sheet().textContent()), 'confirmation says the items are deleted too');
     await page.click('#cd-yes'); await row(TEMP).waitFor({ state: 'detached' });
     s = await state();
     ok(s.menu.length === before - 1 && !s.menu.some(m => m.id === tmi.id), 'only the items in that category were deleted');
@@ -229,6 +229,52 @@ const rgb = h => 'rgb(' + [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).jo
     await page.locator('.floors .pill').first().click();
     await page.locator('.tc.free').last().click(); await page.waitForSelector('#w-name');
     ok(true, 'orders can be started from All'); await page.click('#modal-root >> text=Cancel');
+
+    console.log('The order of categories');
+    const names = async (type = 'menu') => (await state())[type === 'menu' ? 'cats' : 'expCats'].map(c => c[0]), shown = (type = 'menu') => page.locator(`.catlist[data-type="${type}"] .catrow`).evaluateAll(l => l.map(x => x.dataset.name));
+    const start = await names(), move = (name, before, type = 'menu') => cat({ op: 'move', type, name, before });
+    ok(start.at(-1) === 'Uncategorized', 'Uncategorized is last, also after categories were added');
+    ok((await move('Uncategorized', start[0])).code === 409 && (await move(start[0], 'Gone ' + TS)).code === 409 && (await move('Gone ' + TS, null)).code === 404 && (await names()).join() === start.join(), 'Uncategorized cannot be moved, and nothing moves to a place that is gone');
+    await move(start[3], start[0]); ok((await names()).slice(0, 2).join() === [start[3], start[0]].join(), 'a category goes in front of another one'); await move(start[3], start[4]);
+    await move(start[0], null); ok((await names()).at(-2) === start[0] && (await names()).at(-1) === 'Uncategorized', 'moved to the end it is still above Uncategorized'); await move(start[0], start[1]); ok((await names()).join() === start.join(), 'and back');
+    await cat({ op: 'create', type: 'menu', name: 'New ' + TS, color: '#112233' }); ok((await names()).at(-2) === 'New ' + TS, 'a new category is added above Uncategorized'); await cat({ op: 'delete', type: 'menu', name: 'New ' + TS, count: 0 });
+    const undo = async () => { await page.click('#toast button'); await page.waitForTimeout(400); };
+    const drag = async (name, y, type = 'menu', pic) => {
+      await page.locator(`.catlist[data-type="${type}"]`).evaluate(e => e.scrollIntoView({ block: 'center' })); const b = await page.locator(`.catlist[data-type="${type}"] .catrow[data-name="${name}"]`).boundingBox(), to = typeof y === 'number' ? b.y + y : (await page.locator(`.catlist[data-type="${type}"] .catrow[data-name="${y}"]`).boundingBox()).y + 6;
+      await page.mouse.move(b.x + 200, b.y + 20); await page.mouse.down(); await page.mouse.move(b.x + 200, (b.y + to) / 2, { steps: 4 }); await page.mouse.move(b.x + 200, to, { steps: 6 }); await page.waitForTimeout(220); if (pic) await shot(pic); await page.mouse.up(); await page.waitForTimeout(600);
+    };
+    await go('/admin/settings'); await drag(start[4], start[1], 'menu', 'drag');
+    ok((await names()).indexOf(start[4]) === 1 && (await shown()).join() === (await names()).join(), 'dragged with the mouse, it is saved and shown'); await undo(); ok((await names()).join() === start.join(), 'Undo puts it back');
+    const box = await page.locator(`.catlist[data-type="menu"] .catrow[data-name="${start[2]}"]`).boundingBox();
+    await page.mouse.move(box.x + 200, box.y + 20); await page.mouse.down(); await page.mouse.move(box.x + 200, box.y + 100, { steps: 5 }); await page.evaluate(() => refresh(true)); ok(await page.locator('.catrow.lift').count() === 1, 'news from the server does not interrupt the drag');
+    await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(400); ok((await names()).join() === start.join() && await page.evaluate(() => MODAL_OPEN) === false, 'Escape lets go without a change');
+    await drag('Uncategorized', start[1]); ok((await names()).join() === start.join() && await page.locator('.catrow.fixed .catgrip svg').count() === 0, 'Uncategorized cannot be dragged and has no dots');
+    const exp0 = await names('expense'); await drag(exp0[1], 700, 'expense'); ok((await names('expense')).at(-2) === exp0[1] && (await names('expense')).at(-1) === 'Uncategorized', 'an expense category dragged past the end stops above Uncategorized'); await undo(); ok((await names('expense')).join() === exp0.join(), 'and Undo again');
+    const grip = n => page.locator(`.catlist[data-type="menu"] .catrow[data-name="${n}"] .catgrip`); await grip(start[0]).focus(); await page.keyboard.press('ArrowDown'); await page.waitForTimeout(500);
+    ok((await names())[1] === start[0] && await grip(start[0]).evaluate(e => e === document.activeElement), 'the arrow keys move it too, and stay on it'); await page.keyboard.press('ArrowUp'); await page.waitForTimeout(500); ok((await names()).join() === start.join(), 'and up again');
+    await grip(start[0]).focus(); await page.keyboard.press('ArrowUp'); await page.waitForTimeout(200); ok((await names()).join() === start.join(), 'the first one cannot go higher');
+    await page.locator(`.catlist[data-type="menu"] .catrow[data-name="${start[1]}"] .catcol`).click(); ok(await sheet().count() === 1, 'the color button still works'); await page.click('#modal-root >> text=Cancel');
+    await move('Drinks', start[0]); await go('/t/' + o.id); ok((await page.locator('.cats .pill').allTextContents())[1] === 'Drinks', 'the order screen shows the new order');
+    const order = await names(), ranks = l => l.map(t => order.findIndex(c => t.trim().startsWith(c))), up = l => l.every((x, i) => !i || l[i - 1] <= x);
+    await page.locator('.cats .pill').first().click(); ok(up(ranks(await page.locator('.menu .mi .tag').allTextContents())), 'and its dishes too');
+    await go('/admin/menu'); ok(up(ranks(await page.locator('.mrow .cp').allTextContents())), 'the Menu page too'); await page.click('text=Add item'); const list = await page.locator('#m-cat option').allTextContents(); ok(list.join() === order.join() && await page.inputValue('#m-cat') === 'Uncategorized', 'and the list in Add item, with Uncategorized last but chosen');
+
+    console.log('Popups close on the second press outside');
+    const again = page.locator('.ovl .again'), open = async () => await sheet().count() === 1; await page.fill('#m-name', 'Half typed');
+    await page.mouse.click(20, 400); ok(await open() && await again.textContent() === 'Click outside again to close' && await page.inputValue('#m-name') === 'Half typed', 'once: it stays, with what was typed'); await page.waitForTimeout(250); await shot('outside');
+    await page.click('#m-price'); ok(await again.count() === 0, 'a press inside starts the count again'); await page.mouse.click(20, 400); await page.waitForTimeout(3200); ok(await again.count() === 0, 'so do 3 seconds'); await page.mouse.click(20, 400); ok(await open(), 'then once is not enough');
+    await page.click('#m-price'); const f = await page.locator('#m-name').boundingBox(); await page.mouse.move(f.x + 60, f.y + 10); await page.mouse.down(); await page.mouse.move(20, f.y + 10, { steps: 4 }); await page.mouse.up(); ok(await open() && await again.count() === 0, 'selecting text and letting go outside is not a press outside');
+    await page.mouse.click(20, 400); await page.mouse.click(20, 400); ok(!await open(), 'twice: it closes'); await page.click('text=Add item'); await page.click('#modal-root >> text=Cancel'); ok(!await open(), 'Cancel closes at once');
+    await move('Drinks', start[start.indexOf('Drinks') + 1]); ok((await names()).join() === start.join(), 'everything is in its old place');
+
+    console.log('With a finger');
+    { const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: await page.context().storageState() }), p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message)); await p.goto(B + '/#/admin/settings'); await p.waitForSelector('#s-cats-menu');
+      const cdp = await ctx.newCDPSession(p), t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }), at = async n => (await p.locator(`.catlist[data-type="menu"] .catrow[data-name="${n}"]`).boundingBox()).y + 20;
+      const swipe = async (n, dy, hold, x = 200) => { await p.locator(`.catlist[data-type="menu"] .catrow[data-name="${n}"]`).evaluate(e => e.scrollIntoView({ block: 'center' })); await p.waitForTimeout(100); const y = await at(n); await t('touchStart', x, y); await p.waitForTimeout(hold); for (let i = 1; i <= 10; i++) { await t('touchMove', x, y + dy * i / 10); await p.waitForTimeout(16); } if (hold > 200 && SHOT) { await p.waitForTimeout(200); await p.screenshot({ path: path.join(SHOT, 'cat-m-drag.png') }); } await t('touchEnd'); await p.waitForTimeout(700); };
+      const had = await p.evaluate(() => scrollY); await swipe(start[5], -150, 0); ok((await names()).join() === start.join() && await p.evaluate(() => scrollY) !== had, 'a quick swipe scrolls the page');
+      await swipe(start[2], 130, 350); ok((await names()).indexOf(start[2]) === 5, 'hold and drag moves it'); await p.locator('#toast button').tap(); await p.waitForTimeout(500); ok((await names()).join() === start.join(), 'Undo');
+      await swipe(start[2], 90, 0, 40); ok((await names()).indexOf(start[2]) === 4, 'on the dots it works at once'); await move(start[2], start[3]);
+      await p.evaluate(() => A.catAdd('menu')); await p.touchscreen.tap(20, 60); ok(await p.locator('.again').textContent() === 'Tap outside again to close', 'one tap outside keeps a popup'); await p.waitForTimeout(250); if (SHOT) await p.screenshot({ path: path.join(SHOT, 'cat-m-outside.png') }); await p.touchscreen.tap(20, 60); ok(await p.locator('#modal-root .sheet').count() === 0, 'the second tap closes it'); await ctx.close(); }
 
     console.log('Phone width');
     await page.setViewportSize({ width: 390, height: 844 });

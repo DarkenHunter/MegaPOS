@@ -1,3 +1,10 @@
 {
-  "regions": ["sin1"]
+  "regions": ["sin1"],
+  "functions": { "api/*.js": { "includeFiles": "{public/**,start.js,server.js,sync.js,pace.js,qr.js,package.json}", "maxDuration": 60 } },
+  "crons": [{ "path": "/api/cron/copy", "schedule": "45 20 * * *" }],
+  "rewrites": [
+    { "source": "/r/:id", "destination": "/index.html" },
+    { "source": "/o/:id", "destination": "/org.html" },
+    { "source": "/console", "destination": "/console.html" }
+  ]
 }

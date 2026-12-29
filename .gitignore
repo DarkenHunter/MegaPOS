@@ -1,6 +1,14 @@
 node_modules/
 data/db.json
 data/db.json.tmp
+data/db.prev.json*
+data/db.damaged-*
+data/db.json.fix
+data/backups/
+data/owner-code.json
+data/link*.json
+data/sync*.json
+data/offline*.json
 .DS_Store
 *.log
 .vercel

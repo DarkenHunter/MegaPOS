@@ -10,6 +10,11 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   page.on('pageerror', e => errs.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/favicon|net::ERR|Failed to load resource/.test(m.text())) errs.push('console: ' + m.text()); });
 
+  /* the roster checks need shifts in the current week, whatever day this runs on */
+  {
+    const wk = await (await fetch(BASE + '/api/staff/schedule')).json();
+    if (!wk.shifts.length) await fetch(BASE + '/api/staff/schedule/copy-week', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ weekStart: wk.weekStart }) });
+  }
   await page.goto(BASE + '/#/admin/staff', { waitUntil: 'networkidle' });
   await page.waitForTimeout(1600);
 
@@ -22,7 +27,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(await page.locator('.sl-navtab.on').textContent() === 'Dashboard', 'dashboard active');
   ok(await page.locator('.sl-utils .sl-icobtn').count() === 2, 'gear + bell chrome');
   ok(await page.locator('.sl-utils .sl-icobtn svg circle[cx="12"][cy="12"][r="3"]').count() === 1, 'settings = proper cog gear icon');
-  ok(await page.locator('.sl-hero h1').textContent().then(t => /Good (morning|afternoon|evening), Manager/.test(t)), 'hero greeting');
+  ok(await page.locator('.sl-hero h1').textContent().then(t => /Good (morning|afternoon|evening), Test!/.test(t)), 'hero greeting');
   ok((await page.locator('.sl-ctab span').textContent()) === 'New payout', 'hero black CTA');
   ok(await page.locator('.sl-subbar .sl-ddbtn').count() === 2, 'dept + month dropdowns');
   ok(await page.locator('.sl-search').count() === 1, 'search box');
@@ -35,7 +40,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok(nfs === '26px', `store name enlarged to ${nfs}`);
   const lfs = await page.locator('.sl-tcstats .l').first().evaluate(el => getComputedStyle(el).fontSize);
   ok(lfs === '7.5px', `stat labels reduced to ${lfs}`);
-  ok(((await page.locator('.sl-tcdate').textContent()) || '').match(/\d+ \w+ 2026/) != null, 'full date under name');
+  ok(((await page.locator('.sl-tcdate').textContent()) || '').match(/\d+ \w+ 20\d\d/) != null, 'full date under name');
   const st1 = await page.locator('.sl-tcstats').textContent();
   ok(/Active staff\s*\d/.test(st1.replace(/\s+/g, ' ')) && /Clocked in\s*\d/.test(st1.replace(/\s+/g, ' ')), 'ACTIVE STAFF + CLOCKED IN stat columns');
   ok(await page.locator('.sl-netrow').count() === 1, 'net payroll row');
@@ -94,7 +99,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   ok((await page.locator('.sl-legendrow').textContent()).includes('Edit presets'), 'Edit presets control');
   const kpiH = await page.locator('.sl-kpis .sl-kpi').first().textContent();
   console.log('    schedule KPI: ' + kpiH.trim().replace(/\s+/g, ' '));
-  ok(!kpiH.includes('0 hrs'), 'scheduled hours computed from shift times');
+  ok(!/\D0 hrs/.test(kpiH), 'scheduled hours computed from shift times');
   const cells = await page.locator('.sl-grid-card tbody .sl-cellbtn').count();
   ok(cells >= 30, 'roster cells (' + cells + ')');
   const colored = await page.evaluate(() => {
@@ -197,7 +202,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   /* — real copy: fills the week in view from last week — */
   await page.locator('.lgrow .sl-pill.sl-g').nth(1).click();
   const wkInView = await waitPill(await pill());
-  ok(wkInView.includes('Jan 2027'), 'navigated to next week (' + wkInView + ')');
+  ok(wkInView !== p0 && wkInView !== p1, 'navigated to next week (' + wkInView + ')');
   await page.locator('.sl-kpis .sl-grad .sl-pill').click(); await page.waitForTimeout(500);
   await page.locator('#modal-root .btn:not(.light)').click(); await page.waitForTimeout(400);
   let filled = 0;
@@ -366,7 +371,7 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   /* restore: remove logo via settings */
   await page.evaluate(() => { location.hash = '#/admin/settings'; });
   await page.waitForTimeout(1200);
-  await page.locator('button', { hasText: 'Remove' }).click(); await page.waitForTimeout(300);
+  await page.locator('button', { hasText: 'Remove' }).click(); await page.click('#ask-yes'); await page.waitForTimeout(300);
   await page.locator('button', { hasText: 'Save settings' }).click(); await page.waitForTimeout(1500);
   await page.evaluate(() => { location.hash = '#/admin/staff'; });
   await page.waitForTimeout(1600);

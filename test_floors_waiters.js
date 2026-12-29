@@ -83,7 +83,7 @@ const TS = Date.now().toString().slice(-5);
     await page.locator('.wb-add .mini', { hasText: 'Add' }).click();
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && (o.waiters || []).length === 2; }, undefined, { timeout: 8000 });
     ok(true, 'waiter chip Ripa added');
-    await page.locator('.wb-chip button').first().click();
+    await page.locator('.wb-chip button').first().click(); await page.click('#ask-yes');
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Karim' && (o.waiters || []).join() === 'Ripa'; }, undefined, { timeout: 8000 });
     ok(true, 'removing first chip promotes the next waiter');
 
@@ -115,7 +115,7 @@ const TS = Date.now().toString().slice(-5);
     await page.waitForTimeout(400);
 
     /* ---- 6. remove extra waiter chip ---- */
-    await page.locator('.wb-chip button').first().click();
+    await page.locator('.wb-chip button').first().click(); await page.click('#ask-yes');
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiters.length === 0 && o.waiter === 'Ripa'; }, undefined, { timeout: 8000 });
     ok(true, 'additional waiter removed; Ripa promoted to primary');
 
@@ -188,12 +188,12 @@ const TS = Date.now().toString().slice(-5);
     await page.locator('.floorblk').last().locator('.tchip', { hasText: 'RT' + TS }).click();
     await page.waitForSelector('#modal-root');
     await page.locator('#modal-root .btn', { hasText: 'Delete' }).click();
-    await page.locator('#modal-root button', { hasText: 'Delete table' }).first().click();
+    await page.click('#ask-yes');
     await page.waitForFunction(ts => !ST.tables.find(x => x.name === 'RT' + ts), TS, { timeout: 8000 });
     ok(true, 'table deleted via confirm');
     // delete the throwaway floor via ITS OWN block's delete button (never .last())
     await tsBlock.locator('.fdel').click();
-    await page.locator('#modal-root button', { hasText: 'Delete floor' }).first().click();
+    await page.click('#ask-yes');
     await page.waitForFunction(ts => ![...new Set(ST.tables.map(t => t.floor))].some(f => f.includes(ts)), TS, { timeout: 8000 });
     ok(true, 'throwaway floor deleted');
     const baseFloors = await page.evaluate(() => [...new Set(ST.tables.map(t => t.floor))]);
@@ -217,11 +217,11 @@ const TS = Date.now().toString().slice(-5);
     try {
       const cabRes = await page.evaluate(async ([ts, OID]) => {
         const st = await (await fetch('/api/state')).json();
-        for (const o of st.orders.filter(o => o.waiter && o.waiter.includes('dayhire ' + ts) && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+        for (const o of st.orders.filter(o => o.waiter && o.waiter.includes('dayhire ' + ts) && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
         /* the test renames the waiter to Ripa mid-flow, so also drop THIS run's own open order by id */
-        if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE' });
-        for (const t of st.tables.filter(t => t.name.includes(ts))) await fetch('/api/tables/' + t.id, { method: 'DELETE' });
-        for (const f of [...new Set(st.tables.map(t => t.floor))].filter(f => f.includes(ts))) await fetch('/api/floors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: f, op: 'delete' }) });
+        if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
+        for (const t of st.tables.filter(t => t.name.includes(ts))) await fetch('/api/tables/' + t.id, { method: 'DELETE', headers: { 'X-Confirm': '1' } });
+        for (const f of [...new Set(st.tables.map(t => t.floor))].filter(f => f.includes(ts))) await fetch('/api/floors', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Confirm': '1' }, body: JSON.stringify({ from: f, op: 'delete' }) });
         const st2 = await (await fetch('/api/state')).json();
         const cab = [...new Set(st2.tables.map(t => t.floor))];
         return { cab, n: st2.tables.length, names: st2.tables.map(t => t.name) };

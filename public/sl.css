@@ -93,10 +93,10 @@
 .sl-ch .sl-view svg{width:12px;height:12px}
 .tnum{font-variant-numeric:tabular-nums}
 /* dashboard grid */
-.sl-grid12{display:grid;grid-template-columns:1fr;gap:20px}
-@media(min-width:1024px){.sl-grid12{grid-template-columns:4fr 8fr}}
+.sl-grid12{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+@media(min-width:1024px){.sl-grid12{grid-template-columns:minmax(0,4fr) minmax(0,8fr)}}
 .sl-colr{display:flex;flex-direction:column;gap:20px}
-.sl-row2{display:grid;grid-template-columns:1fr;gap:20px}
+.sl-row2{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
 @media(min-width:760px){.sl-row2{grid-template-columns:1fr 1fr}}
 /* my team card */
 .sl-netrow{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #F1F2F5;margin-bottom:8px}
@@ -202,7 +202,7 @@
 .sl-lvbal .bar i{display:block;height:100%;border-radius:9999px;background:var(--spurple)}
 .sl-lvbal .sub{display:flex;justify-content:space-between;font-size:10px;color:var(--smuted);margin-top:4px}
 /* directory */
-.sl-dirgrid{display:grid;grid-template-columns:1fr;gap:20px}
+.sl-dirgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
 @media(min-width:760px){.sl-dirgrid{grid-template-columns:repeat(2,1fr)}}
 @media(min-width:1100px){.sl-dirgrid{grid-template-columns:repeat(3,1fr)}}
 .sl-emp .hd{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px}
@@ -266,7 +266,7 @@
 /* responsive */
 @media(max-width:640px){.sl-root{border-radius:18px;padding:14px 12px 16px}}
 @media print{
-  #app,#modal-root,#toast,#offline{display:none!important}
+  #app,#modal-root,#toast,#offline,#resting{display:none!important}
   body{background:#fff}
   #print-root{display:block!important}
   .payslip{width:170mm;margin:0 auto;font-size:11.5px;color:#000;font-family:'Inter',sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}

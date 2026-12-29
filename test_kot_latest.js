@@ -23,7 +23,7 @@ const labels = job => job.labels || [...new Set((job.text.match(/ticket \d+(?!\d
     };
   });
   const api = (p, o = {}) => page.evaluate(async ([p, o]) => {
-    const r = await fetch(p, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: o.body ? JSON.stringify(o.body) : undefined });
+    const r = await fetch(p, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Confirm': '1' }, body: o.body ? JSON.stringify(o.body) : undefined });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
     return data;

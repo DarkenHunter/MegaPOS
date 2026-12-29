@@ -10,7 +10,7 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log('  ✓ ' + msg); } e
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const api = (p, o) => page.evaluate(async ([p, o]) => {
-    const r = await fetch(p, { method: (o && o.method) || 'GET', headers: { 'Content-Type': 'application/json' }, body: o && o.body ? o.body : undefined });
+    const r = await fetch(p, { method: (o && o.method) || 'GET', headers: { 'Content-Type': 'application/json', 'X-Confirm': '1' }, body: o && o.body ? o.body : undefined });
     return r.json();
   }, [p, o]);
 

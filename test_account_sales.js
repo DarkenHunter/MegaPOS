@@ -13,7 +13,7 @@ const fmt = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
   page.on('pageerror', e => { errors.push(e.message); console.log('  ⚡PAGEERR:', e.message); });
   await page.addInitScript(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
   const api = (p, o = {}) => page.evaluate(async ([p, o]) => {
-    const r = await fetch(p, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: o.body ? JSON.stringify(o.body) : undefined });
+    const r = await fetch(p, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Confirm': '1' }, body: o.body ? JSON.stringify(o.body) : undefined });
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
     return data;
@@ -86,7 +86,7 @@ const fmt = v => '৳' + Math.round(v || 0).toLocaleString('en-IN');
     const after = await api('/api/account?range=day');
     ok(after.totals.out === before.totals.out + 300 && after.totals.closing === before.totals.closing - 300, 'Cash out −300 updates today’s account');
     ok(await page.locator('.fin-cash-row', { hasText: '__acc supplier' }).count() === 1, 'cash movement renders in the new Account panel');
-    await page.locator('.fin-cash-row', { hasText: '__acc supplier' }).locator('.fin-icon-btn').click();
+    await page.locator('.fin-cash-row', { hasText: '__acc supplier' }).locator('.fin-icon-btn').click(); await page.click('#ask-yes');
     await page.waitForFunction(() => ![...document.querySelectorAll('.fin-cash-row')].some(el => el.textContent.includes('__acc supplier')));
     const afterDel = await api('/api/account?range=day');
     ok(afterDel.totals.out === after.totals.out - 300, 'cash entry deletes from the new panel');

@@ -416,7 +416,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.evaluate(id => A.guests(id, 1), nw);
     await page.waitForFunction(g0 => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.guests === g0 + 1; }, g0, { timeout: 8000 });
     ok(true, 'guests stepper updates the order');
-    await page.locator('.wb-chip button').first().click();
+    await page.locator('.wb-chip button').first().click(); await page.click('#ask-yes');
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === '' && (o.waiters || []).length === 0; }, undefined, { timeout: 8000 });
     ok(true, 'removing last chip -> waiter-less again, box stays');
     ok((await page.locator('.wb-none').count()) === 1, 'No-waiter-yet state returns');
@@ -443,10 +443,10 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     ok((await page.evaluate(() => document.getElementById('print-root').innerText)).includes('Waiter: —'), 'waiter-less KOT prints Waiter: —');
     await page.evaluate(id => api(`/api/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ waiter: 'Ripa', waiters: ['Karim'] }) }), nw);
     await page.waitForTimeout(500);
-    await page.locator('.wb-chip button').first().click();
+    await page.locator('.wb-chip button').first().click(); await page.click('#ask-yes');
     await page.waitForFunction(() => { const o = ST.orders.find(x => x.id === location.hash.split('/').pop()); return o && o.waiter === 'Karim' && (o.waiters || []).length === 0; }, undefined, { timeout: 8000 });
     ok(true, 'removing first chip promotes the next waiter');
-    await page.evaluate(async id => { await fetch('/api/orders/' + id + '?force=1', { method: 'DELETE' }); }, nw);
+    await page.evaluate(async id => { await fetch('/api/orders/' + id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } }); }, nw);
     ok(true, 'section-9 order cleaned up');
 
     /* ---- 10. menu editor: component rows per station + station-tagged options ---- */
@@ -493,16 +493,16 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     }, oid2);
     ok(gqty.join(';').includes('3×Test Comp A'), 'component qty "| 3" parsed → recipe child 3× — got ' + JSON.stringify(gqty));
     await page.evaluate(async ([oid2, mid]) => {
-      await fetch('/api/orders/' + oid2 + '?force=1', { method: 'DELETE' });
-      await fetch('/api/menu/' + mid, { method: 'DELETE' });
+      await fetch('/api/orders/' + oid2 + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
+      await fetch('/api/menu/' + mid, { method: 'DELETE', headers: { 'X-Confirm': '1' } });
     }, [oid2, mi.id]);
     ok(true, 'section-10 order + test item cleaned up');
 
     // cleanup probe + restore toggle
     await page.evaluate(async OID => {
       const st = await (await fetch('/api/state')).json();
-      for (const o of st.orders.filter(o => o.customerName === 'Barista probe' && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
-      if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE' });
+      for (const o of st.orders.filter(o => o.customerName === 'Barista probe' && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
+      if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
       await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', addr: '', phone: '' }) });
     }, oid);
     ok(await page.evaluate(async () => (await (await fetch('/api/state')).json()).settings.kotMode) === 'split', 'kotMode restored to split');
@@ -522,7 +522,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     try {
       await page.evaluate(async () => {
         const st = await (await fetch('/api/state')).json();
-        for (const o of st.orders.filter(o => (o.waiter === 'Wahid' && o.status !== 'paid') || o.customerName === 'Barista probe')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+        for (const o of st.orders.filter(o => (o.waiter === 'Wahid' && o.status !== 'paid') || o.customerName === 'Barista probe')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
         await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', rollSize: '57' }) });
       });
       ok(true, 'cleanup done');

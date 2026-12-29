@@ -7,15 +7,22 @@
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/finance.css">
 <link rel="stylesheet" href="/sl.css">
+<link rel="stylesheet" href="/bookings.css">
 
 </head>
 <body>
 <div id="offline" hidden>⚠ Offline — server unreachable, retrying…</div>
 <div id="app"><div class="boot"><div class="spin"></div>Loading MegaPOS…</div></div>
 <div id="modal-root"></div>
-<div id="toast"></div>
+<div id="resting" role="status" hidden><b>Paused.</b> Touch or click to see what is new.</div>
+<div id="toast" role="status"></div>
 <div id="print-root"></div>
+<script src="/popup.js"></script>
+<script src="/rules.js"></script>
 <script src="/app.js"></script>
 <script src="/sl.js"></script>
+<script src="/access.js"></script>
+<script src="/link.js"></script>
+<script src="/bookings.js"></script>
 </body>
 </html>

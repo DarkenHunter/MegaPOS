@@ -19,11 +19,11 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.evaluate(async () => {
       const st = await (await fetch(B + '/api/state')).json();
       const s = st._state || st;
-      for (const o of (s.orders || []).filter(x => x.takeaway && /Karim UI test/.test(x.customerName || ''))) await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+      for (const o of (s.orders || []).filter(x => x.takeaway && /Karim UI test/.test(x.customerName || ''))) await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
     });
     const st0 = await (await fetch(B + '/api/state')).json();
     for (const o of st0.orders.filter(x => x.takeaway && ((x.status === 'open' && !x.items.length) || (x.paidEarly && x.status !== 'paid'))))
-      await fetch(B + '/api/orders/' + o.id, { method: 'DELETE' });
+      await fetch(B + '/api/orders/' + o.id, { method: 'DELETE', headers: { 'X-Confirm': '1' } });
   } catch (e) { console.log('pre-clean skipped:', e.message); }
 
   try {
@@ -100,7 +100,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.evaluate(() => A.go('/takeaway'));
     await page.waitForSelector(`.tk-tab:has-text("${bare.token}")`);
     ok((await page.locator('.tk-tab', { hasText: bare.token }).getAttribute('class')).includes('s-open'), 'new takeaway tab neutral state');
-    await fetch(B + '/api/orders/' + bare.id, { method: 'DELETE' });
+    await fetch(B + '/api/orders/' + bare.id, { method: 'DELETE', headers: { 'X-Confirm': '1' } });
     await cookTab.click();
     await page.waitForSelector('.tkbar', { timeout: 8000 });
     ok(true, 'tab click opens order to modify');
@@ -256,7 +256,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     try {
       const stC = await (await fetch(B + '/api/state')).json();
       for (const o of stC.orders.filter(x => x.takeaway && x.customerName === 'Karim UI test'))
-        await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE' });
+        await fetch(B + '/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
     } catch (e) {}
     const stR = await fetch(B + '/api/state').then(r => r.json()).catch(() => null);
     ok(stR && stR.settings.tkParcelFee === 0 && stR.settings.tkPayFirst === false, 'settings restored (fee 0, pay-first off)');

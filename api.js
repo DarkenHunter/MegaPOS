@@ -1,9 +1,32 @@
 /* MegaPOS — API request handler (shared by local server.js and Vercel api/index.js) */
+const zlib = require('zlib'), crypto = require('crypto');
 const core = require('./core');
 const store = require('./store');
+const access = require('./access');
+const team = store.CLOUD ? require('./team') : null, org = store.CLOUD ? require('./org') : null; // the MegaPOS console, and organisations at /o/<id>
+const roles = require('./roles'), BK = require('./bookings'), RL = require('./public/rules');
+const cloud = store.CLOUD ? require('./sync-cloud') : null, sync = store.CLOUD ? null : require('./sync'); // the two sides of a restaurant that also works without internet
 
-const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
-const readBody = req => new Promise(r => { let d = ''; req.on('data', c => d += c); req.on('end', () => { try { r(d ? JSON.parse(d) : {}); } catch { r({}); } }); });
+/* online, long answers go out compressed: what the program sends is counted in the free plan of Vercel */
+const json = (res, code, obj) => {
+  let body = JSON.stringify(obj); const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (store.CLOUD && body.length > 2000 && res.req && /\bgzip\b/.test(res.req.headers['accept-encoding'] || '')) { body = zlib.gzipSync(body); head['Content-Encoding'] = 'gzip'; head.Vary = 'Accept-Encoding'; }
+  res.writeHead(code, head); res.end(body);
+};
+const fail = (status, msg) => Object.assign(new Error(msg), { status });
+/* a cut-off or broken request is refused — treating it as "empty" could save blanks over real data */
+const readBody = req => new Promise((ok, no) => {
+  const parts = []; let size = 0;
+  req.on('data', c => { size += c.length; if (size <= 5e6) parts.push(c); });
+  req.on('error', no); req.on('aborted', () => no(fail(400, 'The request was cut off. Please try again')));
+  req.on('end', () => {
+    if (size > 5e6) return no(fail(413, 'Too much data in one request'));
+    const d = Buffer.concat(parts).toString('utf8'), bad = () => no(fail(400, 'The request was damaged on the way. Please try again'));
+    let b; try { b = d.trim() ? JSON.parse(d) : {}; } catch { return bad(); }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return bad();
+    ok(b);
+  });
+});
 const markSent = (o, items, t) => {
   const batchNo = (+o.sendSeq || 0) + 1;
   o.sendSeq = batchNo;
@@ -20,20 +43,82 @@ const markSent = (o, items, t) => {
 
 const ON_VERCEL = process.env.VERCEL === '1' || !!process.env.VERCEL_ENV;
 
+const nameOk = (settings, typed) => String(typed || '').trim() === String(settings.name || '').trim();
+const paidAlready = (o, more = '') => ({ code: 409, body: { error: 'Bill #' + o.no + ' is already paid' + more } });
+const ASK_FIRST = { code: 428, body: { error: 'This deletes something. Please confirm it first', needsConfirm: 1 } };
+/* remove an order; an empty one leaves nothing worth restoring */
+function dropOrder(db, o) {
+  const at = db.orders.indexOf(o);
+  db.orders.splice(at, 1);
+  if (o.items.length) core.toTrash(db, 'order', 'Order for ' + core.orderLabel(o), o.total, { row: o, at });
+}
+
+/* every failure ends here as an answer: an error that got away would stop the whole server for every tablet */
 async function handle(req, res) {
+  try { await answer(req, res); } catch (e) {
+    if (!e.status) console.error('API error', req.url, e);
+    if (!res.headersSent) json(res, e.status || 500, { error: String(e.message || e), ...(e.choose ? { choose: 1 } : {}) }); else res.end();
+  }
+}
+async function answer(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname, m = req.method;
   if (!p.startsWith('/api/')) return json(res, 404, { error: 'Not API' });
   if (ON_VERCEL && !process.env.DATABASE_URL) {
     return json(res, 503, { error: 'MegaPOS cloud storage is not connected yet. In the Vercel dashboard open Storage → Create Database → Postgres, then redeploy. (Data needs a database on serverless hosting.)' });
   }
-  try {
+  if (m !== 'GET' && access.crossSite(req)) return json(res, 403, { error: 'This request came from another website, so it was refused' });
+  /* an address with MEGAPOS_RESTAURANT set serves only that one; without it also the console and every restaurant at /r/<id> */
+  if (p.startsWith('/api/sync/')) return cloud ? cloud.handle(req, res, url, readBody, json) : json(res, 404, { error: 'This is a main computer, not MegaPOS online' });
+  if (p === '/api/cron/copy') return store.CLOUD ? json(res, 200, await require('./outside').nightly(req)) : json(res, 404, { error: 'Unknown API' });
+  const many = store.CLOUD && !(process.env.MEGAPOS_RESTAURANT || '').trim(), r = p.match(/^\/api\/r\/([^/]+)(\/.+)$/);
+  if (/^\/api\/console(\/|$)/.test(p)) return many ? team.handle(req, res, url, readBody) : json(res, 404, { error: store.CLOUD ? 'The MegaPOS console is not at this address' : 'The MegaPOS console only works online' });
+  if (p.startsWith('/api/o/')) return many ? org.handle(req, res, url, readBody) : json(res, 404, { error: store.CLOUD ? 'Organisations are not at this address' : 'Organisations only work online' });
+  if (!r) return serve(req, res, url, p, m);
+  if (!many) return json(res, 404, { error: 'This address serves one restaurant only' });
+  req.rid = r[1];
+  return store.within(r[1], () => serve(req, res, url, '/api' + r[2], m));
+}
+async function serve(req, res, url, p, m) {
+  {
+    if (req.rid) req.visit = await team.visitOf(req) || await org.visitOf(req); // someone of the MegaPOS team, or of its organisation, opened this restaurant
+    const via = req.visit && req.visit.org ? org : team;
+    if (req.visit && m === 'POST' && (p === '/api/auth/leave' || p === '/api/auth/logout')) { res.setHeader('Set-Cookie', await via.leave(req)); return json(res, 200, { ok: 1 }); }
+    /* cookies and wrong tries come from the sign-in functions, never from the page */
+    const send = r => { if (r.cookies) res.setHeader('Set-Cookie', r.cookies); return json(res, r.code, r.body); };
+    const rule = access.ruleFor(m, p);
+    if (sync && sync.need() && m === 'POST' && p.startsWith('/api/auth/')) return json(res, 409, { error: 'Connect this computer to your restaurant first' });
+    if (!rule && /^\/api\/auth(\/|$)/.test(p)) { const r = await access.auth(req, p, m, readBody); if (sync && p === '/api/auth') r.body.link = { ...sync.view(), url: sync.defaults.url }; return send(r); }
+
+    /* ---------- who is asking, and may they? (access.js) ---------- */
+    const seen = await store.peek(), me = access.who(seen, req);
+    /* a new computer has no owner to sign in yet: whoever sits at it may connect it, with a code from the owner */
+    const setUp = !me && sync && p === '/api/link/connect' && access.atComputer(req) && !access.hasOwner(seen);
+    if (!me && !setUp) return send(access.SIGN_IN);
+    if (!rule) return json(res, 404, { error: 'Unknown API' });
     const body = m === 'POST' || m === 'PATCH' || m === 'PUT' ? await readBody(req) : {};
+    /* every delete needs a confirmed second question on screen; the server checks for it too */
+    const confirmed = req.headers['x-confirm'] === '1';
+    const asked = { db: seen, me, body, q: url.searchParams, id: rule.id, id2: rule.id2, act: rule.act, path: p, req, confirmed };
+    const refused = setUp ? null : access.refuse(rule, asked);
+    if (refused) return send(refused);
+    if (rule.org) return org ? send(await org.answer(asked)) : json(res, 409, { error: 'This is decided online. Open MegaPOS online and sign in there' });
+    if (rule.direct) { // Internet and backup: not a change of the records themselves
+      if (rule.sure && !confirmed && !body.look) return send(ASK_FIRST);
+      const side = cloud || sync; return side[rule.direct] ? send(await side[rule.direct](asked)) : json(res, 404, { error: 'Unknown API' });
+    }
+    const inside = access.guard(req, rule, asked); // the same check again on the records about to change, and a line in Activity
+    const answer = (code, b) => json(res, code, rule.out && code === 200 ? rule.out(b, me) : b);
+    if (rule.get) return answer(200, rule.get(asked));
 
     /* ---------- read-only endpoints ---------- */
     if (p === '/api/state' && m === 'GET') {
-      const db = await store.read();
-      return json(res, 200, { ...core.state(db), meta: { cloud: store.CLOUD } });
+      let db = seen;
+      if (access.stale(me)) db = await store.mutate(d => access.touch(d, me), { action: 'last active' }).then(r => r.db, () => seen); // never worth an error on screen
+      if (cloud) await cloud.watchHere(store.meta());
+      /* the page says what it has (x-have). When that is still right only the state of the main computer goes back */
+      const v = access.view(db, me), { link } = v.meta, have = crypto.createHash('sha1').update(JSON.stringify({ ...v, meta: { ...v.meta, link: null } })).digest('base64').slice(0, 16);
+      return json(res, 200, req.headers['x-have'] === have ? { same: true, link } : { ...v, have });
     }
     if (p === '/api/summary' && m === 'GET') {
       const db = await store.read();
@@ -61,14 +146,14 @@ async function handle(req, res) {
         const rows = db.expenses.filter(e => e.date >= from && e.date <= to).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
         const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
         rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-        return json(res, 200, { month: from.slice(0, 7), custom: true, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
+        return answer(200, { month: from.slice(0, 7), custom: true, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
       }
       const yk = url.searchParams.get('year');
       if (yk) {
         const rows = db.expenses.filter(e => e.date.startsWith(yk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
         const byCat = {}; db.expCats.forEach(([c]) => byCat[c] = 0);
         rows.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + e.amount);
-        return json(res, 200, { month: yk + '-01', year: yk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
+        return answer(200, { month: yk + '-01', year: yk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: 0, comingUp: db.recurring.map(r => ({ ...r, due: `${r.dom > +core.dayKey().slice(8) ? core.monthKey() : core.nextMonth(core.monthKey())}-${String(r.dom).padStart(2, '0')}` })) });
       }
       const mk = url.searchParams.get('month') || core.monthKey();
       const rows = db.expenses.filter(e => e.date.startsWith(mk)).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
@@ -80,24 +165,33 @@ async function handle(req, res) {
       });
       const todayDom = +core.dayKey().slice(8);
       const comingUp = db.recurring.map(r => ({ ...r, due: `${r.dom > todayDom ? mk : core.nextMonth(mk)}-${String(r.dom).padStart(2, '0')}` }));
-      return json(res, 200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0), 0), comingUp });
+      return answer(200, { month: mk, rows, byCat, total: rows.reduce((s, e) => s + e.amount, 0), salesNet: paid.reduce((s, o) => s + (o.sub || 0) - (o.disc || 0) + core.besides(o), 0) + core.keptIn(db, d => d.startsWith(mk)), comingUp });
     }
 
     /* ---------- mutating endpoints (atomic) ---------- */
     let mt;
     const withState = req.headers['x-with-state'] === '1' || url.searchParams.get('state') === '1';
-    const run = fn => store.mutate(fn).then(({ db, result }) => {
-      if (withState && result.code === 200 && result.body && typeof result.body === 'object' && !Array.isArray(result.body)) {
-        return json(res, result.code, { ...result.body, _state: { ...core.state(db), meta: { cloud: store.CLOUD } } });
-      }
-      return json(res, result.code, result.body);
+    const askFirst = () => json(res, ASK_FIRST.code, ASK_FIRST.body);
+    if (m === 'DELETE' && !confirmed) return askFirst();
+    const by = { actor: me.visit ? me.name + ', ' + me.role : me.name, ...(me.how === 'support' ? { support: true } : {}) };
+    /* a backup before the first change of each visit of MegaPOS or the organisation */
+    const first = me.visit && (me.visit.org ? me.visit.backup : !me.visit.changes) ? { backup: me.how } : {};
+    const run = (fn, opts) => reply(store.mutate(inside(fn), { action: m + ' ' + p, ...by, ...first, ...opts }));
+    const reply = done => done.then(async ({ db, result }) => {
+      if (result.fail) return send(result.fail); // a wrong PIN or password: it was counted, so it had to be saved
+      if (result.code !== 200) return send(result);
+      if (me.visit) await via.changed(me.visit);
+      if (result.cookies) return send(result);
+      const now = asked.me, b = rule.out ? rule.out(result.body, now) : result.body;
+      return json(res, 200, withState && b && typeof b === 'object' && !Array.isArray(b) ? { ...b, _state: access.view(db, now) } : b);
     });
+    if (rule.do) return run(db => rule.do({ ...asked, db, me: asked.me }));
 
     if ((mt = p.match(/^\/api\/orders\/([\w-]+)$/)) && m === 'GET') {
       const db = await store.read();
       const o = db.orders.find(x => x.id === mt[1]);
       if (!o) return json(res, 404, { error: 'No order' });
-      return json(res, 200, o);
+      return answer(200, o);
     }
 
     if (p === '/api/expenses' && m === 'POST') {
@@ -111,7 +205,12 @@ async function handle(req, res) {
       });
     }
     if ((mt = p.match(/^\/api\/expenses\/([\w-]+)$/)) && m === 'DELETE') {
-      return run(db => { db.expenses = db.expenses.filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
+      return run(db => {
+        const at = db.expenses.findIndex(e => e.id === mt[1]), row = db.expenses[at];
+        if (!row) return { code: 404, body: { error: 'This expense was already deleted' } };
+        db.expenses.splice(at, 1); core.toTrash(db, 'expense', row.details || row.cat, row.amount, { row, at });
+        return { code: 200, body: { ok: 1 } };
+      });
     }
     if (p === '/api/cash-entries' && m === 'POST') {
       const en = { id: core.uid('ce_'), when: +body.when || Date.now(), dir: body.dir === 'out' ? 'out' : 'in', label: String(body.label || '').trim().slice(0, 60), paidBy: String(body.paidBy || 'Cash').trim().slice(0, 20), amount: Math.round(+body.amount || 0) };
@@ -120,7 +219,12 @@ async function handle(req, res) {
       return run(db => { db.cashEntries.push(en); return { code: 200, body: en }; });
     }
     if ((mt = p.match(/^\/api\/cash-entries\/([\w-]+)$/)) && m === 'DELETE') {
-      return run(db => { db.cashEntries = (db.cashEntries || []).filter(e => e.id !== mt[1]); return { code: 200, body: { ok: 1 } }; });
+      return run(db => {
+        const at = db.cashEntries.findIndex(e => e.id === mt[1]), row = db.cashEntries[at];
+        if (!row) return { code: 404, body: { error: 'This entry was already deleted' } };
+        db.cashEntries.splice(at, 1); core.toTrash(db, 'cash', row.label, row.amount, { row, at });
+        return { code: 200, body: { ok: 1 } };
+      });
     }
     const saneComps = arr => (Array.isArray(arr) ? arr : []).filter(c => c && String(c.name || '').trim())
       .map(c => ({ name: String(c.name).trim().slice(0, 40), station: c.station === 'barista' ? 'barista' : 'kitchen', qty: Math.max(1, Math.min(99, Math.round(+c.qty || 1))) })).slice(0, 8);
@@ -137,7 +241,7 @@ async function handle(req, res) {
       return run(db => {
         const mi = db.menu.find(x => x.id === mt[1]);
         if (!mi) return { code: 404, body: { error: 'No item' } };
-        if (m === 'DELETE') { db.menu = db.menu.filter(x => x.id !== mt[1]); return { code: 200, body: { ok: 1 } }; }
+        if (m === 'DELETE') { const at = db.menu.indexOf(mi); db.menu.splice(at, 1); core.toTrash(db, 'item', mi.name, mi.price, { row: mi, at }); return { code: 200, body: { ok: 1 } }; }
         if ('cat' in body && body.cat !== mi.cat && !core.catHas(db, 'menu', body.cat)) return { code: 400, body: { error: 'No menu category named ' + body.cat } };
         ['name', 'bn', 'price', 'cat', 'available'].forEach(k => { if (k in body) mi[k] = k === 'price' ? Math.round(+body[k] || 0) : body[k]; });
         if ('desc' in body) mi.desc = String(body.desc || '');
@@ -153,9 +257,12 @@ async function handle(req, res) {
       return run(db => {
         if ('name' in body) db.settings.name = body.name;
         if ('vatRate' in body) db.settings.vatRate = Math.max(0, Math.min(99, +body.vatRate || 0));
+        if ('svcRate' in body) db.settings.svcRate = Math.max(0, Math.min(99, +body.svcRate || 0));
+        if ('vatRate' in body || 'svcRate' in body) db.orders.forEach(o => { if (o.status !== 'paid' && !o.paidEarly) Object.assign(o, core.totals(o, db.settings)); }); // open bills follow at once, paid bills never change
         if ('logo' in body) { const v = String(body.logo || '');
           if (v && !/^data:image\/(png|jpe?g|webp|gif);base64,/.test(v)) return { code: 400, body: { error: 'logo must be a data:image URI' } };
           if (v.length > 200000) return { code: 400, body: { error: 'logo too large (max ~150KB)' } };
+          if (!v && db.settings.logo && !confirmed) return ASK_FIRST;
           db.settings.logo = v; }
         if ('tkLabel' in body) db.settings.tkLabel = String(body.tkLabel || '').trim().slice(0, 20) || 'Takeaway';
         if ('tkParcelFee' in body) db.settings.tkParcelFee = Math.max(0, Math.round(+body.tkParcelFee || 0));
@@ -171,15 +278,52 @@ async function handle(req, res) {
         return { code: 200, body: db.settings };
       });
     }
+    /* sample data: both actions exist only until the restaurant goes live, and both take a backup first */
     if (p === '/api/demo' && m === 'POST') {
+      if (!['seed', 'clear'].includes(body.op)) return json(res, 400, { error: 'Unknown op' });
+      if (!confirmed) return askFirst();
+      const live = { code: 403, body: { error: 'This restaurant uses real data. The sample data tools are switched off' } };
+      const cur = (await store.read()).settings;
+      if (cur.live) return json(res, live.code, live.body);
+      if (!nameOk(cur, body.name)) return json(res, 400, { error: 'Type the restaurant name exactly: ' + cur.name });
       return run(db => {
-        if (body.op === 'seed') { const fresh = core.seed(); Object.keys(db).forEach(k => delete db[k]); Object.assign(db, fresh); return { code: 200, body: { ok: 1 } }; }
-        if (body.op === 'clear') { db.orders = []; db.expenses = []; db.settings.seq = 1000; return { code: 200, body: { ok: 1 } }; }
-        return { code: 400, body: { error: 'Unknown op' } };
-      });
+        if (db.settings.live) return live;
+        if (body.op === 'seed') {
+          const keep = { recoveries: db.recoveries, lastBackupDay: db.lastBackupDay, ...roles.keep(db) }, fresh = core.seed();
+          core.migrateMenu(fresh); Object.keys(db).forEach(k => delete db[k]); Object.assign(db, fresh, keep);
+          return { code: 200, body: { ok: 1 } };
+        }
+        core.goLive(db, { staff: !!body.staff });
+        return { code: 200, body: { ok: 1 } };
+      }, { backup: body.op === 'seed' ? 'demo' : 'golive' });
     }
-    /* ---------- categories (menu + expenses): create | color | delete ---------- */
+    /* ---------- recovery: deleted things + backups ---------- */
+    if (p === '/api/recovery' && m === 'GET') {
+      const db = await store.read(), backups = await store.listBackups();
+      const trash = db.trash.map(({ data, ...t }) => ({ ...t, left: Math.max(1, Math.ceil(core.TRASH_DAYS - (Date.now() - t.at) / 86400000)) }));
+      if (!me.perms.has('access.recovery')) return json(res, 200, { days: core.TRASH_DAYS, trash: [], backups, recoveries: [] });
+      return json(res, 200, { days: core.TRASH_DAYS, trash, backups, recoveries: db.recoveries || [], ...store.status() });
+    }
+    if (p === '/api/recovery/restore' && m === 'POST') {
+      return run(db => { const why = core.restoreTrash(db, String(body.id || '')); return why ? { code: 409, body: { error: why } } : { code: 200, body: { ok: 1 } }; });
+    }
+    if (p === '/api/backups' && m === 'POST') return reply(store.backupNow(inside, by));
+    if ((mt = p.match(/^\/api\/backups\/([\w-]+)$/)) && m === 'GET') {
+      const b = await store.readBackup(mt[1]);
+      if (url.searchParams.get('download') === '1') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="megapos-${mt[1]}.json"` });
+        return res.end(JSON.stringify(roles.strip(b))); // without passwords, sign-ins and devices
+      }
+      const paid = b.orders.filter(o => o.status === 'paid');
+      return json(res, 200, { name: b.settings.name, bills: paid.length, lastBill: paid.reduce((t, o) => Math.max(t, o.paidAt || 0), 0) || null, items: b.menu.length, expenses: b.expenses.length });
+    }
+    if ((mt = p.match(/^\/api\/backups\/([\w-]+)\/restore$/)) && m === 'POST') {
+      if (!confirmed) return askFirst();
+      return reply(store.restore(mt[1], db => nameOk(db.settings, body.name) ? null : { code: 400, body: { error: 'Type the restaurant name exactly: ' + db.settings.name } }, inside, by));
+    }
+    /* ---------- categories (menu + expenses): create | color | move | delete ---------- */
     if (p === '/api/categories' && m === 'POST') {
+      if (body.op === 'delete' && !confirmed) return askFirst();
       return run(db => {
         if (!['menu', 'expense'].includes(body.type)) return { code: 400, body: { error: 'type menu|expense' } };
         const type = body.type, list = core.catList(db, type), word = type === 'expense' ? 'expense' : 'item';
@@ -193,7 +337,7 @@ async function handle(req, res) {
           if (!okColor) return { code: 400, body: { error: 'Pick a color' } };
           const dup = list.find(c => c[0].toLowerCase() === name.toLowerCase());
           if (dup) return { code: 409, body: { error: 'Category "' + dup[0] + '" already exists' } };
-          list.push([name, color]);
+          list.push([name, color]); core.uncLast(list);
           return { code: 200, body: { ok: 1, name, color } };
         }
         const cat = list.find(c => c[0] === body.name);
@@ -203,6 +347,12 @@ async function handle(req, res) {
           cat[1] = color;
           return { code: 200, body: { ok: 1, name: cat[0], color } };
         }
+        /* before = the category it goes in front of, nothing = the end. Not a whole list, so two people moving things do not undo each other */
+        if (body.op === 'move') {
+          if (cat[0] === core.UNCATEGORIZED) return { code: 409, body: { error: 'Uncategorized always stays last' } };
+          if (!core.catMove(list, cat[0], body.before ? String(body.before) : null)) return { code: 409, body: { error: 'The categories were changed by someone else. Please try again' } };
+          return { code: 200, body: { ok: 1, name: cat[0] } };
+        }
         if (body.op === 'delete') {
           if (cat[0] === core.UNCATEGORIZED) return { code: 409, body: { error: 'Uncategorized is the fallback category — it cannot be deleted' } };
           if (list.length < 2) return { code: 409, body: { error: 'Keep at least one category' } };
@@ -210,16 +360,19 @@ async function handle(req, res) {
           /* the user confirmed a specific list — if it changed since, make them look again */
           if (+body.count !== n) return { code: 409, body: { error: '"' + name + '" now has ' + plural(n) + ' — please review again' } };
           let moved = 0, deleted = 0;
+          const all = type === 'expense' ? db.expenses : db.menu, kept = { type, cat, at: list.indexOf(cat), rows: [], moved: [], to: null };
           if (n && body.mode === 'move') {
             if (body.to === name || !core.catHas(db, type, body.to)) return { code: 400, body: { error: 'Choose a category to move to' } };
-            (type === 'expense' ? db.expenses : db.menu).forEach(x => { if (x.cat === name) x.cat = body.to; });
+            kept.to = body.to; all.forEach(x => { if (x.cat === name) { x.cat = body.to; kept.moved.push(x.id); } });
             moved = n;
           } else if (n && body.mode === 'delete') {
+            all.forEach((row, at) => { if (row.cat === name) kept.rows.push({ row, at }); });
             if (type === 'expense') db.expenses = db.expenses.filter(x => x.cat !== name);
             else db.menu = db.menu.filter(x => x.cat !== name);
             deleted = n;
           } else if (n) return { code: 400, body: { error: 'Choose what happens to its ' + plural(n) } };
-          list.splice(list.indexOf(cat), 1);
+          list.splice(kept.at, 1);
+          core.toTrash(db, 'category', name + (deleted ? ' with ' + plural(deleted) : ''), type === 'expense' ? kept.rows.reduce((t, x) => t + x.row.amount, 0) : 0, kept);
           return { code: 200, body: { ok: 1, moved, deleted } };
         }
         return { code: 400, body: { error: 'Unknown op' } };
@@ -242,29 +395,35 @@ async function handle(req, res) {
         const t = db.tables.find(x => x.id === mt[1]);
         if (!t) return { code: 404, body: { error: 'No table' } };
         if (m === 'DELETE') {
-          if (db.orders.find(o => o.tableId === t.id && o.status !== 'paid')) return { code: 409, body: { error: t.name + ' has an open order — close it first' } };
+          if (BK.busyOrder(db, t.id)) return { code: 409, body: { error: t.name + ' has an open order — close it first' } };
+          const bk = BK.usedBy(db, 'T', t.id)[0]; if (bk) return { code: 409, body: { error: `${t.name} is booked by ${bk.name} on ${BK.day(bk.d)}. Move or cancel that booking first` } };
+          core.toTrash(db, 'table', t.name + ' · ' + t.floor, 0, { rows: [{ row: t, at: db.tables.indexOf(t) }] });
           db.tables = db.tables.filter(x => x.id !== t.id);
           return { code: 200, body: { ok: 1 } };
         }
         if ('name' in body) { const nm = String(body.name).trim().slice(0, 20); if (!nm) return { code: 400, body: { error: 'Name required' } }; if (db.tables.find(x => x.name === nm && x.id !== t.id)) return { code: 409, body: { error: 'A table named ' + nm + ' already exists' } }; t.name = nm; }
         if ('seats' in body) t.seats = Math.max(1, Math.min(30, Math.round(+body.seats || t.seats)));
-        db.orders.forEach(o => { if (o.tableId === t.id) o.tableName = t.name; });
+        db.orders.forEach(o => { if (o.tableId === t.id && !o.bookingId) o.tableName = t.name; }); BK.renamed(db);
         return { code: 200, body: { ok: 1, table: t } };
       });
     }
     if (p === '/api/floors' && m === 'POST') {
+      if (body.op === 'delete' && !confirmed) return askFirst();
       return run(db => {
         const from = String(body.from || '').trim().slice(0, 30);
         const to = String(body.to || '').trim().slice(0, 30);
         const list = [...new Set(db.tables.map(t => t.floor))];
         if (!list.includes(from)) return { code: 404, body: { error: 'No floor named ' + from } };
         if (body.op === 'delete') {
-          if (db.orders.find(o => { const t = db.tables.find(x => x.id === o.tableId); return t && t.floor === from && o.status !== 'paid'; })) return { code: 409, body: { error: 'Floor has tables with open orders' } };
+          if (db.tables.some(t => t.floor === from && BK.busyOrder(db, t.id))) return { code: 409, body: { error: 'Floor has tables with open orders' } };
+          const bk = [...BK.usedBy(db, 'F', from), ...db.tables.filter(t => t.floor === from).flatMap(t => BK.usedBy(db, 'T', t.id))][0]; if (bk) return { code: 409, body: { error: `${bk.title} is booked by ${bk.name} on ${BK.day(bk.d)}. Move or cancel that booking first` } };
+          const rows = db.tables.map((row, at) => ({ row, at })).filter(x => x.row.floor === from);
+          core.toTrash(db, 'floor', from + ' with ' + rows.length + ' table' + (rows.length === 1 ? '' : 's'), 0, { rows });
           db.tables = db.tables.filter(t => t.floor !== from);
           return { code: 200, body: { ok: 1 } };
         }
         if (!to || list.includes(to)) return { code: 400, body: { error: to ? 'Floor "' + to + '" already exists' : 'New floor name required' } };
-        db.tables.forEach(t => { if (t.floor === from) t.floor = to; });
+        db.tables.forEach(t => { if (t.floor === from) t.floor = to; }); BK.floorRenamed(db, from, to);
         return { code: 200, body: { ok: 1 } };
       });
     }
@@ -295,7 +454,7 @@ async function handle(req, res) {
         const rr = db.slPayroll.filter(r => r.period === per);
         trend.push(Math.round(rr.reduce((t, r) => t + r.basePay, 0)));
         trendBonus.push(Math.round(rr.reduce((t, r) => t + (r.bonusTotal || 0) + (r.tipsTotal || 0) + (r.otPay || 0), 0))); }
-      return json(res, 200, { period, totalStaff: emps.length, activeCount: emps.length,
+      return answer(200, { period, totalStaff: emps.length, activeCount: emps.length,
         clockedIn: attToday.filter(a => a.clockIn && !a.clockOut).length,
         netPayroll: rows.reduce((t, r) => t + r.netPay, 0),
         base: tot('basePay'), bonusOT: tot('bonusTotal') + tot('tipsTotal') + tot('otPay'),
@@ -342,6 +501,7 @@ async function handle(req, res) {
         const prev = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() - (7 - i) * 86400000).toISOString().slice(0, 10));
         const days = Array.from({ length: 7 }, (_, i) => new Date(mon.getTime() + i * 86400000).toISOString().slice(0, 10));
         const src = db.slShifts.filter(x => prev.includes(x.date));
+        if (!src.length) return { code: 400, body: { error: 'Last week has no shifts to copy, so nothing was changed' } };
         db.slShifts = db.slShifts.filter(x => !days.includes(x.date));
         src.forEach(x => db.slShifts.push({ ...x, id: core.uid('sh_'), date: days[prev.indexOf(x.date)] }));
         core.slAudit(db, 'schedule', `Roster copied from ${prev[0]} to ${days[0]}`);
@@ -531,7 +691,7 @@ async function handle(req, res) {
     }
 
     if (p === '/api/staff/rules' && (m === 'GET' || m === 'PUT')) {
-      if (m === 'GET') { const db = await slDb(); return json(res, 200, db.slRules); }
+      if (m === 'GET') { const db = await slDb(); return answer(200, db.slRules); }
       return run(db => {
         ['graceMinutes', 'weeklyHoursCap', 'latePenaltyAmount', 'earlyPenaltyAmount'].forEach(k => { if (k in body) db.slRules[k] = Math.max(0, Math.round(+body[k] || 0)); });
         ['overtimeMultiplier', 'absenceDeductionMultiplier'].forEach(k => { if (k in body) db.slRules[k] = Math.max(0, +body[k] || 1); });
@@ -574,7 +734,8 @@ async function handle(req, res) {
       const guests = Math.max(1, Math.min(20, +body.guests || 2));
       let tableId = body.tableId || null;
       return run(db => {
-        if (tableId && db.orders.find(o => o.tableId === tableId && o.status !== 'paid')) return { code: 409, body: { error: 'Table busy' } };
+        if (tableId && BK.busyOrder(db, tableId)) return { code: 409, body: { error: 'Table busy' } };
+        const kept = tableId && RL.lockedBy(db, tableId); if (kept) return { code: 409, body: { error: `This table is kept for the booking of ${kept.name}. Locks can be switched off in Settings, Bookings`, booking: kept.id } };
         const tk = !tableId;
         const wname = String(body.waiter || '').trim().slice(0, 40);
         const t0 = tableId ? db.tables.find(t => t.id === tableId) : null;
@@ -589,7 +750,7 @@ async function handle(req, res) {
           items: [], status: 'open',
           createdAt: Date.now(), sentAt: null, readyAt: null, paidAt: null, method: null, served: false,
           paidEarly: false, earlyPayAt: null, collectedAt: null, collectedBy: null, sub: 0, vat: 0, total: 0 };
-        Object.assign(o, core.totals(o, db.settings.vatRate));
+        Object.assign(o, core.totals(o, db.settings));
         if (!o.waiter && o.waiters.length) o.waiter = o.waiters.shift(); // chips invariant on create too
         db.orders.push(o);
         return { code: 200, body: o };
@@ -600,10 +761,17 @@ async function handle(req, res) {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
         if (m === 'PATCH') {
-          if ('guests' in body) o.guests = Math.max(1, Math.min(20, +body.guests || 1));
+          if (o.status === 'paid' && ['discType', 'discVal', 'guests'].some(k => k in body)) return paidAlready(o);
+          if (o.paidEarly && ['discType', 'discVal'].some(k => k in body)) return paidAlready(o);
+          const was = [o.discType || null, +o.discVal || 0], cap = asked.me.cap;
+          if ('guests' in body) { o.guests = Math.max(1, Math.min(o.bookingId ? 2000 : 20, +body.guests || 1)); const b = o.bookingId && db.bookings.find(x => x.id === o.bookingId); if (b) b.guests = o.guests; }
           if ('discType' in body) o.discType = ['pct', 'amt'].includes(body.discType) ? body.discType : null;
           if ('discVal' in body) o.discVal = Math.max(0, Math.round(+body.discVal || 0));
           if (o.discType == null) o.discVal = 0;
+          if (was[0] !== (o.discType || null) || was[1] !== (+o.discVal || 0)) {
+            if (access.overCap(o, o.discType, o.discVal, cap)) o.discVal = 0; // ৳50 became 50%: more than this person may give
+            if (cap < 100 && o.discVal) o.discCap = cap; else delete o.discCap;
+          }
           if ('waiter' in body) o.waiter = String(body.waiter || '').trim().slice(0, 40); // '' clears — all-chips model
           if ('waiters' in body && Array.isArray(body.waiters)) o.waiters = [...new Set(body.waiters.map(w => String(w).trim().slice(0, 40)).filter(Boolean))].slice(0, 6);
           /* chips invariant: a waiter-less order promotes its first additional waiter */
@@ -614,12 +782,13 @@ async function handle(req, res) {
             if ('pickupAt' in body) o.pickupAt = +body.pickupAt > 0 ? +body.pickupAt : null;
             if ('parcelFlat' in body) o.parcelFlat = Math.max(0, Math.round(+body.parcelFlat || 0));
           }
-          Object.assign(o, core.totals(o, db.settings.vatRate));
+          if (o.status !== 'paid' && !o.paidEarly) Object.assign(o, core.totals(o, db.settings)); // a paid bill keeps its amounts, also after a VAT change
           return { code: 200, body: o };
         }
+        if (o.bookingId && o.status !== 'paid') return { code: 409, body: { error: 'This order belongs to a booking. Open the booking to cancel it', booking: o.bookingId } };
         if (o.items.some(i => i.sentAt) && url.searchParams.get('force') !== '1')
           return { code: 400, body: { error: 'Items already sent to kitchen' } };
-        db.orders = db.orders.filter(x => x.id !== o.id);
+        dropOrder(db, o);
         return { code: 200, body: { ok: 1 } };
       });
     }
@@ -627,6 +796,7 @@ async function handle(req, res) {
       return run(db => {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
+        if (o.status === 'paid' || o.paidEarly) return paidAlready(o, '. Start a new order for extra items');
         const mi = db.menu.find(x => x.id === body.menuId);
         if (!mi) return { code: 404, body: { error: 'No menu item' } };
         const sel = core.validateSel(mi, body.sel);
@@ -635,7 +805,7 @@ async function handle(req, res) {
         const ex = o.items.find(i => i.menuId === mi.id && !i.sentAt && (i.note || null) === (body.note || null) && same(i.sel) === same(sel));
         if (ex) ex.qty += Math.max(1, +body.qty || 1);
         else o.items.push(core.mkItem(mi, Math.max(1, +body.qty || 1), body.note || null, null, sel));
-        Object.assign(o, core.totals(o, db.settings.vatRate));
+        Object.assign(o, core.totals(o, db.settings));
         return { code: 200, body: o };
       });
     }
@@ -644,15 +814,20 @@ async function handle(req, res) {
         const o = db.orders.find(x => x.id === mt[1]);
         const it = o && o.items.find(i => i.id === mt[2]);
         if (!it) return { code: 404, body: { error: 'No item' } };
+        if (o.status === 'paid' || o.paidEarly) return paidAlready(o);
+        const gone = m === 'DELETE' || ('qty' in body && !(+body.qty > 0));
+        if (gone && !confirmed) return ASK_FIRST;
         if (it.sentAt && o.status !== 'bill') return { code: 400, body: { error: 'Item already sent — void it from the bill review' } };
-        if (m === 'PATCH') {
-          if ('qty' in body) { const q = +body.qty; if (q <= 0) o.items = o.items.filter(i => i.id !== it.id); else it.qty = q; }
+        if (gone) {
+          if (o.items.length === 1 && o.status === 'open' && !o.bookingId) { dropOrder(db, o); return { code: 200, body: { removed: 1 } }; } // nothing left: the order closes
+          core.toTrash(db, 'line', it.name + ' × ' + it.qty + ' · ' + core.orderLabel(o), core.lineAmount(it), { orderId: o.id, row: it, at: o.items.indexOf(it) });
+          o.items = o.items.filter(i => i.id !== it.id);
+        } else {
+          if ('qty' in body) it.qty = Math.min(999, Math.max(1, Math.round(+body.qty)));
           if ('note' in body) it.note = body.note || null;
           if ('sel' in body) { const mi = db.menu.find(x => x.id === it.menuId); const sel = core.validateSel(mi || {}, body.sel); if (sel) it.sel = sel; }
-        } else if (m === 'DELETE') o.items = o.items.filter(i => i.id !== it.id);
-        if (!o.items.length && o.status === 'open') { db.orders = db.orders.filter(x => x.id !== o.id); return { code: 200, body: { removed: 1 } }; }
-        Object.assign(o, core.totals(o, db.settings.vatRate));
-        Object.assign(o, core.totals(o, db.settings.vatRate));
+        }
+        Object.assign(o, core.totals(o, db.settings));
         return { code: 200, body: o };
       });
     }
@@ -660,9 +835,15 @@ async function handle(req, res) {
       return run(db => {
         const o = db.orders.find(x => x.id === mt[1]);
         if (!o) return { code: 404, body: { error: 'No order' } };
-        const act = mt[2];
+        const act = mt[2], settled = o.status === 'paid' || o.paidEarly, bk = o.bookingId && db.bookings.find(x => x.id === o.bookingId);
+        /* a closed bill stays closed: another tablet may still show it as open */
+        if (o.status === 'paid' && act !== 'barista') return paidAlready(o);
+        if (act === 'pay' && o.paidEarly) return paidAlready(o, '. Use Collect & close');
+        if (bk && body.auto && !RL.due(bk)) return { code: 409, body: { error: 'This was already sent', auto: 1 } }; // every tablet looks when a booking is due; the first one sends it
+        if (bk && o.waiting && act === 'pay') return { code: 409, body: { error: 'The guests are not here yet. Take an advance instead' } };
+        if (bk && act !== 'served' && act !== 'barista' && act !== 'ready') BK.number(db, o);
         if (act === 'send') {
-          const pend = o.items.filter(i => !i.sentAt);
+          const pend = o.items.filter(i => !i.sentAt); if (bk) bk.auto = false;
           if (!pend.length) return { code: 400, body: { error: 'Nothing new to send' } };
           const t = Date.now();
           markSent(o, pend, t);
@@ -672,7 +853,7 @@ async function handle(req, res) {
           o.status = 'ready'; o.readyAt = Date.now();
           o.items.forEach(i => { if (i.sentAt && i.kstatus === 'cooking') i.kstatus = 'cooked'; });
         } else if (act === 'bill') {
-          if (!o.items.some(i => i.sentAt)) return { code: 400, body: { error: 'Nothing sent yet' } };
+          if (!o.items.some(i => i.sentAt) && !bk) return { code: 400, body: { error: 'Nothing sent yet' } };
           o.status = 'bill';
         } else if (act === 'served') {
           o.status = 'served'; o.served = true; o.servedAt = Date.now();
@@ -693,35 +874,34 @@ async function handle(req, res) {
         } else if (act === 'payfirst') {
           if (!o.takeaway) return { code: 400, body: { error: 'Pay-first is for takeaway orders' } };
           if (!o.items.length) return { code: 400, body: { error: 'No items' } };
-          if (o.paidEarly || o.status === 'paid') return { code: 400, body: { error: 'Already paid' } };
+          if (o.paidEarly) return paidAlready(o);
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
           const t = Date.now();
           const pending = o.items.filter(i => !i.sentAt);
           if (pending.length) markSent(o, pending, t);
           if (o.status === 'open' || o.status === 'bill') o.status = 'cooking';
-          o.paidEarly = true; o.earlyPayAt = t;
-          Object.assign(o, core.totals(o, db.settings.vatRate));
+          o.paidEarly = true; o.earlyPayAt = t; o.takenBy = asked.me.name;
+          Object.assign(o, core.totals(o, db.settings));
           o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
           o.change = Math.max(0, o.paidAmt - o.total);
         }
         else if (act === 'pay') {
           o.method = ['Cash', 'bKash', 'Nagad', 'Card'].includes(body.method) ? body.method : 'Cash';
-          o.status = 'paid'; o.paidAt = Date.now(); o.served = true;
+          o.status = 'paid'; o.paidAt = Date.now(); o.served = true; o.takenBy = asked.me.name;
           const pending = o.items.filter(i => !i.sentAt);
           if (pending.length) markSent(o, pending, o.paidAt);
-          Object.assign(o, core.totals(o, db.settings.vatRate));
-          o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || o.total;
-          o.change = Math.max(0, o.paidAmt - o.total);
+          Object.assign(o, core.totals(o, db.settings));
+          const left = o.total - (o.adv || 0); // the advance was already paid; below zero = given back to the guest
+          o.paidAmt = Math.max(0, Math.round(+body.paid || 0)) || Math.max(0, left);
+          o.change = Math.max(0, o.paidAmt - left);
+          if (bk) BK.paid(db, o);
           if (o.takeaway && !o.collectedAt) { o.collectedAt = o.paidAt; o.collectedBy = o.waiter; }
         }
-        Object.assign(o, core.totals(o, db.settings.vatRate));
+        if (!settled) Object.assign(o, core.totals(o, db.settings));
         return { code: 200, body: o };
       });
     }
     return json(res, 404, { error: 'Unknown API' });
-  } catch (e) {
-    console.error('API error', p, e);
-    json(res, 500, { error: String(e.message || e) });
   }
 }
 

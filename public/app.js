@@ -1,6 +1,6 @@
 /* MegaPOS — frontend (vanilla JS, no build step) */
 let ST = null, SUM = null, EXP = null, ST_SYNCED = false, IN_FLIGHT = 0;
-let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', CONFIRM = null, MODAL_OPEN = false, BILLQ = '', EXPQ = '', MQ = '', TQ = '', OQ = '', WADD = false;
+let VIEW = { name: 'tables' }, CAT = 'All', SUB = 'All', FLOOR = '', MODAL_OPEN = false, BILLQ = '', EXPQ = '', MQ = '', TQ = '', OQ = '', WADD = false;
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -14,20 +14,26 @@ const inkOn = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i
 const CAT_COLORS = ['#FF4B24', '#FF9F1C', '#FFC53D', '#7CB342', '#12B76A', '#0E9AA7', '#06AED4', '#2E90FA', '#3538CD', '#744CFF', '#9E77ED', '#EE46BC', '#E31B54', '#B0413E', '#D97706', '#667085'];
 const catsOf = type => type === 'expense' ? ST.expCats : ST.cats;
 const catWord = (type, n) => n + (type === 'expense' ? ' expense' : ' item') + (n === 1 ? '' : 's');
-const UNC = 'Uncategorized'; // permanent fallback category; default move target when deleting a category
+const UNC = 'Uncategorized'; // permanent fallback category, always last; default move target when deleting a category
+/* dishes in the order of their categories; inside a category as they were */
+const byCats = items => { const at = new Map(ST.cats.map((c, i) => [c[0], i])), n = m => at.has(m.cat) ? at.get(m.cat) : 1e9; return [...items].sort((a, b) => n(a) - n(b)); };
 const catCount = (type, name) => type === 'expense' ? (ST.expUse || {})[name] || 0 : ST.menu.filter(m => m.cat === name).length;
 const freeColor = type => { const used = catsOf(type).map(c => c[1].toUpperCase()); return CAT_COLORS.find(c => !used.includes(c)) || CAT_COLORS[0]; };
 /* a new category was typed in the popup but "Create category" wasn't pressed yet */
 const catTyped = () => { const el = $('#cat-name'); return !!el && !!el.value.trim(); };
 const ALL_FLOORS = ' all'; // floor names are stored trimmed, so this can never be a real floor
 
+/* a restaurant can have its own address, /r/<id>; everything it asks the server then goes to that restaurant only */
+const BASE = (location.pathname.match(/^\/r\/[^/]+/) || [''])[0];
+const apiUrl = p => BASE ? '/api' + BASE + p.slice(4) : p;
 async function api(p, opts = {}) {
   const isMut = opts.method && opts.method !== 'GET';
   const headers = { 'Content-Type': 'application/json', ...(isMut ? { 'X-With-State': '1' } : {}), ...(opts.headers || {}) };
-  if (isMut) IN_FLIGHT++;
+  if (isMut) { IN_FLIGHT++; if (ST) delete ST.have; }
   try {
-    const r = await fetch(p, { ...opts, headers });
-    if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw new Error(e.error || ('HTTP ' + r.status)); }
+    const r = await fetch(apiUrl(p), { ...opts, headers });
+    if (r.status === 401 && ST && !p.startsWith('/api/auth')) { location.reload(); await new Promise(() => {}); } // signed out here or by someone else: back to the sign-in screen
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw Object.assign(new Error(e.error || ('HTTP ' + r.status)), { status: r.status, choose: e.choose, busy: e.busy }); }
     const data = await r.json();
     if (data && data._state) {
       const st = data._state;
@@ -39,10 +45,73 @@ async function api(p, opts = {}) {
     if (isMut) IN_FLIGHT = Math.max(0, IN_FLIGHT - 1);
   }
 }
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400); }
-function modal(html, cls) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl${cls ? ' ' + cls : ''}" onclick="if(event.target===this)A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); }
-function closeModalFn() { MODAL_OPEN = false; const r = $('#modal-root'); r.classList.remove('open'); r.innerHTML = ''; }
-function confirmModal(msg, fn, yes = 'Yes, do it') { CONFIRM = fn; modal(`<h3>Are you sure?</h3><p style="font-size:12.5px;color:var(--muted);line-height:18px">${msg}</p><div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.confirmYes()">${yes}</button></div>`); }
+/* undo = what the Undo button in the message does */
+function toast(m, undo) {
+  const t = $('#toast'); t.textContent = m; t.classList.toggle('can', !!undo);
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { t.classList.remove('show'); undo(); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), undo ? 5000 : 2400);
+}
+function modal(html, cls) { MODAL_OPEN = true; const r = $('#modal-root'); r.innerHTML = `<div class="ovl${cls ? ' ' + cls : ''}" onclick="if(twice(event))A.close()"><div class="sheet">${html}</div></div>`; r.classList.add('open'); gate(r); }
+function closeModalFn() { MODAL_OPEN = false; ASK = null; const r = $('#modal-root'); r.classList.remove('open'); r.innerHTML = ''; }
+
+/* The second question. Every delete goes through here: it says what is removed and what that changes,
+   "No" is focused first so Enter by accident deletes nothing, and it opens on top of the current popup
+   so "No" returns to exactly where you were.
+   t title (text) · p details (HTML) · y / n button labels · fn runs after Yes · keep:false = not in Recovery
+   type = text that must be typed first · extra = more HTML · over = leave the popup underneath open · calm = not a delete */
+let ASK = null;
+function ask(o) {
+  const old = $('#ask'); if (old) old.remove();
+  ASK = { ...o, from: document.activeElement };
+  const r = $('#modal-root');
+  r.insertAdjacentHTML('beforeend', `<div class="ovl ask" id="ask" onclick="if(twice(event))A.askNo()"><div class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" aria-describedby="ask-p">
+    <h3 id="ask-t">${esc(o.t)}</h3><div class="ask-p" id="ask-p">${o.p}</div>${o.extra || ''}
+    ${o.keep === false || o.calm ? '' : '<div class="ask-keep">You can restore it from Settings › Recovery for 120 days.</div>'}
+    ${o.type ? `<div class="field ask-type"><label for="ask-in">Type <b>${esc(o.type)}</b> to confirm</label><input id="ask-in" autocomplete="off" oninput="A.askTyped(this.value)"></div>` : ''}
+    <div class="macts"><button type="button" class="btn light" id="ask-no" onclick="A.askNo()">${o.n || 'No, keep it'}</button><button type="button" class="btn ${o.calm ? '' : 'danger'}" id="ask-yes" ${o.type ? 'disabled' : ''} onclick="A.askYes()">${o.y || 'Yes, delete'}</button></div></div></div>`);
+  r.classList.add('open'); MODAL_OPEN = true;
+  $('#ask-no').focus();
+}
+/* a plain "are you sure" for things that are not deletes */
+function confirmModal(msg, fn, yes = 'Yes, do it') { ask({ t: 'Are you sure?', p: msg, y: yes, n: 'Cancel', calm: true, fn }); }
+document.addEventListener('keydown', e => {
+  if (!ASK) return;
+  if (e.key === 'Escape') { e.preventDefault(); A.askNo(); }
+  else if (e.key === 'Tab') { // stay inside the question
+    const f = $$('#ask button, #ask input, #ask select').filter(x => !x.disabled), i = f.indexOf(document.activeElement);
+    e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }
+});
+const CONFIRMED = { 'X-Confirm': '1' }, DEL = { method: 'DELETE', headers: CONFIRMED }; // sent only after Yes; the server refuses a delete without it
+const lineAmt = i => (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty;
+/* where the guests are: "Table T4", "Table T7 + T8", "Sky Lounge", "Whole first floor" */
+const placeName = o => o.place === 'L' || o.place === 'F' ? o.tableName : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?');
+const orderName = o => o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'} ${o.token || '#' + o.no}` : placeName(o).replace(/^Table /, 'table ');
+const noOf = o => o.no == null ? 'B-' + o.bookNo : '#' + o.no; // a booking has no bill number until the guests are here
+/* the same on kitchen tickets and bills */
+const placeLine = o => (o.place === 'L' ? 'LOUNGE : ' + o.tableName : o.place === 'F' ? 'WHOLE FLOOR : ' + o.tableName.replace(/^Whole /, '') : 'TABLE : ' + placeName(o).replace(/^Table /, ''));
+
+/* ---------- what a bill says ----------
+   Lines between the dishes and the total. VAT and service charge at 0% are not on it at all */
+const settled = o => o.status === 'paid' || !!o.paidEarly;
+const fmtS = n => (n < 0 ? '−' : '') + fmt(Math.abs(n));
+function billOf(o) {
+  const t = settled(o) ? o : { ...o, ...RL.totals(o, ST.settings) }, vat = RL.rateOf(t, 'vat', ST.settings), svc = RL.rateOf(t, 'svc', ST.settings), lines = [], add = (k, name, amount) => lines.push({ k, name, amount: amount || 0 });
+  add('sub', o.bookingId ? 'Food' : 'Subtotal', t.sub);
+  if (o.takeaway) add('parcel', 'Parcel packing', t.parcel);
+  if (t.disc) add('disc', 'Discount' + (o.discType === 'pct' ? ` (${o.discVal}%)` : ''), -t.disc);
+  if (svc) add('svc', `Service charge ${svc}%`, t.svc);
+  if (o.rent) add('rent', t.rentDue ? 'Rent' : `Rent, free from ${fmt(o.freeAt)} of food`, t.rentDue);
+  (o.extras || []).forEach(x => add('extra', x.name, x.amount));
+  if (vat) add('vat', `VAT ${vat}%`, t.vat);
+  const adv = (o.advs || []).map(a => ({ k: 'adv', name: `${a.amount < 0 ? 'Given back' : 'Advance'} ${new Date(a.at).toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short' })}, ${a.method}`, amount: -a.amount }));
+  return { lines, adv, total: t.total || 0, left: (t.total || 0) - (o.adv || 0) };
+}
+const sumRow = l => `<div${l.k === 'adv' ? ' class="adv"' : l.k === 'disc' ? ' style="color:var(--red)"' : ''}><span>${esc(l.name)}</span><span>${fmtS(l.amount)}</span></div>`;
+const sumBig = (name, n) => `<div class="g"><span>${name}</span><span><span class="cur">৳</span>${Math.abs(n).toLocaleString('en-IN')}</span></div>`;
+/* swap = own HTML for a line, by its kind */
+const sumHTML = (o, swap = {}, word = 'Total') => { const b = billOf(o); return b.lines.map(l => swap[l.k] || sumRow(l)).join('') + (b.adv.length ? sumRow({ name: 'Total', amount: b.total }) + b.adv.map(sumRow).join('') + sumBig(b.left < 0 ? 'To give back' : 'Left to pay', b.left) : sumBig(word, b.total)); };
+const nItems = n => n + ' item' + (n === 1 ? '' : 's');
 
 /* ---------- shapes ---------- */
 const LOGO = '<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="6" fill="none" stroke="#03060E" stroke-width="3"/><circle cx="15.5" cy="12" r="6" fill="none" stroke="#744CFF" stroke-width="3"/></svg>';
@@ -52,61 +121,64 @@ const CLOCK = '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/
 const chip = (label, color, inv) => `<span class="st" ${inv ? 'style="background:rgba(255,255,255,.18)"' : ''}><b style="background:${inv ? '#fff' : color}"></b>${label}</span>`;
 
 function shell(active, tabs, body, admin) {
-  const gear = admin ? `<button class="circ" title="Settings" onclick="A.go('/admin/settings')"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>` : '';
-  const mode = `<button class="modetoggle ${admin ? 'on' : ''}" onclick="A.go('${admin ? '/tables' : '/admin'}')" title="Toggle POS / Admin"><i></i><span class="mo">POS</span><span class="ma">Admin</span></button>`;
-  return `<div class="frame">
+  const pos = firstPos(), adm = firstAdmin(), set = firstOf(SET_PAGES);
+  const gear = admin && set ? `<button class="circ" title="Settings" onclick="A.go('${pathOf(set)}')"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.24a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.24a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.24a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.24a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>` : '';
+  const mode = pos && adm ? `<button class="modetoggle ${admin ? 'on' : ''}" onclick="A.go('${pathOf(admin ? pos : adm)}')" title="Toggle POS / Admin"><i></i><span class="mo">POS</span><span class="ma">Admin</span></button>` : '';
+  const bell = ST.me.how === 'pin' ? '' : '<span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg><span class="dot"></span></span>';
+  return `<div class="frame">${topBars()}
   <div class="nav">
-    <div class="navl"><button class="logo" title="Home" onclick="A.go('${admin ? '/admin' : '/tables'}')">${ST.settings.logo ? `<img src="${esc(ST.settings.logo)}" alt="logo" style="width:30px;height:30px;object-fit:cover;border-radius:9px;display:block">` : LOGO}</button>${mode}</div>
-    <div class="tabs">${tabs.map(t => `<button class="tab ${t[0] === active ? 'on' : ''}" onclick="A.go('${t[1]}')">${t[0]}</button>`).join('')}</div>
-    <div class="icons">${gear}<span class="circ"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg><span class="dot"></span></span><span class="ava">${admin ? 'AD' : esc((ST.settings.staff[0] || 'S')[0])}</span></div>
+    <div class="navl"><button class="logo" title="Home" onclick="A.go('${pathOf((admin ? adm || pos : pos || adm) || 'tables')}')">${ST.settings.logo ? `<img src="${esc(ST.settings.logo)}" alt="logo" style="width:30px;height:30px;object-fit:cover;border-radius:9px;display:block">` : LOGO}</button>${mode}</div>
+    <div class="tabs">${myTabs(tabs).map(t => `<button class="tab ${t[0] === active ? 'on' : ''}" onclick="A.go('${t[1]}')">${t[0]}</button>`).join('')}</div>
+    <div class="icons">${netPill()}${gear}${bell}${userButtons()}</div>
   </div>${body}</div>`;
 }
 
 /* ---------- views ---------- */
+/* a new restaurant starts without a menu and tables: say where to begin */
+const firstStep = (title, text, need, path, label) => `<div class="card empty" style="padding:28px 18px;margin-top:14px;text-align:center"><h2 style="font-size:16px;font-weight:600;color:var(--ink,#03060E)">${title}</h2><p style="margin:6px 0 ${can(need) ? 14 : 0}px">${can(need) ? text : 'The owner or a manager adds them.'}</p>${can(need) ? `<button class="btn" onclick="A.go('${path}')">${label}</button>` : ''}</div>`;
 function vTables() {
   const floors = [...new Set(ST.tables.map(t => t.floor))];
-  if (FLOOR !== ALL_FLOORS && !floors.includes(FLOOR)) FLOOR = floors[0];
+  const lounges = bkLounges(); // only those booked today
+  if (FLOOR !== ALL_FLOORS && !floors.includes(FLOOR) && !(FLOOR === BK_LOUNGES && lounges)) FLOOR = floors[0];
   const all = FLOOR === ALL_FLOORS;
-  const shown = all ? ST.tables : ST.tables.filter(t => t.floor === FLOOR);
+  const shown = all || FLOOR === BK_LOUNGES ? ST.tables : ST.tables.filter(t => t.floor === FLOOR);
   const cnt = { free: 0, cooking: 0, ready: 0, served: 0, bill: 0 };
   shown.forEach(t => cnt[t.status] = (cnt[t.status] || 0) + 1);
   const legend = [['Free', cnt.free || 0, 'transparent', true], ['Cooking', cnt.cooking || 0, '#744CFF'], ['Ready', cnt.ready || 0, '#E39B00'], ['Served', cnt.served || 0, '#0E9F5D'], ['Bill asked', cnt.bill || 0, '#FF4B24']];
   const card = t => {
-    if (t.status === 'free') return `<button class="tc free" onclick="A.startOrder('${t.id}')">
-      <div class="top"><span class="tname">${esc(t.name)}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>
+    if (t.status === 'free') return bkKept(t) || `<button class="tc free" onclick="${bkTap(t) || `A.startOrder('${t.id}')`}">
+      <div class="top"><span class="tname">${esc(t.name)}</span><span class="st" style="background:#fff">${t.seats} seats</span></div>${bkNote(t)}
       <div class="plus"><i>+</i>Tap to start order</div></button>`;
     const [lb, col] = STC[t.status];
-    return `<button class="tc full" style="background:${col};border-color:${col};--tc:${col}" onclick="A.go('/t/${t.orderId}')">
+    return `<button class="tc full" style="background:${col};border-color:${col};--tc:${col}" onclick="${bkTap(t) || `A.go('/t/${t.orderId}')`}">
       <div class="top"><span class="tname">${esc(t.name)}</span>${chip(lb, col, true)}</div>
       <div class="meta"><span>${USERS}${t.guests} guests</span><span>${CLOCK}${t.mins} min</span></div>
-      <div class="lines">${t.items.map(esc).join('<br>') || '—'}${t.more ? `<br><span class="more">+ ${t.more} more item${t.more > 1 ? 's' : ''}</span>` : ''}</div>
+      <div class="lines">${t.items.map(esc).join('<br>') || '—'}${t.more ? `<br><span class="more">+ ${t.more} more item${t.more > 1 ? 's' : ''}</span>` : ''}</div>${bkNote(t)}
       <div class="tot"><span class="amt"><span class="cur">৳</span>${Math.round(t.total).toLocaleString('en-IN')}</span><span class="mini" style="background:#fff;color:var(--tc)">Open ›</span></div></button>`;
   };
-  const grid = ts => `<div class="tgrid">${ts.map(card).join('')}</div>`;
-  const body = all ? floors.map(f => {
-    const ts = ST.tables.filter(t => t.floor === f), free = ts.filter(t => t.status === 'free').length;
-    return `<section class="floorsec"><div class="floorsec-h"><h2>${esc(f)}</h2><span>${ts.length} table${ts.length === 1 ? '' : 's'} · ${free} free</span></div>${grid(ts)}</section>`;
-  }).join('') : grid(shown);
+  const grid = (ts, f) => `${bkFloor(f)}<div class="tgrid">${ts.map(card).join('')}</div>`;
+  const body = FLOOR === BK_LOUNGES ? lounges : all ? lounges + floors.map(f => {
+    const ts = ST.tables.filter(t => t.floor === f), free = ts.filter(t => t.status === 'free' && !RL.lockedBy(ST, t.id)).length;
+    return `<section class="floorsec"><div class="floorsec-h"><h2>${esc(f)}</h2><span>${ts.length} table${ts.length === 1 ? '' : 's'} · ${free} free</span></div>${grid(ts, f)}</section>`;
+  }).join('') : grid(shown, FLOOR);
   return shell('Tables', POS_TABS, `
-  <div class="head"><h1>Choose a table</h1><button class="btn" onclick="A.takeaway()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Takeaway order</button></div>
+  <div class="head"><h1>Choose a table</h1><span class="headacts">${can('book.edit') && ST.tables.length ? '<button class="btn light" onclick="A.bkAdd(\'T\')">Book a table</button>' : ''}<button class="btn" onclick="A.takeaway()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Takeaway order</button></span></div>
   <div class="floors">
-    <div class="fl">${[ALL_FLOORS, ...floors].map(f => `<button class="pill ${f === FLOOR ? 'on' : ''}" data-floor="${esc(f)}" onclick="A.floor(this.dataset.floor)">${f === ALL_FLOORS ? 'All' : esc(f)}</button>`).join('')}</div>
+    <div class="fl">${[ALL_FLOORS, ...floors, ...(lounges ? [BK_LOUNGES] : [])].map(f => `<button class="pill ${f === FLOOR ? 'on' : ''}" data-floor="${esc(f)}" onclick="A.floor(this.dataset.floor)">${f === ALL_FLOORS ? 'All' : f === BK_LOUNGES ? 'Lounges' : esc(f)}</button>`).join('')}</div>
     <div class="legend">${legend.map(([n, v, c, dash]) => `<span style="display:inline-flex;gap:5px;align-items:center"><b style="background:${c};${dash ? 'border:1.5px dashed #a3a3ab;width:8px;height:8px' : ''}"></b>${n} ${v}</span>`).join('')}</div>
   </div>
-  ${body}`);
+  ${ST.tables.length ? body : lounges + firstStep('No tables yet', 'Add a floor with tables first. Takeaway orders already work without them.', 'settings.edit', '/admin/settings', 'Add tables')}`);
 }
 
 function vOrder() {
-  const o = ST.orders.find(x => x.id === VIEW.id);
+  const o = ST.orders.find(x => VIEW.name === 'booking' ? x.bookingId === VIEW.id : x.id === VIEW.id);
+  if (!o && VIEW.name === 'booking') return bkClosed();
   if (!o) return shell('Tables', POS_TABS, `<div class="head"><h1>Order closed</h1></div><p class="muted" style="margin-top:16px;font-size:13px">This order was paid or removed.</p><div style="margin-top:14px"><button class="btn" onclick="A.go('/tables')">← All tables</button></div>`);
   const tkLbl = ST.settings.tkLabel || 'Takeaway';
-  const tname = o.takeaway ? `${tkLbl}${o.token ? ' · ' + o.token + ' #' + o.no : ''}` : ('Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?'));
+  const tname = o.takeaway ? `${tkLbl}${o.token ? ' · ' + o.token + ' #' + o.no : ''}` : placeName(o), bk = !!o.bookingId;
   const title = tname + ' <span class="st" style="vertical-align:3px">' + (o.status === 'open' ? 'New order' : chip('', '').replace('', '')) + '</span>';
   const [lb, col] = o.status === 'open' ? ['New', '#8A8D96'] : STC[o.status];
   const sent = o.items.filter(i => i.sentAt), pend = o.items.filter(i => !i.sentAt);
-  const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty, 0);
-  const parcel = o.parcel || 0, disc0 = o.disc || 0;
-  const vat = Math.round((sub + parcel - disc0) * ST.settings.vatRate / 100);
   if (CAT !== 'All' && !ST.cats.some(c => c[0] === CAT)) { CAT = 'All'; SUB = 'All'; } // its category was deleted
   const catPill = c => {
     const on = c === CAT ? 'on' : '', col = c === 'All' ? null : catColor(c);
@@ -116,55 +188,52 @@ function vOrder() {
   const q = (MQ || '').trim().toLowerCase();
   const catItems = ST.menu.filter(m => m.available !== false && (CAT === 'All' || m.cat === CAT));
   const subs = q ? [] : (CAT === 'All' ? [] : [...new Set(catItems.map(m => m.sub || 'Other'))]);
-  const items = q
+  const items = byCats(q
     ? ST.menu.filter(m => m.available !== false && (m.name.toLowerCase().includes(q) || (m.bn || '').includes(q) || (m.sub || '').toLowerCase().includes(q)))
-    : catItems.filter(m => SUB === 'All' || (SUB === 'Other' ? !m.sub : m.sub === SUB));
+    : catItems.filter(m => SUB === 'All' || (SUB === 'Other' ? !m.sub : m.sub === SUB)));
   const inOrder = {}; o.items.forEach(i => inOrder[i.menuId] = (inOrder[i.menuId] || 0) + i.qty);
-  const wAll = [o.waiter, ...(o.waiters || [])].filter(Boolean);
-  return shell('Tables', POS_TABS, `
-  <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">${o.takeaway ? `Order #${o.no} · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · placed ' : 'placed '}${minsAgo(o.createdAt)} min` : `Order #${o.no} · ${o.guests} guests · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · seated ' : 'seated '}${minsAgo(o.createdAt)} min`}${o.paidEarly ? ' · <b style="color:var(--green)">Paid early ✓</b>' : ''}</span>
-    ${!o.takeaway ? `<span class="stepper" style="margin-left:14px">${USERS}<button onclick="A.guests('${o.id}',-1)">−</button><b>${o.guests}</b><button onclick="A.guests('${o.id}',1)">+</button></span>` : ''}</div>
-    <div class="fl">${chip(lb, col)}${pickChip(o)}<button class="btn light" onclick="A.go('${o.takeaway ? '/takeaway' : '/tables'}')">← ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') : 'All tables'}</button></div></div>
-  ${o.takeaway ? `<div class="tkbar"><input id="tk-name" placeholder="Customer name (optional)" value="${esc(o.customerName || '')}">
+  const wAll = [o.waiter, ...(o.waiters || [])].filter(Boolean), takes = mayTake(o);
+  return shell(bk ? 'Bookings' : 'Tables', POS_TABS, `
+  <div class="head"><div style="display:flex;align-items:baseline;flex-wrap:wrap"><h1>${esc(tname)}</h1><span class="sub">${bk ? bkSub(o) + (wAll.length ? ' · Waiters: ' + esc(wAll.join(', ')) : '') : o.takeaway ? `Order #${o.no} · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · placed ' : 'placed '}${minsAgo(o.createdAt)} min` : `Order #${o.no} · ${o.guests} guests · ${wAll.length ? 'Waiters: ' + esc(wAll.join(', ')) + ' · seated ' : 'seated '}${minsAgo(o.createdAt)} min`}${o.paidEarly ? ' · <b style="color:var(--green)">Paid early ✓</b>' : ''}</span>
+    ${!o.takeaway && !bk ? `<span class="stepper" style="margin-left:14px">${USERS}<button onclick="A.guests('${o.id}',-1)">−</button><b>${o.guests}</b><button onclick="A.guests('${o.id}',1)">+</button></span>` : ''}</div>
+    <div class="fl">${bk && o.waiting ? bkChip(o) : chip(lb, col)}${pickChip(o)}${bk && mayOpen('bookings') ? `<button class="btn light" onclick="A.go('/bookings')">← All bookings</button>` : `<button class="btn light" onclick="A.go('${o.takeaway ? '/takeaway' : '/tables'}')">← ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') : 'All tables'}</button>`}</div></div>
+  ${bk ? bkInfo(o) : ''}
+  ${o.takeaway && mayAct(o) ? `<div class="tkbar"><input id="tk-name" placeholder="Customer name (optional)" value="${esc(o.customerName || '')}">
     <input id="tk-phone" placeholder="Phone (optional)" value="${esc(o.customerPhone || '')}">
     <input id="tk-time" type="time" title="Pickup time" value="${o.pickupAt ? new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) : ''}">
     <button class="btn light" onclick="A.tkSave('${o.id}')">Save</button></div>` : ''}
-  <div class="ogrid">
-    <div data-sc>
+  <div class="ogrid ${takes ? '' : 'solo'}">
+    ${takes ? `<div data-sc>
       <div class="cats">${['All', ...ST.cats.map(c => c[0])].map(catPill).join('')}</div>
       <div class="msearch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="m-q" placeholder="Search the menu — name, Bangla name or subcategory" value="${esc(MQ)}" oninput="A.mSearch(this.value)">${MQ ? `<button class="clear" onclick="A.mSearch('')">✕</button>` : ''}</div>
       ${subs.length ? `<div class="subcats"><button class="pill ${SUB === 'All' ? 'on' : ''}" onclick="A.sub('All')">All ${esc(CAT)}</button>
       ${subs.map(sc => `<button class="pill ${SUB === sc ? 'on' : ''}" onclick="A.sub('${esc(sc)}')">${esc(sc)}</button>`).join('')}</div>` : ''}
+      ${ST.menu.length ? '' : firstStep('The menu is empty', 'Add your dishes and prices first.', 'menu.edit', '/admin/menu', 'Go to Menu')}
       <div class="menu">${items.map(m => `<button class="mi ${inOrder[m.id] ? 'in' : ''}" style="--cc:${catColor(m.cat)}" onclick="A.addItem('${o.id}','${m.id}')">
         <div class="tag"><b style="background:${catColor(m.cat)}"></b>${esc(m.cat)}${m.sub ? ' › ' + esc(m.sub) : ''}${m.station === 'barista' ? '<span class="optsig">☕ Cafe</span>' : ''}${(m.opts || []).length ? `<span class="optsig">◦ ${m.opts.reduce((t, g) => t + g.c.length, 0)} options</span>` : ''}</div>
         <div class="n">${esc(m.name)}</div>${m.bn ? `<div class="bn">${esc(m.bn)}</div>` : ''}${m.desc ? `<div class="d">${esc(m.desc)}</div>` : ''}
         <div class="pr"><span><span class="cur">৳</span>${m.price}</span><span class="add">${inOrder[m.id] ? inOrder[m.id] + '×' : '+'}</span></div></button>`).join('')}</div>
-    </div>
+    </div>` : ''}
     <div class="rcol">
     <div class="card ticket" data-sc>
-      <div class="ch"><span>${o.takeaway ? esc(o.token ? o.token + ' #' + o.no : '#' + o.no) + ' · parcel' : 'Order #' + o.no}</span>${chip(lb, col)}</div>
+      <div class="ch"><span>${o.takeaway ? esc(o.token ? o.token + ' #' + o.no : '#' + o.no) + ' · parcel' : o.waiting ? 'Food for this booking' : 'Order #' + o.no}</span>${o.waiting ? '' : chip(lb, col)}</div>${bk ? bkPlace(o) : ''}
       ${sent.length ? `<div class="sec"><span>Sent to kitchen${o.sentAt ? ' · ' + new Date(o.sentAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''}</span><span>🔒</span></div>
       ${sent.map(i => `<div class="row"><span class="q">${i.qty}×</span><span>${esc(i.name)}${barTag(i)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty}</span></div>`).join('')}` : ''}
-      <div class="sec" style="color:var(--purple)"><span>${sent.length ? 'Add-on · not sent yet' : 'New items'}</span><span>${pend.length} item${pend.length !== 1 ? 's' : ''}</span></div>
-      ${pend.length ? `<div class="new">${pend.map(i => `<div class="row">
+      ${pend.length || takes ? `<div class="sec" style="color:var(--purple)"><span>${sent.length ? 'Add-on · not sent yet' : 'New items'}</span><span>${pend.length} item${pend.length !== 1 ? 's' : ''}</span></div>` : ''}
+      ${!pend.length && !takes ? '' : pend.length ? `<div class="new">${pend.map(i => `<div class="row">
         <span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : `<button class="nchip" onclick="A.noteModal('${o.id}','${i.id}')">＋ note</button>`}</span>
-        <span class="stepper"><button onclick="A.qty('${o.id}','${i.id}',${i.qty - 1})">−</button><b>${i.qty}</b><button onclick="A.qty('${o.id}','${i.id}',${i.qty + 1})">+</button></span>
-        <span style="text-align:right"><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty} <button class="del" title="Remove" onclick="A.rmItem('${o.id}','${i.id}')">✕</button></span></div>`).join('')}</div>`
-      : `<div class="empty">Tap menu items on the left to add them. Sent items are locked — add-ons go in this section.</div>`}
-      <div class="sum">
-        <div><span>Subtotal</span><span>${fmt(sub)}</span></div>
-        ${o.takeaway ? `<div><span>Parcel packing</span><span>${fmt(parcel)} <button class="mini" title="Edit flat packing charge" onclick="A.parcelModal('${o.id}')">✎</button></span></div>` : ''}
-        <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(vat)}</span></div>
-        <div class="g"><span>Total</span><span><span class="cur">৳</span>${(sub + parcel - disc0 + vat).toLocaleString('en-IN')}</span></div>
-      </div>
+        <span class="stepper"><button onclick="A.qty('${o.id}','${i.id}',${i.qty - 1})">−</button>${bk ? `<button class="many" title="Type a number" onclick="A.bkMany('${o.id}','${i.id}')">${i.qty}</button>` : `<b>${i.qty}</b>`}<button onclick="A.qty('${o.id}','${i.id}',${i.qty + 1})">+</button></span>
+        <span style="text-align:right"><span class="cur">৳</span>${(i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty} <button class="del" title="Remove" aria-label="Remove ${esc(i.name)}" onclick="A.rmItem('${o.id}','${i.id}')">✕</button></span></div>`).join('')}</div>`
+      : `<div class="empty">${o.waiting ? 'Tap dishes to choose the food now. It waits here until the day.' : 'Tap menu items on the left to add them. Sent items are locked — add-ons go in this section.'}</div>`}${bk && pend.length ? bkAuto(o) : ''}
+      <div class="sum">${sumHTML(o, { parcel: `<div><span>Parcel packing</span><span>${fmt(o.parcel || 0)} <button class="mini" title="Edit flat packing charge" onclick="A.parcelModal('${o.id}')">✎</button></span></div>` })}</div>
       ${o.paidEarly ? `<div class="tkpaid">Paid early ✓ ${fmt(o.paidAmt)} (${esc(o.method)})${o.change ? ' · return ' + fmt(o.change) : ''}</div>` : ''}
       <div class="acts">
         ${o.takeaway && ST.settings.tkPayFirst && o.status === 'open' && !o.paidEarly
           ? `<button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.payFirst('${o.id}')">Pay &amp; print token</button>`
           : `<button class="btn" ${pend.length && !o.paidEarly ? '' : 'disabled'} onclick="A.send('${o.id}')">${o.paidEarly ? 'Sent to kitchen ✓' : 'Send to kitchen'}</button>`}
         ${o.paidEarly && o.status === 'ready' ? `<button class="btn purple" onclick="A.collect('${o.id}')">Collect &amp; close</button>` : ''}
-        <button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>
-        <button class="btn light print" ${o.items.length ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
+        ${o.waiting ? `<button class="btn light" onclick="A.bkAdv('${o.bookingId}')">Advance</button>` : `<button class="btn light" ${o.items.length || (bk && (o.total || o.adv)) ? '' : 'disabled'} onclick="A.billModal('${o.id}')">Bill</button>`}
+        <button class="btn light print" ${o.items.length || (bk && o.total) ? '' : 'disabled'} title="Print bill (58 mm receipt)" onclick="A.printBill('${o.id}')"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>
       ${o.items.some(i => i.sentAt) && o.status !== 'paid' ? `<div class="acts kotrow">
         <button class="btn light print aa" title="Reprint KOT - ALL — food + drinks on one ticket" onclick="A.reprintAll('${o.id}')">ALL</button>
         ${kotLines(o, 'kitchen').length ? `<button class="btn light print kk" title="Reprint kitchen KOT — food only" onclick="A.reprintKOT('${o.id}')"><svg viewBox="0 0 640 640" fill="#000"><path d="M129.1 64C138 64.7 144.6 72.3 144 81.1L132.9 236.6C130.9 264.4 152.9 288 180.8 288L235.3 288C263.2 288 285.2 264.4 283.2 236.6L272 81.1C271.4 72.3 278 64.7 286.9 64C295.8 63.3 303.3 70 304 78.9L315.1 234.3C318.4 280.6 281.7 320 235.3 320L224 320L224 560C224 568.8 216.8 576 208 576C199.2 576 192 568.8 192 560L192 320L180.7 320C134.3 320 97.6 280.6 100.9 234.3L112 78.9C112.7 70 120.3 63.4 129.1 64zM184.8 64C193.6 64.4 200.4 72 200 80.8L192 240.8C191.6 249.6 184 256.4 175.2 256C166.4 255.6 159.6 248 160 239.2L168 79.2C168.5 70.4 176 63.6 184.8 64zM231.2 64C240 63.6 247.5 70.4 248 79.2L256 239.2C256.4 248 249.6 255.5 240.8 256C232 256.5 224.5 249.6 224 240.8L216 80.8C215.6 72 222.4 64.5 231.2 64zM384 200C384 124.9 444.9 64 520 64L528 64C536.8 64 544 71.2 544 80L544 560C544 568.8 536.8 576 528 576C519.2 576 512 568.8 512 560L512 416L448 416C412.7 416 384 387.3 384 352L384 200zM512 384L512 96.3C458.3 100.4 416 145.3 416 200L416 352C416 369.7 430.3 384 448 384L512 384z"/></svg></button>` : ''}
@@ -172,7 +241,7 @@ function vOrder() {
       </div>` : ''}
     </div>
     ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
-      <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : (WADD ? '' : `<span class="wb-none">No waiter yet</span>`)}
+      <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" aria-label="Remove ${esc(w)}" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : (WADD ? '' : `<span class="wb-none">No waiter yet</span>`)}
         ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name — suggestions from Staff call names" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button><button class="wb-x" title="Cancel" onclick="A.waiterAddClose()">✕</button></span>`
           : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
       </div></div>` : ''}
@@ -195,7 +264,7 @@ function kbatchHTML(o, station, keep) {
   const tag = g => g.st === 'cooked' ? ' <span class="ktag kc">cooked</span>' : g.st === 'served' ? ' <span class="ktag ks">served</span>' : '';
   /* cafe cards show the drink lines flat — a combo's food parent name never appears on the cafe board */
   const line = g => (station === 'barista' && (g.children || []).length)
-    ? g.children.map(c => `${g.st === 'served' ? `<span class="kstrike">${c.qty || 1}× ${esc(c.name)}</span>` : `${c.qty || 1}× ${esc(c.name)}`}${tag(g)}`).join('<br>')
+    ? g.children.map(c => `${g.st === 'served' ? `<span class="kstrike">${(c.qty || 1) * g.qty}× ${esc(c.name)}</span>` : `${(c.qty || 1) * g.qty}× ${esc(c.name)}`}${tag(g)}`).join('<br>')
     : kline(g) + (g.children || []).map(c => `<div class="kid${g.st === 'served' ? ' kstrike' : ''}">${c.qty || 1}× ${esc(c.name)}</div>`).join('');
   const bts = [...new Set(gs.map(g => g.bt))].sort((a, b) => { const ta = ktier(kbatchSt(gs, a)), tb = ktier(kbatchSt(gs, b)); return ta !== tb ? ta - tb : (ta === 0 ? a - b : b - a); });
   return bts.map((bt, bi) => {
@@ -210,19 +279,19 @@ function vKitchen() {
   const kg = o => kotGroups(o, 'kitchen');
   const act = ST.orders.filter(o => o.status !== 'paid' && kotLines(o, 'kitchen').length);
   const cooking = act.filter(o => kg(o).some(g => g.st === 'cooking')), ready = act.filter(o => kg(o).some(g => g.st === 'cooked'));
-  const unsent = ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => !i.sentAt));
+  const unsent = ST.orders.filter(o => o.status !== 'paid' && !o.waiting && o.items.some(i => !i.sentAt)); // food of a booking waits for its day, see bkComing
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
   const card = (o, mode) => `<div class="kcard ${mode === 'ready' ? 'ready' : ''} ${mode === 'cooking' && isNew(o.id) ? 'pop' : ''}"><span class="bar"></span>
-    <div class="kh"><span>${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
+    <div class="kh"><span>${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : esc(placeName(o)) + ' · ' + noOf(o) + bkWho(o)}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     ${o.takeaway && o.pickupAt ? `<div style="margin:-4px 0 6px">${pickChip(o)}</div>` : ''}
     ${kbatchHTML(o, 'kitchen', mode === 'cooking' ? (st => true) : (st => st !== 'cooking'))}
     ${o.baristaDoneAt ? '' : kotLines(o, 'barista').length ? `<div class="kibar">☕ Cafe: ${kotLines(o, 'barista').map(i => i.qty + '× ' + esc(i.name)).join(', ')}${o.baristaDoneAt ? ' ✓' : ' · pending'}</div>` : ''}
     ${mode === 'cooking' ? `<button class="btn kbtn" onclick="A.ready('${o.id}')">Mark ready</button>` : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>` : `<button class="btn purple kbtn" onclick="A.served('${o.id}')">✓ ${o.takeaway ? 'Collected' : 'Served'}</button>`}</div>`;
   return shell('Kitchen', POS_TABS, `
   <div class="head"><h1>Kitchen board</h1><span class="sub">Food only — drinks live on the Cafe board (separate)</span></div>
-  ${unsent.length ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?')} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
+  ${unsent.length && mayOpen('order') ? `<div class="waitbar">⏳ ${unsent.map(o => `<button class="pill" onclick="A.go('/t/${o.id}')">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}` : esc(placeName(o))} · ${o.items.filter(i => !i.sentAt).length} item${o.items.filter(i => !i.sentAt).length > 1 ? 's' : ''} not sent</button>`).join('')}</div>` : ''}
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Cooking · ${cooking.length}</h2>${cooking.map(o => card(o, 'cooking')).join('') || '<div class="empty">Nothing cooking right now.</div>'}</div>
-  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No food waiting.</div>'}</div></div>`);
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No food waiting.</div>'}</div></div>${bkComing('kitchen')}`);
   KT_SEEN = act.map(o => o.id);
 }
 
@@ -233,7 +302,7 @@ function vBarista() {
   const cooking = act.filter(o => cg(o).some(g => g.st === 'cooking')), ready = act.filter(o => cg(o).some(g => g.st === 'cooked'));
   const isNew = id => KT_SEEN && !KT_SEEN.includes(id);
   const card = (o, mode) => `<div class="kcard ${mode === 'ready' ? 'ready' : ''} ${mode === 'cooking' && isNew(o.id) ? 'pop' : ''}"><span class="bar" style="background:#0E9F5D"></span>
-    <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
+    <div class="kh"><span>☕ ${o.takeaway ? `${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : esc(placeName(o)) + ' · ' + noOf(o) + bkWho(o)}</span><span class="muted" style="font-size:10.5px;font-weight:400">${minsAgo(o.sentAt || o.createdAt)} min</span></div>
     ${kbatchHTML(o, 'barista', mode === 'cooking' ? (st => true) : (st => st !== 'cooking'))}
     ${mode === 'cooking' ? `<button class="btn kbtn" onclick="A.baristaReady('${o.id}')">Mark ready</button>`
       : o.takeaway && o.paidEarly ? `<button class="btn purple kbtn" onclick="A.collect('${o.id}')">✓ Collected · close</button>`
@@ -241,19 +310,19 @@ function vBarista() {
   return shell('Cafe', POS_TABS, `
   <div class="head"><h1>☕ Cafe board</h1><span class="sub">Drinks &amp; juices route here — kitchen gets only food</span></div>
   <div class="kgrid"><div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:var(--purple);display:inline-block"></b>Preparing · ${cooking.length}</h2>${cooking.map(o => card(o, 'cooking')).join('') || '<div class="empty">No drinks waiting.</div>'}</div>
-  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>`);
+  <div class="kcol"><h2><b style="width:8px;height:8px;border-radius:50%;background:#E39B00;display:inline-block"></b>Ready to serve · ${ready.length}</h2>${ready.map(o => card(o, 'ready')).join('') || '<div class="empty">No drinks waiting.</div>'}</div></div>${bkComing('barista')}`);
 }
 
 function vOrders() {
-  const act = ST.orders.filter(o => o.status !== 'paid').sort((a, b) => b.createdAt - a.createdAt);
+  const act = ST.orders.filter(o => o.status !== 'paid' && !(o.waiting && !o.items.some(i => i.sentAt))).sort((a, b) => b.createdAt - a.createdAt);
   const f = (OQ || '').trim().toLowerCase();
-  const actF = f ? act.filter(o => [o.token, '#' + o.no, o.token && o.token + ' #' + o.no, o.customerName, o.customerPhone, o.waiter, ...(o.waiters || []), o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name, o.status].filter(Boolean).some(s => String(s).toLowerCase().includes(f))) : act;
+  const actF = f ? act.filter(o => [o.token, '#' + o.no, o.token && o.token + ' #' + o.no, o.customerName, o.customerPhone, o.bookNo && 'B-' + o.bookNo, o.waiter, ...(o.waiters || []), o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name, o.status].filter(Boolean).some(s => String(s).toLowerCase().includes(f))) : act;
   return shell('Orders', POS_TABS, `
   <div class="head"><h1>Open orders</h1><span class="sub">${actF.length} of ${act.length} active</span></div>
   <div class="searchrow"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="ord-q" placeholder="Search orders — table, token, order no, waiter, customer or status" value="${esc(OQ)}" oninput="A.oSearch(this.value)">${OQ ? `<button class="clear" onclick="A.oSearch('')">✕</button>` : ''}</div>
   <div class="list">${actF.map(o => {
     const [lb, col] = o.status === 'open' ? ['New', '#8A8D96'] : STC[o.status];
-    return `<button class="lrow" onclick="A.go('/t/${o.id}')"><div><div class="t1">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?') + ' · #' + o.no}</div>
+    return `<button class="lrow" onclick="A.go('/t/${o.id}')"><div><div class="t1">${o.takeaway ? `🥡 ${esc(ST.settings.tkLabel || 'Takeaway')}${o.token ? ' ' + o.token + ' #' + o.no : ''}${o.customerName ? ' · ' + esc(o.customerName) : ''}` : esc(placeName(o)) + ' · ' + noOf(o) + bkWho(o)}</div>
     <div class="t2">${o.items.length} items · ${fmt(o.total)} · ${minsAgo(o.createdAt)} min</div></div>${chip(lb, col)}</button>`;
   }).join('') || '<div class="empty">No open orders.</div>'}</div>`);
 }
@@ -271,11 +340,11 @@ function vBills() {
       <div class="bill-identity"><div class="t1" title="${esc(name)}">${esc(name)}</div></div>
       <time class="bill-time" datetime="${esc(paidAt.toISOString())}" title="${esc(paidLabel)}">${esc(paidLabel)}</time>
       <span class="cp bill-method" title="${esc(method)}"><b style="background:${methodColor}"></b>${esc(method)}</span>
-      <div class="bill-total">${fmt(b.total)}</div>
+      <div class="bill-total">${fmt(b.total)}${b.adv > 0 ? `<small>${fmt(b.adv)} in advance</small>` : ''}</div>
       <button type="button" class="pmini bill-print" title="Print receipt" aria-label="Print receipt for bill #${esc(b.no)}" onclick="A.printBill('${b.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></button></div>`;
   }).join('');
   return shell('Bills', POS_TABS, `
-  <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}</span></div>
+  <div class="head"><h1>Today's bills</h1><span class="sub">${ST.todayPaid.length} bills · collected ${fmt(ST.todayTotal)}${ST.todayAdv ? `, of which ${fmtS(ST.todayAdv)} advances` : ''}</span></div>
   <div class="searchrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="bill-q" placeholder="Search bill no, table, method, amount…" oninput="A.billSearch(this.value)" value="${esc(BILLQ)}">${BILLQ ? '<button onclick="A.billSearch(&quot;&quot;)">✕</button>' : ''}</div>
   <div class="list">${rows || `<div class="empty">${q ? 'No bills match your search.' : 'No bills yet today.'}</div>`}</div>`);
 }
@@ -304,7 +373,7 @@ function vTakeaway() {
   const paidTab = b => `<button class="tk-tab s-done" onclick="A.tabPaid(${b.no})">
       <span class="tt-tok">${b.token ? b.token + ' <span style="color:var(--muted);font-weight:500;font-size:11px">#' + b.no + '</span>' : 'Bill #' + b.no}</span><span class="tt-st">Collected</span>
       <span class="tt-name">${b.customerName ? esc(b.customerName) : 'Walk-in'}</span>
-      <span class="tt-meta">${fmt(b.total)} · ${b.method || 'paid'}</span></button>`;
+      <span class="tt-meta">${b.total == null ? 'Paid' : fmt(b.total) + ' · ' + (b.method || 'paid')}</span></button>`;
   const f = (TQ || '').trim().toLowerCase();
   const has = (o, extra) => !f || [o.token, '#' + o.no, o.token && o.token + ' #' + o.no, o.customerName, o.customerPhone, extra].filter(Boolean).some(s => String(s).toLowerCase().includes(f));
   const actF = act.filter(o => has(o)), doneUnpaidF = doneUnpaid.filter(o => has(o)), donePaidF = donePaid.filter(b => !f || [b.token, '#' + b.no, b.token && b.token + ' #' + b.no, b.customerName, b.customerPhone].filter(Boolean).some(s => String(s).toLowerCase().includes(f)));
@@ -319,7 +388,7 @@ function vTakeaway() {
 }
 
 function vDash() {
-  if (!SUM) return shell('Dashboard', ADMIN_TABS, `<div class="head"><h1>Good day, Admin!</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  if (!SUM) return shell('Dashboard', ADMIN_TABS, `<div class="head"><h1>Good day, ${esc(ST.me.name.split(' ')[0])}!</h1></div><div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
   const s = SUM;
   const drawer = (s.byMethod.Cash || 0) - s.cashExpToday;
   const dayLbl = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
@@ -348,7 +417,7 @@ function vDash() {
     <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="${col}" stroke="#fff" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>
     <span class="tip" style="right:6px;bottom:118px">${fmtD(s.day)}</span>`;
   return shell('Dashboard', ADMIN_TABS, `
-  <div class="head"><h1>Good ${greet}, Admin!</h1><button class="btn" onclick="A.expModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add expense</button></div>
+  <div class="head"><h1>Good ${greet}, ${esc(ST.me.name.split(' ')[0])}!</h1><button class="btn" onclick="A.expModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add expense</button></div>
   <div class="floors"><div class="fl"><span class="pill">${dayLbl} · today</span></div><div class="legend" style="color:var(--muted)">${esc(ST.settings.name)}</div></div>
   <div class="dgrid">
     <div class="card" style="grid-row:span 2">
@@ -369,6 +438,8 @@ function vDash() {
       <div class="kv s"><span>bKash</span><span>${fmt(s.byMethod.bKash || 0)}</span></div>
       <div class="kv s"><span>Nagad</span><span>${fmt(s.byMethod.Nagad || 0)}</span></div>
       <div class="kv"><span>▾ Card</span><span>${fmt(s.byMethod.Card || 0)}</span></div>
+      ${s.byMethod.Bank ? `<div class="kv"><span>▾ Bank</span><span>${fmtS(s.byMethod.Bank)}</span></div>` : ''}
+      ${s.advances ? `<div class="kv s"><span>Of this, advances for bookings</span><span>${fmtS(s.advances)}</span></div>` : ''}
       <div class="kv b"><span class="muted">Top sellers today</span><span class="muted">Sold</span></div>
       ${s.top.map((t, i) => `<div class="kv"><span>${i + 1}. ${esc(t.name)}</span><span>${t.qty}</span></div>`).join('') || '<div class="kv s"><span>No sales yet today</span></div>'}
     </div>
@@ -497,6 +568,7 @@ function vSales() {
       const cuisine = level === 'cuisine';
       const name = cuisine ? r.cat : r.name;
       const share = Math.max(0, Math.min(100, (r.amt || 0) / rowTotal * 100));
+      if (r.other) return `<div class="fin-sales-row"><span class="fin-rank">${String(idx + 1).padStart(2, '0')}</span><span><span class="fin-sales-name">${esc(name)}</span><span class="fin-sales-meta">From bookings</span></span><span class="fin-share-cell"><span class="fin-share"><span style="width:${share}%"></span></span><span class="fin-share-label">${Math.round(share)}% of listed value</span></span><span class="fin-sales-number fin-sales-qty">${r.qty}<small>bill${r.qty === 1 ? '' : 's'}</small></span><span class="fin-sales-number">${fmtMoney(r.amt)}<small>charged</small></span><span></span></div>`;
       const attrs = cuisine
         ? `data-cat="${esc(r.cat)}" onclick="A.salesItem(this.dataset.cat)"`
         : `data-id="${esc(r.menuId || '')}" data-name="${esc(r.name)}" onclick="A.salesBills(this.dataset.id,this.dataset.name)"`;
@@ -548,7 +620,7 @@ function vExpenses() {
     <div class="fin-grid equal"><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Spending by category</div><div class="fin-card-subtitle">${esc(rangeLabel)}</div></div><span class="fin-badge">${bars.length} categories</span></div>${categories}</section><section class="fin-card"><div class="fin-card-head"><div><div class="fin-card-title">Coming up</div><div class="fin-card-subtitle">Recurring costs to plan for</div></div><span class="fin-badge purple">${(EXP.comingUp || []).length}</span></div>${upcoming}</section></div>
     <div class="fin-search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="exp-q" placeholder="Search date, category, details, payment method or amount…" oninput="A.expSearch(this.value)" value="${esc(EXPQ)}">${EXPQ ? '<button type="button" onclick="A.expSearch(\'\')" aria-label="Clear expense search">✕</button>' : ''}</div>
     <section class="fin-card fin-table-card"><div class="fin-table-head"><div><div class="fin-card-title">Expense register</div><div class="fin-card-subtitle">${esc(rangeLabel)} · ${elist.length} of ${EXP.rows.length} entries</div></div><button type="button" class="fin-card-action" onclick="A.expModal()">＋ Add expense</button></div><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Date</th><th>Category</th><th>Details</th><th>Paid by</th><th class="num">Amount</th><th class="num">Action</th></tr></thead><tbody>${rows || `<tr><td colspan="6"><div class="fin-empty">${q ? 'No expenses match your search.' : 'No expenses in this period.'}</div></td></tr>`}</tbody><tfoot><tr><td colspan="4">Total · ${elist.length} shown</td><td class="num">${fmtMoney(elist.reduce((s, e) => s + e.amount, 0))}</td><td></td></tr></tfoot></table></div></section>
-    ${EXPR.range === 'month' ? `<div class="fin-profit"><div><div class="fin-profit-label">Sales without VAT</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet)}</div></div><span class="fin-profit-operator">−</span><div><div class="fin-profit-label">Expenses</div><div class="fin-profit-value">${fmtMoney(EXP.total)}</div></div><span class="fin-profit-operator">=</span><div class="fin-profit-result"><div class="fin-profit-label">Net position</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet - EXP.total)}</div></div></div>` : '<div class="fin-note">The sales-minus-expenses comparison is shown in Month view, where the API calculates matching sales totals.</div>'}
+    ${EXP.salesNet == null ? '' : EXPR.range === 'month' ? `<div class="fin-profit"><div><div class="fin-profit-label">Sales without VAT</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet)}</div></div><span class="fin-profit-operator">−</span><div><div class="fin-profit-label">Expenses</div><div class="fin-profit-value">${fmtMoney(EXP.total)}</div></div><span class="fin-profit-operator">=</span><div class="fin-profit-result"><div class="fin-profit-label">Net position</div><div class="fin-profit-value">${fmtMoney(EXP.salesNet - EXP.total)}</div></div></div>` : '<div class="fin-note">The sales-minus-expenses comparison is shown in Month view, where the API calculates matching sales totals.</div>'}
   </div>`, true);
 }
 
@@ -556,7 +628,7 @@ let ADMQ = '';
 function vMenuAdmin() {
   const q = (ADMQ || '').trim().toLowerCase();
   const list = q ? ST.menu.filter(m => (m.name + ' ' + (m.bn || '') + ' ' + m.cat + ' ' + (m.sub || '')).toLowerCase().includes(q)) : ST.menu;
-  const rows = list.map(m => `<div class="mrow">
+  const rows = byCats(list).map(m => `<div class="mrow">
     <span class="cp" style="min-width:104px;background:${catColor(m.cat)}1F"><b style="background:${catColor(m.cat)}"></b>${esc(m.cat)}${m.sub ? ' › ' + esc(m.sub) : ''}</span>
     <span class="mn">${esc(m.name)}</span><span class="mb">${esc(m.bn)}</span>
     <span style="min-width:70px;text-align:right"><span class="cur">৳</span>${m.price}</span>
@@ -565,21 +637,22 @@ function vMenuAdmin() {
   return shell('Menu', ADMIN_TABS, `
   <div class="head"><h1>Menu</h1><span class="headacts"><button class="btn light" onclick="A.catSettings('menu')">Categories</button><button class="btn" onclick="A.itemModal()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add item</button></span></div>
   <div class="msearch" style="margin-top:12px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8A8D96" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="adm-q" placeholder="Search the menu — name, Bangla name, category or subcategory" value="${esc(ADMQ)}" oninput="A.menuSearch(this.value)">${ADMQ ? `<button class="clear" onclick="A.menuSearch('')">✕</button>` : ''}</div>
-  <div class="card" style="margin-top:14px;padding:6px 12px">${rows || '<div class="empty" style="padding:14px">No menu items match.</div>'}</div>
+  <div class="card" style="margin-top:14px;padding:6px 12px">${rows || '<div class="empty" style="padding:14px">' + (ST.menu.length ? 'No menu items match.' : 'No menu items yet. Tap Add item to start.') + '</div>'}</div>
   <p class="muted" style="font-size:11px;margin-top:10px">Toggle availability when a dish runs out — waiters can't order it and the kitchen doesn't see it.</p>`, true);
 }
 
 function vSettings() {
   return shell('Settings', ADMIN_TABS, `
-  <div class="head"><h1>Settings</h1></div>
+  ${setHead('settings')}
   <div class="dgrid setgrid">
-    <div class="card" style="padding:16px">
+    ${can('settings.edit') ? `<div class="card" style="padding:16px">
       <div class="ch">Restaurant</div>
       <div class="field" style="margin-top:14px"><label>Restaurant name</label><input id="s-name" value="${esc(ST.settings.name)}"></div>
       <div class="field"><label>Restaurant location — prints on thermal bills</label><input id="s-addr" value="${esc(ST.settings.addr || '')}" placeholder="e.g. Gulshan 2, Dhaka 1212"></div>
       <div class="field"><label>Mobile number — prints on thermal bills</label><input id="s-phone" value="${esc(ST.settings.phone || '')}" placeholder="e.g. 01712-345678"></div>
       <div class="field"><label>Opening balance — first Brought Forward for the Account day sheet (৳)</label><input id="s-ob" type="number" step="1" value="${ST.settings.openingBalance || 0}"></div>
-      <div class="field"><label>VAT rate (%) — default 5% for restaurants</label><input id="s-vat" type="number" min="0" max="99" step="0.5" value="${ST.settings.vatRate}"></div>
+      <div class="field"><label for="s-vat">VAT (%). 0 = no VAT, and it is not on the bill</label><input id="s-vat" type="number" min="0" max="99" step="0.5" value="${ST.settings.vatRate}"></div>
+      <div class="field"><label for="s-svc">Service charge (%). 0 = none, and it is not on the bill</label><input id="s-svc" type="number" min="0" max="99" step="0.5" value="${ST.settings.svcRate || 0}"><small>Counted on the food after a discount. Not on takeaway.</small></div>
       <div class="field"><label>Restaurant logo — shows on the Staff dashboard card</label>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span id="logo-prev">${A._logoDraft ? `<img src="${A._logoDraft}" style="height:44px;width:44px;object-fit:contain;border-radius:9px;border:1px solid var(--line);background:#fff;padding:3px">`
@@ -588,19 +661,10 @@ function vSettings() {
           <button class="btn light mini2" onclick="A.logoPick()">Upload</button>
           <button class="btn light mini2" style="color:var(--red)" onclick="A.logoClear()">Remove</button>
         </div></div>
-      <div class="muted" style="font-size:11px;line-height:16px">The VAT rate applies to new bills. An NBR EFD/SDC fiscal device can print the Mushak 6.3 receipt on top of these bills — that step plugs in later.</div>
+      <div class="muted" style="font-size:11px;line-height:16px">Open bills follow a new VAT or service charge at once. Paid bills never change. An NBR EFD/SDC fiscal device can print the Mushak 6.3 receipt on top of these bills — that step plugs in later.</div>
       <div style="margin-top:14px"><button class="btn" onclick="A.saveSettings()">Save settings</button></div>
     </div>
-    <div class="card" style="padding:16px">
-      <div class="ch">Data ${ST.meta && ST.meta.cloud ? '<span class="cp" style="background:#F5F2FF;color:#744CFF"><b style="background:#744CFF"></b>Cloud · Postgres</span>' : '<span class="cp"><b style="background:#12B76A"></b>Local · db.json</span>'}</div>
-      <div class="muted" style="font-size:11.5px;line-height:18px;margin-top:12px">${ST.meta && ST.meta.cloud
-        ? 'This POS is hosted online — data lives in your Postgres database (survives redeploys, reachable from anywhere).'
-        : 'Data lives in <b>pos-app/data/db.json</b> on this machine. Back that file up to keep history safe. On Vercel, data lives in Postgres instead.'}<br><br>This demo contains generated sample sales &amp; expenses so the dashboard looks alive. When you go live, clear it — orders start from zero.</div>
-      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
-        <button class="btn light" onclick="A.demo('seed')">Reload demo data</button>
-        <button class="btn light" style="color:var(--red)" onclick="A.demo('clear')">Clear all data</button></div>
-      <div class="muted" style="font-size:11px;line-height:16px;margin-top:14px">Data lives in <b>pos-app/data/db.json</b> on the server. Back that file up (or copy it) to keep history safe.</div>
-    </div>
+    ${dataCard()}
     <div class="card" style="padding:16px">
       <div class="ch">Takeaway / parcel</div>
       <div class="field" style="margin-top:14px"><label>Channel label — Takeaway or Parcel</label><input id="s-tk-label" value="${esc(ST.settings.tkLabel || 'Takeaway')}"></div>
@@ -608,8 +672,8 @@ function vSettings() {
       <div class="field"><label>Pay-first mode</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--ink);font-weight:450"><input id="s-tk-payfirst" type="checkbox" ${ST.settings.tkPayFirst ? 'checked' : ''} style="width:auto"> Customers pay when ordering — kitchen ticket prints after payment</label></div>
       <div class="muted" style="font-size:11px;line-height:16px">Pickup tokens run continuously (TK-401, 402 …) and never repeat. Per-item packing fees are set in the menu editor. Phone orders take a pickup time and surface on the kitchen board as it approaches.</div>
-    </div>
-    <div class="card" style="padding:16px">
+    </div>` : ''}
+    ${can('settings.print') ? `<div class="card" style="padding:16px">
       <div class="ch">KOT Print Settings</div>
       <div class="muted" style="font-size:11.5px;margin-top:10px">What prints when an order is sent to the kitchen.</div>
       <div class="field" style="margin-top:12px">
@@ -647,30 +711,113 @@ function vSettings() {
           <button type="button" class="${ST.settings.kotStyle !== '2' ? 'on' : ''}" onclick="A.kotStyleSet('1')">Style 1</button>
           <button type="button" class="${ST.settings.kotStyle === '2' ? 'on' : ''}" onclick="A.kotStyleSet('2')">Style 2</button>
         </div></div>
-    </div>
-    ${vCatsAdmin('menu')}
-    ${vCatsAdmin('expense')}
-    <div class="card" style="padding:16px">
+    </div>` : ''}
+    ${can('menu.cats') ? vCatsAdmin('menu') : ''}
+    ${can('exp.edit') ? vCatsAdmin('expense') : ''}
+    ${can('settings.tables') ? `<div class="card" style="padding:16px">
       <div class="ch">Floors &amp; tables</div>
       <div class="muted" style="font-size:11px;line-height:16px;margin-top:10px">Add or rename floors, add or remove tables, change seats. Every floor needs at least one table. Tables with an open order can't be removed.</div>
       ${vFloorsAdmin()}
       <div class="flooradd"><input id="nf-name" placeholder="New floor name — e.g. Rooftop" maxlength="30"><button class="btn light" onclick="A.floorAdd()">＋ Add floor</button></div>
-    </div>
+    </div>` : ''}
   </div>`, true);
 }
 
+const setHead = (on, acts = '') => `<div class="head"><h1>Settings</h1>${acts}</div><div class="fl setnav">${[['settings', 'General'], ['bookset', 'Bookings'], ['people', 'People and devices'], ['roles', 'Roles'], ['activity', 'Activity'], ['recovery', 'Recovery'], ['internet', 'Internet'], ['organisation', 'Organisation']].filter(([id]) => SET_PAGES[id]()).map(([id, l]) => `<button class="pill ${id === on ? 'on' : ''}" ${id === on ? 'aria-current="page"' : ''} onclick="A.go('/admin/${id}')">${l}</button>`).join('')}</div>`;
+function dataCard() {
+  const live = ST.settings.live, cloud = ST.meta && ST.meta.cloud;
+  return `<div class="card" id="s-data" style="padding:16px">
+      <div class="ch">Data ${cloud ? '<span class="cp" style="background:#F5F2FF;color:#744CFF"><b style="background:#744CFF"></b>Cloud · Postgres</span>' : '<span class="cp"><b style="background:#12B76A"></b>Local · this computer</span>'}</div>
+      <div class="datamode ${live ? 'live' : ''}"><b>${live ? 'Real data' : 'Sample data'}</b><span>${live ? 'Bills are never deleted automatically. The sample data tools are switched off.' : 'The sales, expenses and staff here are examples. When you are ready to open, start with real data.'}</span></div>
+      ${live || !ST.me.owner ? '' : `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <button class="btn" onclick="A.demo('clear')">Start with real data</button>
+        <button class="btn light" onclick="A.demo('seed')">Reload sample data</button></div>`}
+      <div class="muted" style="font-size:11.5px;line-height:18px;margin-top:14px">${cloud ? 'Your data is in your online Postgres database.' : 'Your data is on this computer, in the MegaPOS <b>data</b> folder.'} A backup is made every day.${SET_PAGES.recovery() ? ` To restore something, open <button class="lnk" onclick="A.go('/admin/recovery')">Recovery</button>.` : ''}</div>
+      <div class="muted" style="font-size:11px;margin-top:10px">MegaPOS ${esc((ST.meta && ST.meta.version) || '')}</div>
+    </div>`;
+}
+
+/* ---------- Settings › Recovery: deleted things + backups ---------- */
+let REC = null, RECALL = false;
+async function loadRecovery() { REC = await api('/api/recovery'); }
+const fmtWhen = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+const TRASH_KIND = { item: 'Menu item', expense: 'Expense', cash: 'Cash entry', category: 'Category', table: 'Table', floor: 'Floor', order: 'Order', line: 'Order item', person: 'Person', role: 'Role', booking: 'Booking', lounge: 'Lounge', charge: 'Charge on a booking' };
+const BACKUP_WHY = { daily: 'Automatic', upgrade: 'Before an update', restore: 'Before a restore', golive: 'Before starting with real data', demo: 'Before reloading sample data', manual: 'Made by hand', support: 'Before changes by MegaPOS', org: 'Before changes by the organisation', link: 'Before connecting a main computer', sync: 'Before many records changed at once' };
+function vRecovery() {
+  if (!REC) return shell('Settings', ADMIN_TABS, `${setHead('recovery')}<div class="boot" style="height:300px"><div class="spin"></div></div>`, true);
+  const shown = RECALL ? REC.trash : REC.trash.slice(0, 25), fixed = REC.recoveries.find(r => r.at > Date.now() - 7 * 86400000);
+  const size = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+  return shell('Settings', ADMIN_TABS, `${setHead('recovery')}
+  ${fixed ? `<div class="recnote"><b>The data file was ${esc(fixed.why)} and was repaired on ${esc(fmtWhen(fixed.at))}.</b> The last change before that may be missing. Please check your latest bills.</div>` : ''}
+  ${REC.backupError ? `<div class="recnote"><b>Today’s automatic backup failed.</b> Check that this computer has free disk space, then press Back up now.</div>` : ''}
+  <div class="dgrid setgrid">
+    ${can('access.recovery') ? `<section class="card" id="rec-trash" style="padding:16px"><div class="ch">Deleted things<span class="fcount">${REC.trash.length}</span></div>
+      <div class="muted recsub">Kept for ${REC.days} days, then removed for good.</div>
+      ${shown.map(t => `<div class="recrow"><div><b>${esc(t.name)}</b><small>${TRASH_KIND[t.kind] || ''}${t.amount ? ' · ' + fmt(t.amount) : ''} · ${esc(fmtWhen(t.at))}${t.by ? ' by ' + esc(t.by) : ''} · ${t.left} day${t.left === 1 ? '' : 's'} left</small></div><button class="btn light mini2" aria-label="Restore ${esc(t.name)}" onclick="A.trashRestore('${t.id}')">Restore</button></div>`).join('') || '<div class="empty">Nothing has been deleted.</div>'}
+      ${REC.trash.length > shown.length ? `<button class="btn light" style="margin-top:12px" onclick="A.recAll()">Show all ${REC.trash.length}</button>` : ''}</section>` : ''}
+    <section class="card" id="rec-backups" style="padding:16px"><div class="ch">Backups<button class="btn light mini2" onclick="A.backupNow()">Back up now</button></div>
+      <div class="muted recsub">Made on the first change of every day. Daily copies are kept for 30 days, then one a week for ${REC.days} days.${ST.meta && ST.meta.cloud ? '' : ' They are on this computer, so download one to a USB drive now and then.'}</div>
+      ${REC.backups.map(b => `<div class="recrow"><div><b>${esc(fmtWhen(b.at))}</b><small>${BACKUP_WHY[b.reason] || ''} · ${size(b.size)}</small></div><a class="btn light mini2" href="${apiUrl(`/api/backups/${b.id}?download=1`)}" download>Download</a><button class="btn light mini2" aria-label="Restore the backup from ${esc(fmtWhen(b.at))}" onclick="A.backupRestore('${b.id}')">Restore</button></div>`).join('') || '<div class="empty">The first backup is made with the next change.</div>'}</section>
+  </div>`, true);
+}
+
+const GRIP = '<svg viewBox="0 0 16 16" aria-hidden="true">' + [3.5, 8, 12.5].map(y => `<circle cx="5.5" cy="${y}" r="1.4"/><circle cx="10.5" cy="${y}" r="1.4"/>`).join('') + '</svg>';
 function vCatsAdmin(type) {
   const list = catsOf(type), exp = type === 'expense';
   return `<div class="card" id="s-cats-${type}" style="padding:16px">
       <div class="ch">${exp ? 'Expense categories' : 'Menu categories'}<span class="fcount">${list.length}</span></div>
-      <div class="muted" style="font-size:11px;line-height:16px;margin-top:10px">${exp ? 'Used when adding expenses and in spending reports.' : 'Shown as filters when taking orders and on the Menu page.'} Tap a color to change it. Before deleting, you will see everything filed under the category.</div>
-      <div class="catlist">${list.map(([c, col]) => `<div class="catrow" data-type="${type}" data-name="${esc(c)}">
+      <div class="cathow">Hold a category and drag it to change the order; Uncategorized stays last. ${exp ? 'The list in Add expense follows this order.' : 'The order screen and the Menu page follow this order.'} Tap a color to change it.</div>
+      <div class="catlist" data-type="${type}">${list.map(([c, col], i) => `<div class="catrow ${c === UNC ? 'fixed' : ''}" data-type="${type}" data-name="${esc(c)}">
+        ${c === UNC ? '<span class="catgrip"></span>' : `<button class="catgrip" title="Hold and drag" aria-label="Move ${esc(c)}, place ${i + 1} of ${list.length - 1}. Use the up and down keys">${GRIP}</button>`}
         <button class="catcol" style="background:${col}" title="Change color" aria-label="Change color of ${esc(c)}" onclick="A.catColor(this)"></button>
         <span class="catname">${esc(c)}${c === UNC ? ' <span class="muted" style="font-weight:400">(default)</span>' : ''}</span><span class="fcount">${catWord(type, catCount(type, c))}</span>
         <button class="fdel" ${list.length < 2 || c === UNC ? 'disabled title="' + (c === UNC ? 'Fallback category — cannot be deleted' : 'Keep at least one category') + '"' : ''} aria-label="Delete ${esc(c)}" onclick="A.catDelete(this)">Delete</button></div>`).join('')}</div>
       <button class="btn light" style="margin-top:12px" onclick="A.catAdd('${type}')">＋ Add category</button>
     </div>`;
 }
+
+/* ---------- drag a category to its place. Mouse: press and move. Finger: hold a moment first, so the page can still be scrolled;
+   on the dots it works at once. While something is dragged the page is not drawn again (MODAL_OPEN) ---------- */
+let DRAG = null, DRAGGED = 0;
+function dragLift() {
+  const g = DRAG; if (!g || !g.row.isConnected || MODAL_OPEN) { DRAG = null; return; }
+  const R = [...g.list.children].filter(r => !r.classList.contains('fixed')); // Uncategorized stays last
+  Object.assign(g, { on: true, rows: R, from: R.indexOf(g.row), to: R.indexOf(g.row), top: R.map(r => r.offsetTop), h: R.map(r => r.offsetHeight), scroll: scrollY }); MODAL_OPEN = true;
+  try { g.row.setPointerCapture(g.id); } catch {} g.row.classList.remove('press'); g.row.classList.add('lift'); g.list.classList.add('moving'); if (g.touch && navigator.vibrate) navigator.vibrate(12); dragEdge();
+}
+function dragMove() {
+  const g = DRAG, n = g.rows.length - 1, h = g.h[g.from], max = g.top[n] + g.h[n] - g.top[g.from] - h, dy = Math.max(g.top[0] - g.top[g.from] - 6, Math.min(max + 6, g.last - g.y + scrollY - g.scroll)), top = g.top[g.from] + dy;
+  g.row.style.transform = `translateY(${dy}px)`; g.to = g.rows.filter((r, i) => i !== g.from && (i > g.from ? top + h : top) > g.top[i] + g.h[i] / 2).length; // a row makes room when half of it is covered
+  g.rows.forEach((r, i) => { if (i !== g.from) r.style.transform = i > g.from && i <= g.to ? `translateY(${-h}px)` : i < g.from && i >= g.to ? `translateY(${h}px)` : ''; });
+}
+/* near the top or bottom of the screen the page moves along */
+function dragEdge() { const g = DRAG; if (!g || !g.on) return; const d = g.last < 70 ? g.last - 70 : g.last > innerHeight - 70 ? g.last - innerHeight + 70 : 0; if (d) { scrollBy(0, d / 5); dragMove(); } requestAnimationFrame(dragEdge); }
+function dragEnd(ok) {
+  const g = DRAG; DRAG = null; if (!g) return; clearTimeout(g.timer); g.row.classList.remove('press'); if (!g.on) return; DRAGGED = Date.now();
+  const to = ok ? g.to : g.from, y = to > g.from ? g.top[to] + g.h[to] - g.top[g.from] - g.h[g.from] : g.top[to] - g.top[g.from], names = g.rows.map(r => r.dataset.name), [name] = names.splice(g.from, 1);
+  g.list.classList.add('landing'); g.row.style.transform = `translateY(${y}px)`; if (!ok) g.rows.forEach(r => { if (r !== g.row) r.style.transform = ''; });
+  setTimeout(() => { MODAL_OPEN = !!$('#modal-root .ovl'); if (to === g.from) { if (!MODAL_OPEN) render(); } else A.catMove(g.list.dataset.type, name, names[to] || UNC); }, 170);
+}
+document.addEventListener('pointerdown', e => {
+  const row = e.target.closest('.catrow:not(.fixed)'); if (!row || e.button || DRAG || MODAL_OPEN || e.target.closest('.catcol,.fdel')) return;
+  const touch = e.pointerType !== 'mouse', g = DRAG = { row, list: row.parentElement, id: e.pointerId, x: e.clientX, y: e.clientY, last: e.clientY, touch, wait: touch && !e.target.closest('.catgrip') };
+  if (g.wait) { row.classList.add('press'); g.timer = setTimeout(() => { if (DRAG === g) { g.wait = false; dragLift(); } }, 260); }
+});
+document.addEventListener('pointermove', e => {
+  const g = DRAG; if (!g || e.pointerId !== g.id) return; g.last = e.clientY;
+  if (!g.on) { const far = Math.hypot(e.clientX - g.x, e.clientY - g.y); if (g.wait) { if (far > 8) dragEnd(false); return; } if (far < 4) return; dragLift(); if (!DRAG) return; }
+  dragMove();
+});
+document.addEventListener('pointerup', e => { if (DRAG && e.pointerId === DRAG.id) dragEnd(true); });
+document.addEventListener('pointercancel', e => { if (DRAG && e.pointerId === DRAG.id) dragEnd(false); });
+document.addEventListener('touchmove', e => { if (DRAG && DRAG.on) e.preventDefault(); }, { passive: false }); // no scrolling while dragging
+document.addEventListener('contextmenu', e => { if (DRAG && DRAG.touch) e.preventDefault(); });
+document.addEventListener('click', e => { if (Date.now() - DRAGGED < 300 && e.target.closest('.catlist')) { e.preventDefault(); e.stopPropagation(); } }, true); // letting go is not a click
+document.addEventListener('keydown', e => {
+  if (DRAG && DRAG.on && e.key === 'Escape') return dragEnd(false);
+  const b = e.target.closest && e.target.closest('.catgrip'); if (!b || !['ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault();
+  const { type, name } = b.closest('.catrow').dataset, L = catsOf(type).map(c => c[0]), i = L.indexOf(name), up = e.key === 'ArrowUp'; if (up ? i > 0 : i < L.length - 2) A.catMove(type, name, up ? L[i - 1] : L[i + 2], false, true);
+});
 
 /* ---------- category picker + create form (Add menu item / Add expense / Settings) ---------- */
 function swatches(type, sel) {
@@ -685,7 +832,6 @@ const catForm = type => `<div class="field"><label for="cat-name">Category name<
 function catOptions(type, sel) {
   let names = catsOf(type).map(c => c[0]);
   if (sel && !names.includes(sel)) names.unshift(sel); // old item whose category is no longer listed
-  else if (names.includes(UNC)) names = [UNC, ...names.filter(c => c !== UNC)]; // default category first
   return names.map(c => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
 }
 function catField(type, sel) {
@@ -712,16 +858,16 @@ function vFloorsAdmin() {
   }).join('');
 }
 
-const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Cafe', '/barista'], ['Bills', '/bills']];
+const POS_TABS = [['Tables', '/tables'], ['Takeaway', '/takeaway'], ['Bookings', '/bookings'], ['Orders', '/orders'], ['Kitchen', '/kitchen'], ['Cafe', '/barista'], ['Bills', '/bills']];
 const ADMIN_TABS = [['Dashboard', '/admin'], ['Account', '/admin/account'], ['Expenses', '/admin/expenses'], ['Sales', '/admin/sales'], ['Menu', '/admin/menu'], ['Staff', '/admin/staff'], ['Settings', '/admin/settings']];
 
 /* ---------- modals ---------- */
 A_modals = {
   startOrder(tid) {
     const t = ST.tables.find(x => x.id === tid);
-    modal(`<h3>Start order · ${t.name}</h3>
+    modal(`<h3>Start order · ${esc(t.name)}</h3>
     <div class="field"><label>Waiter — optional, can be added later from the Handled by box. Suggestions come from Staff management (call names); a new name is a day-hire.</label>
-      <span class="wwrap"><input id="w-name" class="waiter-input" placeholder="Type to search — e.g. W for Wahid, Wasim…" oninput="A.waiterSuggest(this)" autocomplete="off"><div class="wdd"></div></span></div>
+      <span class="wwrap"><input id="w-name" class="waiter-input" value="${ST.me.how === 'pin' && !can('bills.pay') ? esc(ST.me.name) : ''}" placeholder="Type to search — e.g. W for Wahid, Wasim…" oninput="A.waiterSuggest(this)" autocomplete="off"><div class="wdd"></div></span></div>
     <div class="field"><label>Guests</label>
       <div class="stepper" style="width:110px;justify-content:space-between;padding:8px 12px"><button onclick="A.gstep(-1)">−</button><b id="gval">2</b><button onclick="A.gstep(1)">+</button></div></div>
     <div class="macts"><button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.createOrder('${tid}')">Open table →</button></div>`);
@@ -748,21 +894,16 @@ A_modals = {
   pay(o, mode) {
     if (typeof o === 'string') o = ST.orders.find(x => x.id === o);
     if (!o) return;
-    modal(`<h3>${mode === 'payfirst' ? 'Pay & print token' : 'Bill #' + o.no} · ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token + ' #' + o.no : '') : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name}</h3>
-    <div class="sum" style="border:0;padding:0"><div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
-    ${o.disc ? `<div><span style="color:var(--red)">Discount</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
-    <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
-    <div class="g"><span>Total due</span><span><span class="cur">৳</span>${(o.total || 0).toLocaleString('en-IN')}</span></div></div>
-    <div class="pm">
-      <button onclick="A.pmethod('${o.id}','Cash','${mode || ''}')">💵 Cash</button>
-      <button onclick="A.pmethod('${o.id}','bKash','${mode || ''}')">📱 bKash · Bangla QR</button>
-      <button onclick="A.pmethod('${o.id}','Nagad','${mode || ''}')">🧾 Nagad</button>
-      <button onclick="A.pmethod('${o.id}','Card','${mode || ''}')">💳 Card</button>
-    </div>
+    const { left } = billOf(o), way = (m, l) => `<button onclick="A.pmethod('${o.id}','${m}','${mode || ''}')">${l}</button>`; // left below zero: the advance was more than the bill
+    modal(`<h3>${mode === 'payfirst' ? 'Pay & print token' : 'Bill #' + o.no} · ${o.takeaway ? esc(ST.settings.tkLabel || 'Takeaway') + (o.token ? ' ' + o.token + ' #' + o.no : '') : esc(placeName(o))}</h3>
+    <div class="sum" style="border:0;padding:0">${sumHTML(o, {}, 'Total due')}</div>
+    ${left < 0 ? `<p class="hint">They paid more in advance than the bill. How do you give ${fmt(-left)} back?</p>` : ''}
+    <div class="pm">${left === 0 && o.adv ? way('Cash', 'Close the bill, it is already paid') : way('Cash', '💵 Cash') + way('bKash', '📱 bKash · Bangla QR') + way('Nagad', '🧾 Nagad') + way('Card', '💳 Card')}</div>
     <div class="macts"><button class="btn light" onclick="A.printBill('${o.id}')">Print pre-bill</button><button class="btn light" onclick="A.close()">Close</button></div>`);
   },
   pmethod(oid, method, mode) {
-    if (method === 'Cash') { const o = ST.orders.find(x => x.id === oid); A.cash(oid, o ? o.total : 0, mode); }
+    const o = ST.orders.find(x => x.id === oid), left = o ? billOf(o).left : 0;
+    if (method === 'Cash' && left > 0) A.cash(oid, left, mode);
     else A.pay(oid, method, null, mode);
   },
   cash(oid, total, mode) {
@@ -808,28 +949,24 @@ A_modals = {
   billReview(oid) {
     const o = ST.orders.find(x => x.id === oid);
     if (!o) return;
-    const canEdit = o.status === 'bill' && !o.paidEarly && o.status !== 'paid';
-    const row = i => `<div class="row"><span class="q">${canEdit ? `<span class="stepper"><button ${i.qty <= 1 ? 'disabled' : ''} onclick="A.billQty('${o.id}','${i.id}',-1)">−</button><b>${i.qty}×</b><button onclick="A.billQty('${o.id}','${i.id}',1)">+</button></span>` : `${i.qty}×`}</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}<button class="del" title="Remove from bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button></span></div>`;
+    const canEdit = o.status === 'bill' && !o.paidEarly && can('orders.changeSent');
+    const row = i => `<div class="row"><span class="q">${canEdit ? `<span class="stepper"><button ${i.qty <= 1 ? 'disabled' : ''} onclick="A.billQty('${o.id}','${i.id}',-1)">−</button><b>${i.qty}×</b><button onclick="A.billQty('${o.id}','${i.id}',1)">+</button></span>` : `${i.qty}×`}</span><span>${esc(i.name)}${selChips(i)}${i.note ? `<div class="note">Note: ${esc(i.note)}</div>` : ''}</span><span class="br-amt"><span class="cur">৳</span>${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}${canEdit ? `<button class="del" title="Remove from bill" aria-label="Remove ${esc(i.name)} from the bill" onclick="A.rmBillItem('${o.id}','${i.id}')">✕</button>` : ''}</span></div>`;
     modal(`<h3>Bill review · ${o.takeaway && o.token ? o.token + ' #' + o.no : '#' + o.no}</h3>
-    <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">${canEdit ? 'Change quantity with − / + or remove items — even ones already sent to kitchen. The bill updates live.' : "Remove anything the guest doesn't want — even items already sent to kitchen. The bill updates live."}</div>
-    ${o.items.map(row).join('') || '<div class="empty">Every item was removed.</div>'}
-    <div class="discrow"><span class="dlab">Discount</span>
+    <div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:10px">${canEdit ? 'Change quantity with − / + or remove items — even ones already sent to kitchen. The bill updates live.' : o.paidEarly || o.status === 'paid' ? 'The customer already paid, so the items cannot change.' : 'Check the bill with the customer before payment.'}</div>
+    ${o.items.map(row).join('') || `<div class="empty">${o.bookingId ? 'No food on this bill.' : 'Every item was removed.'}</div>`}
+    ${can('bills.discount') && !o.paidEarly ? `<div class="discrow"><span class="dlab">Discount</span>
       <div class="dtyp">
         <button class="${o.discType === 'pct' ? 'on' : ''}" onclick="A.discType('${o.id}','pct')">%</button>
         <button class="${o.discType === 'amt' ? 'on' : ''}" onclick="A.discType('${o.id}','amt')">৳</button>
         <button class="${!o.discType ? 'on' : ''}" onclick="A.discType('${o.id}','')">None</button></div>
-      ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}</div>
+      ${o.discType ? `<input id="disc-val" class="din" type="number" min="0" value="${o.discVal || ''}" onchange="A.discApply('${o.id}')"><button class="btn light mini2" onclick="A.discApply('${o.id}')">Apply</button>` : ''}${ST.me.cap < 100 ? `<span class="muted" style="font-size:11px">Your limit is ${ST.me.cap}%</span>` : ''}</div>` : ''}
     <div class="sum" style="margin-top:12px">
-      <div><span>Subtotal</span><span>${fmt(o.sub)}</span></div>
-      ${o.takeaway ? `<div><span>Parcel packing</span><span style="display:inline-flex;gap:6px;align-items:center">${o.paidEarly || o.status === 'paid' ? fmt(o.parcel || 0) : `<input id="pf-val" class="din" style="width:76px;height:30px;text-align:right" type="number" min="0" value="${o.parcelFlat || 0}" onchange="A.parcelApply('${o.id}')" title="Flat packing charge — edit and press Enter">`}</span></div>` : ''}
-      ${o.disc ? `<div><span style="color:var(--red)">Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span style="color:var(--red)">&minus;${fmt(o.disc)}</span></div>` : ''}
-      <div><span>VAT ${ST.settings.vatRate}%</span><span>${fmt(o.vat)}</span></div>
-      <div class="g"><span>Total</span><span><span class="cur">৳</span>${o.total.toLocaleString('en-IN')}</span></div></div>
+      ${sumHTML(o, settled(o) ? {} : { parcel: `<div><span>Parcel packing</span><span style="display:inline-flex;gap:6px;align-items:center"><input id="pf-val" class="din" style="width:76px;height:30px;text-align:right" type="number" min="0" value="${o.parcelFlat || 0}" onchange="A.parcelApply('${o.id}')" title="Flat packing charge — edit and press Enter"></span></div>` })}</div>
     <div class="macts" style="justify-content:space-between">
-      <button class="btn light" style="color:var(--red)" onclick="A.voidOrder('${o.id}')">Void bill</button>
-      <div style="display:flex;gap:8px"><button class="btn light" ${o.items.length ? '' : 'disabled'} onclick="A.printBill('${o.id}')"><svg class="i" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Print bill</button>
+      ${o.bookingId ? '<span></span>' : `<button class="btn light" style="color:var(--red)" onclick="A.voidOrder('${o.id}')">Void bill</button>`}
+      <div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn light" ${o.items.length || o.bookingId ? '' : 'disabled'} onclick="A.printBill('${o.id}')"><svg class="i" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Print bill</button>
       <button class="btn light" onclick="A.close()">Keep editing</button>
-      <button class="btn" ${o.items.length ? '' : 'disabled'} onclick="A.close();A_modals.pay(ST.orders.find(x=>x.id==='${o.id}'))">Take payment →</button></div></div>`, 'brw');
+      ${o.paidEarly ? `<button class="btn" onclick="A.close();A.collect('${o.id}')">Collect &amp; close</button>` : `<button class="btn" ${o.items.length || o.bookingId ? '' : 'disabled'} onclick="A.close();A_modals.pay(ST.orders.find(x=>x.id==='${o.id}'))">Take payment →</button>`}</div></div>`, 'brw');
   },
   choose(oid, m, groups) {
     modal(`<h3>${esc(m.name)}</h3><div class="muted" style="font-size:11px;margin-top:-8px;margin-bottom:14px">Choose option${groups.length > 1 ? 's' : ''} before adding</div>
@@ -869,7 +1006,7 @@ A_modals = {
   catWarn() {
     const d = CATDEL, u = d.use, exp = d.type === 'expense', them = u.count === 1 ? 'it' : 'them';
     const others = catsOf(d.type).map(c => c[0]).filter(c => c !== d.name);
-    const opts = [UNC, ...others.filter(c => c !== UNC)]; // Uncategorized first — and the default
+    const opts = others.includes(UNC) ? others : [...others, UNC]; // Uncategorized last, and the default
     if (!opts.includes(d.to)) d.to = UNC;
     modal(`<h3>Delete category · ${esc(d.name)}</h3>
     <div class="catwarn"><b>⚠ ${catWord(d.type, u.count)} ${u.count === 1 ? 'uses' : 'use'} this category</b>${exp ? `<span>Total ${fmtMoney(u.total)}</span>` : ''}</div>
@@ -884,9 +1021,10 @@ A_modals = {
     const d = CATDEL, n = d.use.count, what = `<b>${catWord(d.type, n)}</b>`;
     const text = !n ? 'Nothing is using this category.'
       : d.mode === 'move' ? `${what} will move to <b>${esc(d.to)}</b>. Nothing else is removed.`
-      : `${what}${d.type === 'expense' ? ` worth <b>${fmtMoney(d.use.total)}</b>` : ''} will be permanently deleted with it. This can't be undone.`;
-    modal(`<h3>Are you sure you want to delete “${esc(d.name)}”?</h3><p class="catsure">${text}</p>
-    <div class="macts">${n ? '<button class="btn light" onclick="A_modals.catWarn()">Back</button>' : '<button class="btn light" onclick="A.close()">Cancel</button>'}<button class="btn danger" id="cd-yes" onclick="A.catDeleteYes()">${n && d.mode === 'delete' ? `Yes, delete category and ${catWord(d.type, n)}` : 'Yes, delete category'}</button></div>`);
+      : `${what}${d.type === 'expense' ? ` worth <b>${fmtMoney(d.use.total)}</b>` : ''} will be deleted with it.`;
+    modal(`<h3>Are you sure you want to delete “${esc(d.name)}”?</h3><p class="catsure">${text}</p><div class="ask-keep">You can restore it from Settings › Recovery for 120 days.</div>
+    <div class="macts">${n ? '<button class="btn light" id="cd-no" onclick="A_modals.catWarn()">No, go back</button>' : '<button class="btn light" id="cd-no" onclick="A.close()">No, keep it</button>'}<button class="btn danger" id="cd-yes" onclick="A.catDeleteYes()">${n && d.mode === 'delete' ? `Yes, delete category and ${catWord(d.type, n)}` : 'Yes, delete category'}</button></div>`);
+    $('#cd-no').focus();
   },
   item(editId) {
     const m = editId ? ST.menu.find(x => x.id === editId) : null;
@@ -912,6 +1050,7 @@ A_modals = {
       <button class="mini" onclick="A.optAdd()">＋ Add options</button></div>
     <div class="macts">${m ? `<button class="btn light" style="color:var(--red);margin-right:auto" onclick="A.delItem('${m.id}')">Delete</button>` : ''}
     <button class="btn light" onclick="A.close()">Cancel</button><button class="btn" onclick="A.saveItem(${m ? `'${m.id}'` : 'null'})">Save</button></div>`, 'wide');
+    gateItem(!m);
   },
 };
 
@@ -931,7 +1070,7 @@ function kotLines(o, station) {
     /* selected options route by THEIR OWN station — a barista option on a food item rides the BOT */
     const selHere = (i.sel || []).filter(x => (x.station || 'kitchen') === station);
     if (inSt.length) {
-      inSt.forEach((c, ci) => out.push({ qty: c.qty || 1, name: c.name, sel: ci === 0 ? selHere : [], note: ci === 0 ? i.note : null }));
+      inSt.forEach((c, ci) => out.push({ qty: (c.qty || 1) * i.qty, name: c.name, sel: ci === 0 ? selHere : [], note: ci === 0 ? i.note : null }));
     } else if (selHere.length) {
       selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, sel: [], note: null }));
     }
@@ -1026,7 +1165,7 @@ function kotTicketHTML(o, items, kind) {
     return i >= 0 ? i + 1 : bts.indexOf(bt) + 1;
   };
   const style1 = ST.settings.kotStyle !== '2';
-  const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token : ''}` : (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || 'Table');
+  const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token : ''}` : placeLine(o);
   const waiters = [o.waiter, ...(o.waiters || [])].filter(Boolean);
   const wline = `Waiter: ${esc(waiters.length ? waiters.join(', ') : '—')}`;
   const now = new Date();
@@ -1038,14 +1177,14 @@ function kotTicketHTML(o, items, kind) {
     : `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`;
   const body = bts.map(bt => `<div class="kot-batch-label">Ticket ${ticketNo(bt)}</div>${items.filter(i => btOf(i) === bt).map(row).join('')}`).join('');
   const meta = `<div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-    ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div><div>#${o.no} · ${wline}</div>`}`;
+    ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(tname)}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}<div>${noOf(o)} · ${wline}</div>`}`;
   return style1 ? `<div class="rcpt rcpt1 kot kot-page">
     ${ST.settings.logo ? `<img class="r-logo" src="${esc(ST.settings.logo)}" alt="logo">` : ''}
     <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
-    <div class="r-title">${title} · #${o.no}</div><div class="r-dash"></div>
+    <div class="r-title">${title} · ${noOf(o)}</div><div class="r-dash"></div>
     <div class="r-meta">${meta}</div><div class="r-dash"></div><div class="r-items">${body}</div></div>`
     : `<div class="rcpt kot kot-page"><div class="rc-name">${esc(ST.settings.name)}</div><div class="rc-kot">${title}</div>
-    <div class="rc-sub">#${o.no}</div><div class="kot-meta">${meta}</div><div class="kot-dash"></div><div class="kot-items">${body}</div></div>`;
+    <div class="rc-sub">${noOf(o)}</div><div class="kot-meta">${meta}</div><div class="kot-dash"></div><div class="kot-items">${body}</div></div>`;
 }
 
 const A = {
@@ -1064,7 +1203,18 @@ const A = {
   billReview(oid) { A_modals.billReview(oid); },
   go(h) { location.hash = '#/' + String(h).replace(/^\/+/, ''); },
   close() { closeModalFn(); },
-  confirmYes() { const f = CONFIRM; CONFIRM = null; closeModalFn(); f && f(); },
+  askNo() {
+    const from = ASK && ASK.from; ASK = null; const el = $('#ask'); if (el) el.remove();
+    if (!$('#modal-root .ovl')) closeModalFn();
+    if (from && from.isConnected) from.focus();
+  },
+  askTyped(v) { $('#ask-yes').disabled = v.trim() !== ASK.type; },
+  async askYes() {
+    const a = ASK, el = $('#ask'); if (!a || !el || $('#ask-yes').disabled) return;
+    const v = { typed: ($('#ask-in') || {}).value, pick: ($('#ask-pick') || {}).value, staff: !!($('#ask-staff') || {}).checked };
+    ASK = null; el.remove(); if (!a.over) closeModalFn();
+    try { await a.fn(v); } catch (e) { toast('⚠ ' + e.message); }
+  },
   /* tables */
   takeaway() { A_modals.takeaway(); },
   createTK() { A_modals.createTK(); },
@@ -1087,15 +1237,16 @@ const A = {
     A._addItem(oid, mid, []);
   },
   async _addItem(oid, mid, sel) {
+    const n = bkEach(ST.orders.find(x => x.id === oid), ST.menu.find(x => x.id === mid), sel);
     const snap = optimistic(oid, o => {
       const mi = ST.menu.find(x => x.id === mid);
       if (!mi) return;
       const same = a => JSON.stringify(a || []);
       const ex = o.items.find(i => i.menuId === mi.id && !i.sentAt && !i.note && same(i.sel) === same(sel));
-      if (ex) ex.qty += 1;
-      else o.items.push({ id: 'tmp_' + Date.now(), menuId: mi.id, name: mi.name, price: mi.price, pf: mi.parcelFee || 0, qty: 1, note: null, sel: sel || [], sentAt: null });
+      if (ex) ex.qty += n;
+      else o.items.push({ id: 'tmp_' + Date.now(), menuId: mi.id, name: mi.name, price: mi.price, pf: mi.parcelFee || 0, qty: n, note: null, sel: sel || [], sentAt: null });
     });
-    try { await api(`/api/orders/${oid}/items`, { method: 'POST', body: JSON.stringify({ menuId: mid, qty: 1, sel }) }); await refresh(); }
+    try { await api(`/api/orders/${oid}/items`, { method: 'POST', body: JSON.stringify({ menuId: mid, qty: n, sel }) }); await refresh(); if (n > 1) toast(`${n}× ${ST.menu.find(x => x.id === mid).name}, one for each guest. Tap the number to change it`); }
     catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
   },
   pickOpt(g, l, btn) {
@@ -1111,25 +1262,32 @@ const A = {
     closeModalFn(); A._addItem(oid, mid, sel);
   },
   async qty(oid, iid, q) {
+    if (q <= 0) return A.rmItem(oid, iid); // lowering to zero is a delete, so it asks too
     const snap = optimistic(oid, o => {
-      if (q <= 0) o.items = o.items.filter(i => i.id !== iid);
-      else { const it = o.items.find(i => i.id === iid); if (it) it.qty = q; }
+      { const it = o.items.find(i => i.id === iid); if (it) it.qty = q; }
     });
     try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ qty: q }) }); await refresh(); }
     catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
   },
-  async rmItem(oid, iid) {
-    const snap = optimistic(oid, o => { o.items = o.items.filter(i => i.id !== iid); });
-    try { await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' }); await refresh(); }
-    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+  rmItem(oid, iid) {
+    const o = ST.orders.find(x => x.id === oid), it = o && o.items.find(i => i.id === iid); if (!it) return;
+    const last = o.items.length === 1 && o.status === 'open' && !o.bookingId;
+    ask({ t: `Remove ${it.name}?`, y: 'Yes, remove', p: `It has not been sent to the kitchen. <b>${fmt(lineAmt(it))}</b> comes off the bill.${last ? ` It is the only item, so the order for ${esc(orderName(o))} closes too.` : ''}`,
+      fn: async () => {
+        const snap = optimistic(oid, x => { x.items = x.items.filter(i => i.id !== iid); });
+        try { await api(`/api/orders/${oid}/items/${iid}`, DEL); await refresh(); toast(`${it.name} removed`); }
+        catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+      } });
   },
   noteModal(oid, iid) { A_modals.note(oid, iid); },
   async saveNote(oid, iid) { await api(`/api/orders/${oid}/items/${iid}`, { method: 'PATCH', body: JSON.stringify({ note: $('#note-input').value }) }); closeModalFn(); await refresh(); toast('Note saved'); },
   async guests(oid, d) { const o = ST.orders.find(x => x.id === oid); await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ guests: o.guests + d }) }); await refresh(); },
-  async send(oid) {
+  /* how: sure = asked already · auto = a booking whose time has come (autoSend in bookings.js); the server lets only the first screen do it */
+  async send(oid, how) {
     const oo = ST.orders.find(x => x.id === oid);
     const hadPending = oo ? oo.items.some(i => !i.sentAt) : false;
-    if (!hadPending) return toast('⚠ Nothing new to send');
+    if (!hadPending) return how === 'auto' ? null : toast('⚠ Nothing new to send');
+    if (oo.waiting && !how) return bkSendAsk(oo);
     const snap = optimistic(oid, o => {
       const t = Date.now(), batchNo = (o.sendSeq || 0) + 1;
       o.sendSeq = batchNo;
@@ -1137,8 +1295,8 @@ const A = {
       if (o.status !== 'paid') o.status = 'cooking';
     });
     try {
-      await api(`/api/orders/${oid}/send`, { method: 'POST' });
-      await refresh();
+      await api(`/api/orders/${oid}/send`, { method: 'POST', ...(how === 'auto' ? { body: '{"auto":1}' } : {}) });
+      await refresh(); const said = how === 'auto' ? `The food for ${orderName(oo)} went to the kitchen` : 'Sent to kitchen 🔥';
       const mode = ST.settings.kotMode || 'split';
       const latestOnly = (ST.settings.kotSend || 'latest') === 'latest';
       const fr = ST.orders.find(x => x.id === oid);
@@ -1160,10 +1318,10 @@ const A = {
           if (touched(cafe)) docs.push({ o: src, items: cafe, kind: 'barista' });
         }
         const printed = A.printKOTDocuments(docs);
-        toast('Sent to kitchen 🔥' + (printed ? ` · ${printed} ticket${printed > 1 ? 's' : ''} printed` : ''));
-      } else toast('Sent to kitchen 🔥');
+        toast(said + (printed ? ` · ${printed} ticket${printed > 1 ? 's' : ''} printed` : ''));
+      } else toast(said);
     }
-    catch (e) { rollbackOrder(oid, snap); toast('⚠ ' + e.message); }
+    catch (e) { rollbackOrder(oid, snap); if (how !== 'auto') toast('⚠ ' + e.message); else await refresh(true); }
   },
   async ready(oid) { await api(`/api/orders/${oid}/ready`, { method: 'POST' }); await refresh(); toast('Marked ready ✓'); },
   async baristaDone(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST' }); await refresh(); toast('☕ Drinks done ✓'); } catch (e) { toast('⚠ ' + e.message); } },
@@ -1171,7 +1329,11 @@ const A = {
   async baristaServed(oid) { try { await api(`/api/orders/${oid}/barista`, { method: 'POST', body: JSON.stringify({ serve: 1 }) }); await refresh(); toast('☕ Drinks served ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async served(oid) { await api(`/api/orders/${oid}/served`, { method: 'POST' }); await refresh(); },
   orderMenu(oid) { A_modals.orderMenu(oid); },
-  async cancelOrder(oid) { confirmModal('This removes the order and frees the table. Nothing has been sent to kitchen yet.', async () => { await api(`/api/orders/${oid}`, { method: 'DELETE' }); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); }, 'Cancel order'); },
+  cancelOrder(oid) {
+    const o = ST.orders.find(x => x.id === oid); if (!o) return;
+    ask({ t: `Cancel order #${o.no}?`, n: 'No, keep the order', y: 'Yes, cancel order', keep: !!o.items.length, p: `${o.items.length ? `${nItems(o.items.length)} worth <b>${fmt(o.total)}</b> will be removed. ` : ''}Nothing has been sent to the kitchen yet.${o.takeaway ? '' : ` ${esc(orderName(o)).replace(/^t/, 'T')} becomes free.`}`,
+      fn: async () => { await api(`/api/orders/${oid}`, DEL); await refresh(); location.hash = '#/tables'; toast('Order cancelled'); } });
+  },
   async billModal(oid) {
     try {
       await api(`/api/orders/${oid}/bill`, { method: 'POST' });
@@ -1179,14 +1341,14 @@ const A = {
       A_modals.billReview(oid);
     } catch (e) { toast('⚠ ' + e.message); }
   },
-  async rmBillItem(oid, iid) {
-    try {
-      await api(`/api/orders/${oid}/items/${iid}`, { method: 'DELETE' });
-      await refresh();
-      closeModalFn();
-      const o = ST.orders.find(x => x.id === oid);
-      if (o && o.status === 'bill') A_modals.billReview(oid);
-    } catch (e) { toast('⚠ ' + e.message); }
+  rmBillItem(oid, iid) {
+    const o = ST.orders.find(x => x.id === oid), it = o && o.items.find(i => i.id === iid); if (!it) return;
+    ask({ t: `Remove ${it.name} from the bill?`, y: 'Yes, remove', p: `${it.sentAt ? 'It was already sent to the kitchen and may be made. ' : ''}<b>${fmt(lineAmt(it))}</b> comes off bill #${o.no}.`,
+      fn: async () => {
+        try { await api(`/api/orders/${oid}/items/${iid}`, DEL); await refresh(); toast(`${it.name} removed`); } catch (e) { toast('⚠ ' + e.message); }
+        const now = ST.orders.find(x => x.id === oid);
+        if (now && now.status === 'bill') A_modals.billReview(oid);
+      } });
   },
   async billQty(oid, iid, d) {
     const o = ST.orders.find(x => x.id === oid), it = o && o.items.find(i => i.id === iid);
@@ -1200,11 +1362,10 @@ const A = {
       if (oo && oo.status === 'bill') A_modals.billReview(oid);
     } catch (e) { toast('⚠ ' + e.message); }
   },
-  async voidOrder(oid) {
-    confirmModal('Void the whole bill? All items are removed and the table is freed without payment. Use only for cancelled orders or mistakes.', async () => {
-      await api(`/api/orders/${oid}?force=1`, { method: 'DELETE' });
-      await refresh(); location.hash = '#/tables'; toast('Bill voided');
-    }, 'Void bill');
+  voidOrder(oid) {
+    const o = ST.orders.find(x => x.id === oid); if (!o) return;
+    ask({ t: `Void bill #${o.no}?`, n: 'No, keep the bill', y: 'Yes, void bill', keep: !!o.items.length, p: `${nItems(o.items.length)} worth <b>${fmt(o.total)}</b> will be removed without payment.${o.takeaway ? '' : ` ${esc(orderName(o)).replace(/^t/, 'T')} becomes free.`}${o.paidEarly ? ` <b>The customer already paid ${fmt(o.paidAmt || o.total)}.</b> This also comes off today’s sales.` : ' Use this only for cancelled orders or mistakes.'}`,
+      fn: async () => { await api(`/api/orders/${oid}?force=1`, DEL); await refresh(); location.hash = '#/tables'; toast('Bill voided'); } });
   },
   async printBill(ref) {
     A.rollCss();
@@ -1212,7 +1373,7 @@ const A = {
     if (!o) { toast('⚠ Order not found'); return; }
     const paid = o.status === 'paid' || !!o.paidEarly;
     const tkLbl2 = ST.settings.tkLabel || 'Takeaway';
-    const tname = o.takeaway ? tkLbl2 : 'Table ' + (o.tableName || (ST.tables.find(t => t.id === o.tableId) || {}).name || '?');
+    const b = billOf(o), lines = b.lines.filter(l => l.amount || ['sub', 'vat', 'svc', 'rent'].includes(l.k)), taka = n => (n < 0 ? '−' : '') + '৳' + Math.abs(n).toLocaleString('en-IN'), num = o.takeaway && o.token ? esc(o.token) + ' #' + o.no : noOf(o);
     const when = new Date(o.paidAt || o.earlyPayAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
     const rows = o.items.map(i => `<tr><td class="q">${i.qty}×</td><td>${esc(i.name)}${(i.sel || []).map(x => `<div class="rc-sel">${esc(x.l)}</div>`).join('')}${i.note ? `<div class="rc-note">Note: ${esc(i.note)}</div>` : ''}</td><td class="a">৳${((i.price + (i.sel || []).reduce((t, x) => t + x.d, 0)) * i.qty).toLocaleString('en-IN')}</td></tr>`).join('');
     if (ST.settings.billStyle !== '2') {
@@ -1231,12 +1392,12 @@ const A = {
       <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
       ${ST.settings.addr ? `<div class="r-addr">${esc(ST.settings.addr)}</div>` : ''}
       ${ST.settings.phone ? `<div class="r-addr">${esc(ST.settings.phone)}</div>` : ''}
-      <div class="r-title">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
+      <div class="r-title">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${num}</div>
       <div class="r-dash"></div>
       ${o.takeaway ? `<div class="r-tk">${esc(tkLbl2).toUpperCase()}</div>` : ''}
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-        ${o.takeaway ? '' : `<div class="r-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
+        ${o.takeaway ? '' : `<div class="r-tk">${esc(placeLine(o))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo}</div>` : ''}`}
         ${o.takeaway ? '' : `<div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>`}
         ${o.takeaway && o.customerName ? `<div>CUSTOMER: ${esc(o.customerName).toUpperCase()}</div>` : ''}
         ${!o.takeaway && (o.customerName || o.customerPhone) ? `<div>${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
@@ -1245,37 +1406,35 @@ const A = {
       <div class="r-dash"></div>
       <div class="r-items">${rows1 || '<div class="r-it"><span class="q">—</span><span class="nm">NO ITEMS</span></div>'}</div>
       <div class="r-dash"></div>
-      <div class="r-tot"><span>SUBTOTAL</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
-      ${o.parcel ? `<div class="r-tot"><span>PARCEL PACKING</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
-      ${o.disc ? `<div class="r-tot"><span>DISCOUNT${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span>−৳${o.disc.toLocaleString('en-IN')}</span></div>` : ''}
-      <div class="r-tot"><span>VAT ${ST.settings.vatRate}%</span><span>৳${(o.vat || 0).toLocaleString('en-IN')}</span></div>
-      <div class="r-total"><span>TOTAL</span><span>৳${(o.total || 0).toLocaleString('en-IN')}</span></div>
+      ${lines.map(l => `<div class="r-tot"><span>${esc(l.name).toUpperCase()}</span><span>${taka(l.amount)}</span></div>`).join('')}
+      <div class="r-total"><span>TOTAL</span><span>${taka(b.total)}</span></div>
+      ${b.adv.map(l => `<div class="r-tot"><span>${esc(l.name).toUpperCase()}</span><span>${taka(l.amount)}</span></div>`).join('')}
+      ${b.adv.length && !paid ? `<div class="r-total"><span>${b.left < 0 ? 'TO GIVE BACK' : 'LEFT TO PAY'}</span><span>${taka(Math.abs(b.left))}</span></div>` : ''}
       ${o.paidAmt ? `<div class="r-tot"><span>CUSTOMER PAID (${esc((o.method || 'Cash').toUpperCase())})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
       ${o.change ? `<div class="r-tot"><span>RETURNED</span><span>৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
       ${paid ? '' : '<div class="r-unpaid">Not paid yet</div>'}
       <div class="r-thanks">Thank you — please visit again!</div>
-      <div class="r-foot">MegaPOS · bill #${o.no}<br>one stop solution for restaurant management</div></div>`;
+      <div class="r-foot">MegaPOS · bill ${noOf(o)}<br>one stop solution for restaurant management</div></div>`;
     } else {
     document.getElementById('print-root').innerHTML = `<div class="rcpt">
       ${ST.settings.logo ? `<img class="rc-logo" src="${ST.settings.logo}" alt="logo">` : ''}
       <div class="rc-name">${esc(ST.settings.name)}</div>
       ${o.takeaway ? `<div class="rc-tk">${esc(tkLbl2).toUpperCase()}</div>` : ''}
-      <div class="rc-sub">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${o.takeaway && o.token ? esc(o.token) + ' #' + o.no : '#' + o.no}</div>
+      <div class="rc-sub">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${num}</div>
       ${o.takeaway && o.customerName ? `<div class="rc-sub">CUSTOMER: ${esc(o.customerName)}</div>` : ''}
       ${o.takeaway && o.pickupAt ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
-      ${o.takeaway ? '' : `<div class="rc-tk">TABLE : ${esc(tname.replace(/^Table /, ''))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>`}
+      ${o.takeaway ? '' : `<div class="rc-tk">${esc(placeLine(o))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div class="rc-sub">BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}`}
       <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + (() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
       <table>${rows || '<tr><td colspan="3" style="text-align:center;padding:8px 0">No items</td></tr>'}</table>
-      <div class="rc-t"><span>Subtotal</span><span>৳${(o.sub || 0).toLocaleString('en-IN')}</span></div>
-      ${o.parcel ? `<div class="rc-t"><span>Parcel packing</span><span>৳${o.parcel.toLocaleString('en-IN')}</span></div>` : ''}
-      ${o.disc ? `<div class="rc-t"><span>Discount${o.discType === 'pct' ? ' (' + o.discVal + '%)' : ''}</span><span>&minus;৳${o.disc.toLocaleString('en-IN')}</span></div>` : ''}
-      <div class="rc-t"><span>VAT ${ST.settings.vatRate}%</span><span>৳${(o.vat || 0).toLocaleString('en-IN')}</span></div>
-      <div class="rc-t rc-g"><span>TOTAL</span><span>৳${(o.total || 0).toLocaleString('en-IN')}</span></div>
+      ${lines.map(l => `<div class="rc-t"><span>${esc(l.name)}</span><span>${taka(l.amount)}</span></div>`).join('')}
+      <div class="rc-t rc-g"><span>TOTAL</span><span>${taka(b.total)}</span></div>
+      ${b.adv.map(l => `<div class="rc-t"><span>${esc(l.name)}</span><span>${taka(l.amount)}</span></div>`).join('')}
+      ${b.adv.length && !paid ? `<div class="rc-t rc-g"><span>${b.left < 0 ? 'TO GIVE BACK' : 'LEFT TO PAY'}</span><span>${taka(Math.abs(b.left))}</span></div>` : ''}
       ${o.paidAmt ? `<div class="rc-t"><span>Customer paid (${esc(o.method || 'Cash')})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
       ${o.change ? `<div class="rc-t"><span>Returned</span><span>৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
       ${paid ? '' : '<div class="rc-sub">Not paid yet</div>'}
       <div class="rc-thanks">Thank you — please visit again!</div>
-      <div class="rc-foot">MegaPOS · bill #${o.no}</div></div>`;
+      <div class="rc-foot">MegaPOS · bill ${noOf(o)}</div></div>`;
     }
     window.print();
   },
@@ -1321,6 +1480,8 @@ const A = {
     toast('Cafe KOT re-printed ✓');
   },
   async pay(oid, method, paid, mode) {
+    if (A._paying) return; // a double tap must not send the payment twice
+    A._paying = true;
     try {
       const before = ST.orders.find(x => x.id === oid);
       const hadPending = !!(before && before.items.some(i => !i.sentAt));
@@ -1342,13 +1503,14 @@ const A = {
         }
         A.printKOTDocuments(docs);
       }
-      toast(mode === 'payfirst' ? `${o.token ? o.token + ' #' + o.no : 'Order'} paid · ${fmt(o.total)} (${method}) · kitchen notified` : `Bill #${o.no} paid · ${fmt(o.total)} (${method}) ✓`);
+      toast(mode === 'payfirst' ? `${o.token ? o.token + ' #' + o.no : 'Order'} paid · ${fmt(o.total)} (${method}) · kitchen notified` : o.adv > o.total ? `Bill #${o.no} closed · ${fmt(o.adv - o.total)} given back (${method}) ✓` : `Bill #${o.no} paid · ${fmt(o.total - (o.adv || 0))} (${method}) ✓`);
       A.printBill(o);
-    } catch (e) { toast('⚠ ' + e.message); }
+    } catch (e) { toast('⚠ ' + e.message); if (/already paid/.test(e.message)) { closeModalFn(); await refresh(true); } }
+    finally { A._paying = false; }
   },
   payFirst(oid) { const o = ST.orders.find(x => x.id === oid); if (o) A_modals.pay(o, 'payfirst'); },
   async collect(oid) { try { const o = await api(`/api/orders/${oid}/collect`, { method: 'POST' }); await refresh(); toast(`${o.token ? o.token + ' #' + o.no : 'Order'} collected ✓`); } catch (e) { toast('⚠ ' + e.message); } },
-  tabPaid(no) { const b = (ST.todayPaid || []).find(x => x.no === no); if (b) toast(`${b.token || 'Bill #' + b.no} collected · ${fmt(b.total)} (${b.method || 'paid'}) ✓`); },
+  tabPaid(no) { const b = (ST.todayPaid || []).find(x => x.no === no); if (b) toast(`${b.token || 'Bill #' + b.no} collected${b.total == null ? '' : ` · ${fmt(b.total)} (${b.method || 'paid'})`} ✓`); },
   waiterAddOpen() { WADD = true; render(); setTimeout(() => { const el = $('#wb-new'); if (el) el.focus(); }, 30); },
   waiterAddClose() { WADD = false; render(); },
   waiterSuggest(el) {
@@ -1387,13 +1549,12 @@ const A = {
     try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiters: [...(o.waiters || []), v.slice(0, 40)] }) }); await refresh(); toast('Waiter added ✓'); }
     catch (e) { toast('⚠ ' + e.message); }
   },
-  async waiterRm(oid, i) {
+  waiterRm(oid, i) {
     const o = ST.orders.find(x => x.id === oid); if (!o) return;
-    const all = [o.waiter, ...(o.waiters || [])].filter(Boolean);
-    const rest = all.filter((_, idx) => idx !== i);
-    /* combined-chips model: chip 0 is the primary — removing it promotes the next one */
-    try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiter: rest[0] || '', waiters: rest.slice(1) }) }); await refresh(); }
-    catch (e) { toast('⚠ ' + e.message); await refresh(); }
+    const all = [o.waiter, ...(o.waiters || [])].filter(Boolean), rest = all.filter((_, idx) => idx !== i);
+    ask({ t: `Remove ${all[i]} from this order?`, y: 'Yes, remove', keep: false, p: rest.length ? `${esc(rest.join(', '))} stay${rest.length === 1 ? 's' : ''} on order #${o.no}.` : `Order #${o.no} will have no waiter. You can add one again.`,
+      /* combined-chips model: chip 0 is the primary — removing it promotes the next one */
+      fn: async () => { try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiter: rest[0] || '', waiters: rest.slice(1) }) }); } catch (e) { toast('⚠ ' + e.message); } await refresh(); } });
   },
   async tkSave(oid) {
     const t = document.getElementById('tk-time').value;
@@ -1419,10 +1580,9 @@ const A = {
     catch (e) { toast('⚠ ' + e.message); await refresh(); }
   },
   floorDelete(from) {
-    confirmModal(`Delete <b>${esc(from)}</b> and every table on it? Tables with open orders block this. Past bills keep their history.`, async () => {
-      try { await api('/api/floors', { method: 'POST', body: JSON.stringify({ from, op: 'delete' }) }); await refresh(); toast('Floor deleted'); }
-      catch (e) { toast('⚠ ' + e.message); }
-    }, 'Delete floor');
+    const n = ST.tables.filter(t => t.floor === from).length;
+    ask({ t: `Delete ${from}?`, y: 'Yes, delete floor', p: `Its <b>${n} table${n === 1 ? '' : 's'}</b> will be deleted too. Past bills do not change. A floor with an open order cannot be deleted.`,
+      fn: async () => { await api('/api/floors', { method: 'POST', headers: CONFIRMED, body: JSON.stringify({ from, op: 'delete' }) }); await refresh(); toast('Floor deleted'); } });
   },
   floorAdd() {
     const el = $('#nf-name'); const name = ((el || {}).value || '').trim();
@@ -1461,10 +1621,8 @@ const A = {
   },
   tableDelete(id) {
     const t = ST.tables.find(x => x.id === id); if (!t) return;
-    confirmModal(`Delete table <b>${esc(t.name)}</b>? Only possible when it has no open order.`, async () => {
-      try { await api(`/api/tables/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Table deleted'); }
-      catch (e) { toast('⚠ ' + e.message); }
-    }, 'Delete table');
+    ask({ t: `Delete table ${t.name}?`, y: 'Yes, delete table', p: `It disappears from ${esc(t.floor)}. Past bills do not change. A table with an open order cannot be deleted.`,
+      fn: async () => { await api(`/api/tables/${id}`, DEL); await refresh(); toast('Table deleted'); } });
   },
   async parcelSave(oid) {
     try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ parcelFlat: +document.getElementById('pf-flat').value || 0 }) }); closeModalFn(); await refresh(); toast('Packing charge saved ✓'); }
@@ -1522,6 +1680,15 @@ const A = {
     try { await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'color', type, name, color: $('#cat-colors').dataset.color }) }); closeModalFn(); await refresh(); toast('Color saved ✓'); }
     catch (e) { toast('⚠ ' + e.message); }
   },
+  /* before = the category it goes in front of, null = last. The screen follows at once, the server after it */
+  async catMove(type, name, before, undone, key) {
+    const L = catsOf(type), i = L.findIndex(c => c[0] === name), next = (L[i + 1] || [])[0] || null; if (i < 0 || next === before) return;
+    const [row] = L.splice(i, 1), at = L.findIndex(c => c[0] === (before || UNC)); L.splice(at < 0 ? L.length : at, 0, row);
+    const show = () => { if (!key) return; const g = $$(`.catlist[data-type="${type}"] .catrow`).find(r => r.dataset.name === name); if (g) g.querySelector('.catgrip').focus(); };
+    if (!MODAL_OPEN) render(); show();
+    try { await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'move', type, name, before }) }); await refresh(); show(); toast(undone ? `${name} is back in its old place` : `${name} moved`, undone ? null : () => A.catMove(type, name, next, true)); }
+    catch (e) { await refresh(true).catch(() => {}); toast('⚠ ' + e.message); }
+  },
   catDelete(el) { const r = el.closest('.catrow').dataset; return A.catReview({ type: r.type, name: r.name, mode: 'move', to: UNC }); },
   async catReview(d) {
     try {
@@ -1539,7 +1706,7 @@ const A = {
     const d = CATDEL, btn = $('#cd-yes'); if (!d || btn.disabled) return;
     btn.disabled = true;
     try {
-      const r = await api('/api/categories', { method: 'POST', body: JSON.stringify({ op: 'delete', type: d.type, name: d.name, count: d.use.count, mode: d.mode, to: d.to }) });
+      const r = await api('/api/categories', { method: 'POST', headers: CONFIRMED, body: JSON.stringify({ op: 'delete', type: d.type, name: d.name, count: d.use.count, mode: d.mode, to: d.to }) });
       CATDEL = null; closeModalFn(); await refresh();
       toast(`“${d.name}” deleted` + (r.moved ? ` · ${catWord(d.type, r.moved)} moved to ${d.to}` : r.deleted ? ` · ${catWord(d.type, r.deleted)} deleted` : ''));
     } catch (e) {
@@ -1561,15 +1728,15 @@ const A = {
       await refresh(); render(); toast('Expense saved ✓');
     } catch (e) { toast('⚠ ' + e.message); }
   },
-  async delExpense(id) {
-    confirmModal('Delete this expense entry permanently?', async () => {
-      try {
-        await api(`/api/expenses/${id}`, { method: 'DELETE' });
+  delExpense(id) {
+    const e = ((EXP && EXP.rows) || []).find(x => x.id === id); if (!e) return;
+    ask({ t: 'Delete this expense?', p: `<b>${esc(e.details || e.cat)}</b>, ${fmtMoney(e.amount)}, ${esc(fmtD(e.date))}. Your expense totals and account balance will change.`,
+      fn: async () => {
+        await api(`/api/expenses/${id}`, DEL);
         if (VIEW.name === 'expenses') await reloadFinance('expenses');
         if (VIEW.name === 'dash') { SUM = null; await loadSummary(); }
         await refresh(); render(); toast('Expense deleted');
-      } catch (e) { toast('⚠ ' + e.message); }
-    }, 'Delete');
+      } });
   },
   async accRange(r) { finSetRange(ACCR, r, ACC && ACC.start); await reloadFinance('account'); },
   async accNav(d) { finMoveRange(ACCR, d); await reloadFinance('account'); },
@@ -1605,7 +1772,11 @@ const A = {
       A.close(); await reloadFinance('account'); toast('Cash entry saved ✓');
     } catch (e) { toast('⚠ ' + e.message); }
   },
-  async delCash(id) { try { await api('/api/cash-entries/' + id, { method: 'DELETE' }); await reloadFinance('account'); toast('Entry removed'); } catch (e) { toast('⚠ ' + e.message); } },
+  delCash(id) {
+    const e = ((ACC && ACC.entries) || []).find(x => x.id === id); if (!e) return;
+    ask({ t: 'Delete this cash entry?', p: `<b>${esc(e.label)}</b>, cash ${e.dir === 'in' ? 'in' : 'out'}, ${fmtMoney(e.amount)}. Your account balance goes ${e.dir === 'in' ? 'down' : 'up'} by the same amount.`,
+      fn: async () => { await api('/api/cash-entries/' + id, DEL); await reloadFinance('account'); toast('Entry deleted'); } });
+  },
   printDaySheet() {
     if (!ACC) return;
     const t = ACC.totals;
@@ -1633,8 +1804,16 @@ const A = {
   menuSearch(q) { ADMQ = q; render(); const el = $('#adm-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
   optAdd() { optSync(); OPTEDIT.push({ g: '', raw: '', station: 'kitchen' }); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
   compAdd() { compSync(); COMPS.push({ raw: '', station: 'kitchen' }); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
-  compRm(i) { compSync(); COMPS.splice(i, 1); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); },
-  optRm(i) { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); },
+  compRm(i) {
+    compSync(); const names = (COMPS[i].raw || '').split('\n').map(x => x.trim()).filter(Boolean).join(', ');
+    ask({ t: 'Remove this row?', y: 'Yes, remove', keep: false, over: true, p: `${names ? `<b>${esc(names)}</b> ` : 'This empty row '}will be removed from the item. Nothing changes on the menu until you press Save.`,
+      fn: () => { compSync(); COMPS.splice(i, 1); const el = document.getElementById('compedit'); if (el) el.innerHTML = compsEditHTML(); } });
+  },
+  optRm(i) {
+    optSync(); const g = (OPTEDIT[i].g || '').trim();
+    ask({ t: g ? `Remove the ${g} options?` : 'Remove this option group?', y: 'Yes, remove', keep: false, over: true, p: 'Its choices will be removed from the item. Nothing changes on the menu until you press Save.',
+      fn: () => { optSync(); OPTEDIT.splice(i, 1); const el = document.getElementById('optedit'); if (el) el.innerHTML = optEditHTML(); } });
+  },
   async saveItem(id) {
     optSync();
     const parseComps = () => { compSync(); return COMPS.flatMap(r => (r.raw || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const mm = l.match(/^(.*?)\s*\|\s*(\d{1,2})\s*$/); return { name: (mm ? mm[1] : l).trim().slice(0, 40), qty: mm ? Math.max(1, +mm[2]) : 1, station: r.station === 'barista' ? 'barista' : 'kitchen' }; }).filter(c => c.name)); };
@@ -1648,7 +1827,11 @@ const A = {
     } catch (e) { toast('⚠ ' + e.message); }
   },
   async toggleItem(id, av) { await api(`/api/menu/${id}`, { method: 'PATCH', body: JSON.stringify({ available: av }) }); await refresh(); },
-  async delItem(id) { confirmModal('Delete this item from the menu? Past bills keep their records.', async () => { await api(`/api/menu/${id}`, { method: 'DELETE' }); closeModalFn(); await refresh(); toast('Item deleted'); }, 'Delete'); },
+  delItem(id) {
+    const m = ST.menu.find(x => x.id === id); if (!m) return;
+    ask({ t: `Delete ${m.name}?`, p: 'It disappears from the menu, so it cannot be ordered. Past bills do not change.',
+      fn: async () => { await api(`/api/menu/${id}`, DEL); await refresh(); toast('Item deleted'); } });
+  },
   /* settings */
   logoPick() {
     const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*';
@@ -1666,24 +1849,51 @@ const A = {
       img.src = url; };
     f.click();
   },
-  logoClear() { A._logoDraft = ''; const p = document.getElementById('logo-prev');
-    if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
-    toast('Logo cleared — press Save settings'); },
+  logoClear() {
+    if (!A._logoDraft && !ST.settings.logo) return toast('There is no logo to remove');
+    ask({ t: 'Remove the logo?', y: 'Yes, remove', keep: false, over: true, p: 'It will no longer print on bills and kitchen tickets. This happens when you press Save settings.',
+      fn: () => {
+        A._logoDraft = ''; const p = document.getElementById('logo-prev');
+        if (p) p.innerHTML = `<span style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:9px;border:1px dashed var(--line);color:var(--muted);font-size:9px;text-align:center">no logo</span>`;
+        toast('Logo cleared — press Save settings');
+      } });
+  },
   async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
   async billStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ billStyle: v }) }); await refresh(); toast('Bill print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotStyle: v }) }); await refresh(); toast('KOT print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotSendSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotSend: m }) }); await refresh(); toast('On send: ' + (m === 'latest' ? 'LATEST KOT ONLY' : 'FULL KOT')); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
-    const body = { name: $('#s-name').value, openingBalance: $('#s-ob') ? +$('#s-ob').value || 0 : undefined, addr: $('#s-addr') ? $('#s-addr').value : undefined, phone: $('#s-phone') ? $('#s-phone').value : undefined, vatRate: +$('#s-vat').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
+    const body = { name: $('#s-name').value, openingBalance: $('#s-ob') ? +$('#s-ob').value || 0 : undefined, addr: $('#s-addr') ? $('#s-addr').value : undefined, phone: $('#s-phone') ? $('#s-phone').value : undefined, vatRate: +$('#s-vat').value, svcRate: +$('#s-svc').value, tkLabel: $('#s-tk-label') ? $('#s-tk-label').value : undefined, tkParcelFee: $('#s-tk-fee') ? +$('#s-tk-fee').value || 0 : undefined, tkPayFirst: $('#s-tk-payfirst') ? $('#s-tk-payfirst').checked : undefined };
     if (A._logoDraft != null) body.logo = A._logoDraft;
-    await api('/api/settings', { method: 'POST', body: JSON.stringify(body) });
+    try { await api('/api/settings', { method: 'POST', headers: body.logo === '' ? CONFIRMED : {}, body: JSON.stringify(body) }); } catch (e) { return toast('⚠ ' + e.message); }
     A._logoDraft = null; await refresh(); toast('Settings saved ✓');
   },
   demo(op) {
-    if (op === 'clear') confirmModal('All orders, bills and expenses will be erased. Tables and menu stay. Use this when going live.', doDemo, 'Clear everything');
-    else confirmModal('Regenerate the sample sales, live tables and expenses?', doDemo, 'Reload demo');
-    async function doDemo() { await api('/api/demo', { method: 'POST', body: JSON.stringify({ op }) }); location.hash = '#/tables'; location.reload(); }
+    const go = async v => { await api('/api/demo', { method: 'POST', headers: CONFIRMED, body: JSON.stringify({ op, name: v.typed, staff: v.staff }) }); location.hash = '#/tables'; location.reload(); };
+    const name = String(ST.settings.name || '').trim();
+    if (op === 'clear') ask({ t: 'Start with real data?', n: 'No, not yet', y: 'Yes, start', keep: false, type: name, fn: go,
+      p: 'All sample orders, bills, expenses and cash entries are removed. Your menu, tables, categories and settings stay. A backup is made first.',
+      extra: '<label class="ask-check"><input type="checkbox" id="ask-staff"> Also remove all staff, with their attendance and pay records</label>' });
+    else ask({ t: 'Reload the sample data?', n: 'No, keep what I have', y: 'Yes, reload', keep: false, type: name, fn: go,
+      p: 'Everything here is replaced with new sample data, including the menu, tables and settings. A backup is made first.' });
+  },
+  /* recovery */
+  recAll() { RECALL = true; render(); },
+  async trashRestore(id) {
+    const t = REC.trash.find(x => x.id === id);
+    try { await api('/api/recovery/restore', { method: 'POST', body: JSON.stringify({ id }) }); toast(`${t.name} restored ✓`); } catch (e) { toast('⚠ ' + e.message); }
+    await loadRecovery(); await refresh(true);
+  },
+  async backupNow() {
+    try { await api('/api/backups', { method: 'POST' }); await loadRecovery(); render(); toast('Backup made ✓'); } catch (e) { toast('⚠ ' + e.message); }
+  },
+  async backupRestore(id) {
+    const b = REC.backups.find(x => x.id === id);
+    let i; try { i = await api('/api/backups/' + id); } catch (e) { return toast('⚠ ' + e.message); }
+    ask({ t: `Go back to ${fmtWhen(b.at)}?`, n: 'No, keep today’s data', y: 'Yes, restore', keep: false, type: String(ST.settings.name || '').trim(),
+      p: `This backup has <b>${i.bills.toLocaleString('en-IN')} paid bills</b>, ${i.expenses} expenses and ${i.items} menu items.${i.lastBill ? ` Its last bill was ${esc(fmtWhen(i.lastBill))}.` : ''}<br><br>Everything entered after it was made will disappear. A backup of how things are now is made first, so you can come back.`,
+      fn: async v => { await api(`/api/backups/${id}/restore`, { method: 'POST', headers: CONFIRMED, body: JSON.stringify({ name: v.typed }) }); location.reload(); } });
   },
 };
 window.A = A; window.A_modals = A_modals;
@@ -1691,9 +1901,11 @@ window.A = A; window.A_modals = A_modals;
 /* ---------- routing & polling ---------- */
 function viewHTML() {
   switch (VIEW.name) {
-    case 'tables': return vTables();
-    case 'takeaway': return vTakeaway();
-    case 'order': return vOrder();
+    case 'tables': return stopped() ? shell('Tables', POS_TABS, stopScreen()) : vTables();
+    case 'takeaway': return stopped() ? shell('Takeaway', POS_TABS, stopScreen()) : vTakeaway();
+    case 'order': case 'booking': return vOrder();
+    case 'bookings': return vBookings();
+    case 'bookset': return vBookSet();
     case 'kitchen': return vKitchen();
     case 'barista': return vBarista();
     case 'orders': return vOrders();
@@ -1705,24 +1917,31 @@ function viewHTML() {
     case 'menu': return vMenuAdmin();
     case 'staff': return vStaffHub();
     case 'settings': return vSettings();
+    case 'recovery': return vRecovery();
+    case 'internet': return vLink();
+    case 'people': return vPeople();
+    case 'roles': return vRoles();
+    case 'activity': return vActivity();
+    case 'organisation': return vOrganisation();
+    case 'none': return vNothing();
     default: return vTables();
   }
 }
 function render() {
   if (!ST) return;
-  const sc = $$('[data-sc]').map(el => el.scrollTop);
-  $('#app').innerHTML = viewHTML();
+  const sc = $$('[data-sc]').map(el => el.scrollTop), sx = $$('[data-sx]').map(el => el.scrollLeft), menus = () => $$('.nav .tabs, .sl-nav'), was = menus().map(el => [el.scrollLeft, (el.querySelector('.on') || {}).textContent]);
+  $('#app').innerHTML = viewHTML(); gate($('#app')); // access.js: leaves out what this person may not do
   $$('[data-sc]').forEach((el, i) => { if (sc[i] != null) el.scrollTop = sc[i]; });
+  $$('[data-sx]').forEach((el, i) => { if (sx[i] != null) el.scrollLeft = sx[i]; else bkScroll(el); }); // the day plan of the bookings
+  /* small screens: the menu scrolls sideways — keep its place, and show the open page after moving */
+  menus().forEach((el, i) => {
+    const on = el.querySelector('.on');
+    if (was[i] && on && was[i][1] === on.textContent) el.scrollLeft = was[i][0];
+    else if (on) el.scrollLeft += on.getBoundingClientRect().left + on.offsetWidth / 2 - el.getBoundingClientRect().left - el.clientWidth / 2;
+  });
 }
 function recalcOrder(o) {
-  const rate = (ST && ST.settings && ST.settings.vatRate) || 0;
-  const sub = o.items.reduce((s, i) => s + (i.price + (i.sel || []).reduce((t, x) => t + (x.d || 0), 0)) * i.qty, 0);
-  let disc = 0;
-  if (o.discType === 'pct') disc = Math.round(sub * Math.min(100, Math.max(0, +o.discVal || 0)) / 100);
-  else if (o.discType === 'amt') disc = Math.min(sub, Math.max(0, Math.round(+o.discVal || 0)));
-  const parcel = o.takeaway ? Math.max(0, Math.round(+o.parcelFlat || 0)) + o.items.reduce((s, i) => s + (i.pf || 0) * i.qty, 0) : 0;
-  const vat = Math.round((sub + parcel - disc) * rate / 100);
-  Object.assign(o, { sub, parcel, disc, vat, total: sub + parcel - disc + vat });
+  Object.assign(o, RL.totals(o, ST.settings)); // rules.js: the server counts the same way
 }
 function optimistic(oid, fn) {
   const idx = ST && ST.orders ? ST.orders.findIndex(x => x.id === oid) : -1;
@@ -1820,13 +2039,20 @@ async function route() {
   const seg = h.split('/').filter(Boolean);
   VIEW = { name: seg[0] || 'tables' };
   if (seg[0] === 't') { VIEW = { name: 'order', id: seg[1] }; }
-  else if (seg[0] === 'admin') {
-    VIEW = { name: seg[1] || 'dash' };
+  else if (seg[0] === 'b') VIEW = { name: 'booking', id: seg[1] };
+  else if (seg[0] === 'admin') VIEW = { name: seg[1] || 'dash' };
+  else if (!(VIEW.name in POS_PAGES)) VIEW = { name: 'tables' };
+  const may = allowedPage(VIEW.name);
+  if (may !== VIEW.name) { VIEW = { name: may }; if (may !== 'none') history.replaceState(null, '', '#' + pathOf(may)); }
+  if (VIEW.name in ADMIN_PAGES || VIEW.name in SET_PAGES) {
     if (VIEW.name === 'dash') await loadSummary();
     if (['account', 'sales', 'expenses'].includes(VIEW.name)) await reloadFinance(VIEW.name);
-    if (VIEW.name === 'staff') { VIEW.sub = seg[2] || 'dashboard'; await loadSL(); }
+    if (VIEW.name === 'recovery') { REC = null; RECALL = false; render(); await loadRecovery(); }
+    if (VIEW.name === 'internet') { PCP = null; render(); await loadLink(); }
+    if (VIEW.name === 'staff') { VIEW.sub = seg[1] === 'staff' && seg[2] || 'dashboard'; if (VIEW.sub === 'payroll' && !can('staff.pay')) VIEW.sub = 'dashboard'; await loadSL(); }
+    if (VIEW.name === 'people' || VIEW.name === 'roles') { render(); await loadAccess(); }
+    if (VIEW.name === 'activity') { LOG = null; render(); await loadLog(); }
   }
-  else if (!['tables', 'takeaway', 'orders', 'kitchen', 'barista', 'bills'].includes(VIEW.name)) VIEW = { name: 'tables' };
   render();
   const to = SCROLL_TO && $(SCROLL_TO); SCROLL_TO = null;
   if (to) to.scrollIntoView({ block: 'center' });
@@ -1840,34 +2066,49 @@ async function poll() {
     if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     const kotIds = VIEW.name === 'kitchen' ? () => ST.orders.filter(o => o.status !== 'paid' && o.items.some(i => i.sentAt)).map(o => o.id) : null;
     const before = kotIds ? kotIds() : null;
-    ST = await api('/api/state');
+    const got = await api('/api/state', ST.have ? { headers: { 'X-Have': ST.have } } : {});
+    if (got.same && ST) ST.meta.link = got.link; else if (!got.same) ST = got; // nothing new: only the main computer's state comes back
+    if (allowedPage(VIEW.name) !== VIEW.name) return route(); // the role was changed meanwhile
     let financeCurrent = true;
     if (VIEW.name === 'dash') await loadSummary();
     if (VIEW.name === 'account') financeCurrent = await loadAccount();
     if (VIEW.name === 'sales') financeCurrent = await loadSales();
     if (VIEW.name === 'expenses') financeCurrent = await loadExpenses();
     if (VIEW.name === 'staff') await loadSL();
+    if (VIEW.name === 'internet') await loadLink();
     if (financeCurrent) render();
     if (kotIds) {
       const after = kotIds();
       const fresh = after.filter(id => !before.includes(id));
-      if (prevKOT && fresh.length) toast('🔔 New KOT: ' + fresh.map(id => { const o = ST.orders.find(x => x.id === id); return o ? (o.takeaway ? 'Takeaway' : 'Table ' + (ST.tables.find(t => t.id === o.tableId) || {}).name) : ''; }).join(', '));
+      if (prevKOT && fresh.length) toast('🔔 New KOT: ' + fresh.map(id => { const o = ST.orders.find(x => x.id === id); return o ? (o.takeaway ? 'Takeaway' : placeName(o)) : ''; }).join(', '));
       prevKOT = after;
     }
     $('#offline').hidden = true;
+    await autoSend(); // bookings.js: food of a booking that is due
   } catch (e) { const el = $('#offline'); el.textContent = '⚠ ' + (e.message || 'Server unreachable, retrying…'); el.hidden = false; }
 }
-const pollDelay = () => (ST && ST.meta && ST.meta.cloud) ? 6000 : 2000;
-(function pollLoop() { setTimeout(async () => { if (!document.hidden) await poll(); pollLoop(); }, pollDelay()); })();
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ST && !MODAL_OPEN) poll(); });
+const restRule = () => (ST && ST.meta && ST.meta.rest) || null; // online on the free plan of the database, see rest() in ../access.js
+const pollDelay = () => restRule() ? restRule().poll * 1000 : (ST && ST.meta && ST.meta.cloud) ? 6000 : 2000;
+/* a page nobody touches stops asking, so the database can sleep. Any touch, key or mouse move wakes it */
+let TOUCHED = Date.now(), RESTING = false;
+const mayRest = () => { const r = restRule(); return !!r && Date.now() - TOUCHED > r.idle * 6e4 && (!('night' in r) || (r.night && !ST.orders.some(o => o.status !== 'paid' && !o.waiting))) && !dueNow(); };
+function setRest(on) { if (RESTING === on) return; RESTING = on; const el = $('#resting'); el.hidden = !on; }
+function wake() { TOUCHED = Date.now(); if (!RESTING) return; setRest(false); poll(); }
+['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(e => window.addEventListener(e, wake, { passive: true }));
+(function pollLoop() { setTimeout(async () => { if (mayRest()) setRest(true); else if (RESTING && dueNow()) setRest(false); if (!document.hidden && !RESTING) await poll(); pollLoop(); }, pollDelay()); })();
+document.addEventListener('visibilitychange', () => { if (document.hidden || !ST) return; TOUCHED = Date.now(); setRest(false); if (!MODAL_OPEN) poll(); });
 
 (async function boot() {
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r)); // sl.js must be ready too
   for (let i = 0; i < 40; i++) {
     try {
-      ST = await api('/api/state');
+      if (await showAuth()) await enter();
+      remind();
       $('#offline').hidden = true;
-      return route();
+      return;
     } catch (e) {
+      if (e.choose) return drawChoose();
+      if (e.status === 404 || e.status === 410) { $('#app').innerHTML = `<div class="boot"><div style="max-width:420px;text-align:center;line-height:20px;padding:0 20px">${esc(e.message)}</div></div>`; return; }
       $('#app').innerHTML = `<div class="boot">⚠ ${esc(e.message || 'Cannot reach the MegaPOS server.')}<br><span class="muted">Retrying… (${i + 1})</span></div>`;
       await new Promise(r => setTimeout(r, 3000));
     }
