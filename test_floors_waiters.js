@@ -96,7 +96,7 @@ const TS = Date.now().toString().slice(-5);
     ok(await page.evaluate(() => window.__printed >= 1), 'KOT printed on send');
     const kot = await page.evaluate(() => document.getElementById('print-root').innerHTML);
     ok(kot.includes('KITCHEN ORDER TICKET'), 'print-root is a KOT');
-    ok(await page.evaluate(() => !/\u09F3\s?\d/.test(document.querySelector('.kot-items') ? document.querySelector('.kot-items').textContent : 'X')), 'KOT shows no prices');
+    ok(await page.evaluate(() => { const e = document.querySelector('#print-root .kot-items') || document.querySelector('#print-root .kot .r-items'); return !!e && /\u09F3\s?\d/.test(e.textContent) && /\d+ x \d/.test(e.textContent); }), 'KOT shows prices like the bill: amount and "qty x unit"');
     ok(kot.includes('Handled') || kot.includes('KITCHEN'), 'kot header ok');
     // receipt preview via printBill
     await page.evaluate(id => A.printBill(id), oid);
@@ -133,6 +133,11 @@ const TS = Date.now().toString().slice(-5);
     await page.waitForTimeout(300);
 
     /* ---- 8. takeaway search (via a takeaway tab) ---- */
+    await page.evaluate(() => A.takeaway());
+    await page.waitForSelector('#tk-n');
+    await page.fill('#tk-n', 'TK search probe');
+    await page.locator('#modal-root .macts .btn', { hasText: 'Create' }).click();
+    await page.waitForSelector('.tkbar', { timeout: 8000 });
     await page.evaluate(() => A.go('/takeaway'));
     await page.waitForSelector('.tk-tab');
     const t0 = await page.locator('.tk-tab .tt-tok').first().innerText();

@@ -129,7 +129,7 @@ const labels = job => job.labels || [...new Set((job.text.match(/ticket \d+(?!\d
     await send(first.id);
     job = await lastJob();
     ok((await jobs()).length === 2 && labels(job).join(',') === 'ticket 1,ticket 2', 'FULL KOT second send is one new job labelled TICKET 1 and TICKET 2');
-    ok(job.text.includes(env.kitchen[0].name) && job.text.includes(env.kitchen[1].name) && job.text.includes('2×'), 'FULL KOT second ticket repeats the original item and adds the new quantity');
+    ok(job.text.includes(env.kitchen[0].name) && job.text.includes(env.kitchen[1].name) && job.text.includes('2 x '), 'FULL KOT second ticket repeats the original item and adds the new quantity');
 
     await addItem(first.id, env.kitchen[2].id);
     await send(first.id);

@@ -411,6 +411,10 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .kot-items{border-top:1px dashed #999;margin-top:6px;padding-top:4px}
 .kot-row{display:flex;gap:8px;font-size:13.5px;font-weight:650;line-height:22px}
 .kot-row .kot-qty{width:26px;flex:0 0 26px}
+/* KOT items use the bill's two-line price rows, so they stack instead of flexing */
+#print-root .kot-row.r-bl, #print-root .kot-row.rc-bl{display:block;line-height:1.35}
+#print-root .rcpt1.kot .r-bl{padding:3.1px 0}
+#print-root .kot-row .r-bl1 .nm b, #print-root .kot-row .rc-bl1 .nm b{font-weight:650}
 
 /* ---------- waiter suggestions dropdown ---------- */
 .wwrap{position:relative;display:inline-flex;flex:1;min-width:170px;flex-direction:column}
@@ -775,8 +779,12 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 
 /* v0.3: the full notifications page */
 .ntf-list{display:flex;flex-direction:column}
-.ntf-row{display:flex;align-items:flex-start;gap:11px;padding:13px 2px;border-bottom:1px solid var(--line)}
+.ntf-row{display:flex;align-items:flex-start;gap:11px;padding:13px 2px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
+.ntf-row:hover{background:#FAFAFC}
 .ntf-row:last-child{border-bottom:0}
+/* a notification's target row flashes when the notification opens it */
+.ntf-flash{animation:ntfflash 1.3s ease-in-out 2}
+@keyframes ntfflash{0%,100%{background:transparent}50%{background:#F1EBFF}}
 .ntf-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-size:15px;flex:none;background:#F1EBFF}
 .ntf-ic.due{background:#FFF4DC}
 .ntf-ic.rec{background:#E8F1FF}

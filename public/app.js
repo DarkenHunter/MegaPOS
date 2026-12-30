@@ -18,7 +18,7 @@ function bellHTML() {
   const un = bellUnread(), n = un.length;
   const drop = !BELL_OPEN ? '' : `<div class="bell-drop" role="dialog" aria-label="Notifications">
     <div class="bell-h"><b>Notifications</b>${n ? `<button type="button" class="lnk" onclick="A.bellReadAll()">Mark all read</button>` : ''}</div>
-    <div class="bell-list">${n ? un.map(r => `<button type="button" class="bell-item" onclick="A.bellRead('${esc(r.id)}')"><span class="bell-ic ${r.kind}">${r.kind === 'due' ? '⏳' : r.kind === 'rec' ? '🔁' : '📅'}</span><span class="bell-tx"><b>${esc(r.title)}</b><small>${esc(r.sub || '')}</small></span><span class="bell-x" title="Mark read">✓</span></button>`).join('') : '<div class="bell-empty">Nothing needs attention right now.</div>'}</div>
+    <div class="bell-list">${n ? un.map(r => `<button type="button" class="bell-item" onclick="A.bellOpen('${esc(r.id)}')"><span class="bell-ic ${r.kind}">${r.kind === 'due' ? '⏳' : r.kind === 'rec' ? '🔁' : '📅'}</span><span class="bell-tx"><b>${esc(r.title)}</b><small>${esc(r.sub || '')}</small></span><span class="bell-x" title="Open and mark read">›</span></button>`).join('') : '<div class="bell-empty">Nothing needs attention right now.</div>'}</div>
     <div class="bell-f"><button type="button" class="lnk" onclick="A.bellClose();A.go('/admin/notifications')">All notifications ›</button>${SET_PAGES.bookset() ? `<button type="button" class="lnk" onclick="A.bellClose();A.go('/admin/bookset')">Settings ›</button>` : ''}</div></div>`;
   return `<span class="bellwrap"><button type="button" class="circ bellbtn ${n ? 'has' : ''}" title="Notifications" aria-label="Notifications${n ? ', ' + n + ' unread' : ''}" onclick="A.bellToggle()"><svg class="i" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>${n ? `<span class="bell-count">${n > 9 ? '9+' : n}</span>` : ''}</button>${drop}</span>`;
 }
@@ -580,7 +580,7 @@ function vNotifications() {
   const list = rows.length ? rows.map(r => {
     const un = isUn(r);
     const when = new Date(r.at).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    return `<div class="ntf-row${un ? '' : ' is-read'}"><span class="ntf-ic ${r.kind}">${r.kind === 'due' ? '⏳' : r.kind === 'rec' ? '🔁' : '📅'}</span><span class="ntf-tx"><b>${esc(r.title)}</b><small>${esc(r.sub || '')}</small></span><span class="ntf-when">${esc(when)}</span>${un ? `<button type="button" class="ntf-read" onclick="A.bellRead('${esc(r.id)}')">Mark read</button><span class="ntf-dot" title="Unread" aria-label="Unread"></span>` : ''}</div>`;
+    return `<div class="ntf-row${un ? '' : ' is-read'}" role="button" tabindex="0" onclick="A.bellOpen('${esc(r.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.bellOpen('${esc(r.id)}')}"><span class="ntf-ic ${r.kind}">${r.kind === 'due' ? '⏳' : r.kind === 'rec' ? '🔁' : '📅'}</span><span class="ntf-tx"><b>${esc(r.title)}</b><small>${esc(r.sub || '')}</small></span><span class="ntf-when">${esc(when)}</span>${un ? `<button type="button" class="ntf-read" onclick="event.stopPropagation();A.bellRead('${esc(r.id)}')">Mark read</button><span class="ntf-dot" title="Unread" aria-label="Unread"></span>` : ''}</div>`;
   }).join('') : '<div class="fin-empty">No notifications yet. Booking reminders and due-expense reminders appear here and stay after you read them.</div>';
   return shell('Notifications', ADMIN_TABS, `<div class="fin-page">
     ${finHead('Notifications', 'Everything the bell has raised — read and unread', unread ? `<button type="button" class="fin-btn" onclick="A.bellReadAll()">Mark all read</button>` : '')}
@@ -703,7 +703,7 @@ function vDiscounts() {
     ${finHead('Sales · Discounts', 'Campaign discounts and knowing-the-owner discounts, totalled separately', `<div class="seg"><button type="button" onclick="A.salesTab('perf')">Overview</button><button type="button" class="on" onclick="A.salesTab('disc')">Discounts</button></div>`)}
     <div class="fin-toolbar">${finRanges(SALR.range, 'salesRange')}${period}</div>
     <div class="fin-metrics">${finMetric('Total discounts given', '−' + fmtMoney(d.total), `Across ${d.bills} discounted bill${d.bills === 1 ? '' : 's'}`, 'negative')}${finMetric('Campaign (coupon)', '−' + fmtMoney(d.campTotal), `${pct(d.campTotal)}% of total · ${campBills} bill${campBills === 1 ? '' : 's'}`, 'camp')}${finMetric('Knowing owner (reference)', '−' + fmtMoney(d.knowTotal), `${pct(d.knowTotal)}% of total · ${knowBills} bill${knowBills === 1 ? '' : 's'} · ${knowNames} name${knowNames === 1 ? '' : 's'}`, 'know')}${finMetric('Unattributed manual', '−' + fmtMoney(d.plainTotal), `${pct(d.plainTotal)}% of total · ${plainBills} bill${plainBills === 1 ? '' : 's'} · no reason written`, 'plain')}</div>
-    <section class="fin-card" style="margin-bottom:14px"><div class="fin-card-head"><div><div class="fin-card-title">Breakdown by ${mode === 'camp' ? 'campaign' : 'reference'}</div><div class="fin-card-subtitle">Click a row to filter the bills below${filt ? ` · showing “${esc(filt)}”` : ''}</div></div><div class="seg"><button type="button" class="${mode === 'camp' ? 'on' : ''}" onclick="A.discMode('camp')">By campaign</button><button type="button" class="${mode === 'ref' ? 'on' : ''}" onclick="A.discMode('ref')">By reference</button></div></div><div class="fin-sales-list">${bars}</div>${filt ? `<div class="fin-note"><button type="button" class="fin-btn" onclick="A.discFilter('')">Clear filter</button></div>` : ''}<div class="fin-note">${note}</div></section>
+    <section class="fin-card fin-table-card"><div class="fin-table-head"><div><div class="fin-card-title">Breakdown by ${mode === 'camp' ? 'campaign' : 'reference'}</div><div class="fin-card-subtitle">Click a row to filter the bills below${filt ? ` · showing “${esc(filt)}”` : ''}</div></div><div class="seg"><button type="button" class="${mode === 'camp' ? 'on' : ''}" onclick="A.discMode('camp')">By campaign</button><button type="button" class="${mode === 'ref' ? 'on' : ''}" onclick="A.discMode('ref')">By reference</button></div></div><div class="fin-sales-list">${bars}</div><div class="fin-note" style="margin:12px 18px 16px">${filt ? `<button type="button" class="fin-btn" onclick="A.discFilter('')" style="margin-right:8px">Clear filter</button>` : ''}${note}</div></section>
     <section class="fin-card fin-table-card"><div class="fin-table-head"><div><div class="fin-card-title">Discounted bills${filt ? ` · ${esc(filt)}` : ''}</div><div class="fin-card-subtitle">The “Why” column is the split: campaign, knowing owner, or unattributed · click a row to open the bill</div></div><span class="fin-badge purple">${rows.length} row${rows.length === 1 ? '' : 's'}</span></div><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Bill</th><th>Date</th><th>Channel</th><th>Kind</th><th>Why</th><th>Coupon</th><th>Reference</th><th>Given by</th><th class="num">Base</th><th class="num">Discount</th></tr></thead><tbody>${billRows || '<tr><td colspan="10"><div class="fin-empty">No discounted bills in this period.</div></td></tr>'}</tbody><tfoot><tr><td colspan="9">Total shown</td><td class="num fin-negative">−${fmtMoney(rows.reduce((s, r) => s + r.disc, 0))}</td></tr></tfoot></table></div></section>
   </div>`, true);
 }
@@ -711,7 +711,7 @@ function vDiscounts() {
 function expDueBar() {
   const due = EXP.dueAll || []; if (!due.length) return '';
   const today = dayNow(), total = due.reduce((s, e) => s + e.amount, 0), may = can('exp.edit');
-  const rows = due.map(e => { const dd = e.dueDate || e.date, over = dd < today; return `<div class="fin-upcoming-row"><div><div class="fin-upcoming-label">${esc(e.details || e.cat)} <span class="fin-badge" style="background:${expColor(e.cat)}1F"><span class="dot" style="background:${expColor(e.cat)}"></span>${esc(e.cat)}</span></div><div class="fin-upcoming-date">Entered ${esc(fmtD(e.date))} · due <b style="${over ? 'color:var(--red)' : ''}">${esc(fmtD(dd))}${over ? ' · overdue' : ''}</b></div></div><div class="fin-upcoming-amount">${fmtMoney(e.amount)}</div>${may ? `<button type="button" class="fin-btn" onclick="A.expPay('${e.id}')">Mark paid</button>` : ''}</div>`; }).join('');
+  const rows = due.map(e => { const dd = e.dueDate || e.date, over = dd < today; return `<div class="fin-upcoming-row" data-exp="${e.id}"><div><div class="fin-upcoming-label">${esc(e.details || e.cat)} <span class="fin-badge" style="background:${expColor(e.cat)}1F"><span class="dot" style="background:${expColor(e.cat)}"></span>${esc(e.cat)}</span></div><div class="fin-upcoming-date">Entered ${esc(fmtD(e.date))} · due <b style="${over ? 'color:var(--red)' : ''}">${esc(fmtD(dd))}${over ? ' · overdue' : ''}</b></div></div><div class="fin-upcoming-amount">${fmtMoney(e.amount)}</div>${may ? `<button type="button" class="fin-btn" onclick="A.expPay('${e.id}')">Mark paid</button>` : ''}</div>`; }).join('');
   return `<section class="fin-card" style="margin-bottom:14px;border:1px solid #F5C98A;background:#FFFBF2"><div class="fin-card-head"><div><div class="fin-card-title">⏳ Due expenses — not paid yet</div><div class="fin-card-subtitle">Money counts on the day it is paid. A reminder shows daily until then.</div></div><span class="fin-badge warning">${due.length} · ${fmtMoney(total)}</span></div><div class="fin-upcoming">${rows}</div></section>`;
 }
 function vExpenses() {
@@ -740,7 +740,7 @@ function vExpenses() {
     const share = EXP.total ? amount / EXP.total * 100 : 0;
     return `<div class="fin-category-row"><div class="fin-category-name"><span class="dot" style="background:${expColor(cat)}"></span>${esc(cat)}</div><div class="fin-category-value">${fmtMoney(amount)}</div><div class="fin-category-track"><span style="width:${share}%;background:${expColor(cat)}"></span></div><div class="fin-category-share">${Math.round(share)}% of spending</div></div>`;
   }).join('')}</div>` : '<div class="fin-empty">No category spending in this period.</div>';
-  const upcoming = (EXP.comingUp || []).length ? `<div class="fin-upcoming">${EXP.comingUp.map(r => `<div class="fin-upcoming-row"><div style="flex:1;min-width:0"><div class="fin-upcoming-label">${esc(r.label)} <span class="fin-badge" style="background:${expColor(r.cat || 'Other')}1F"><span class="dot" style="background:${expColor(r.cat || 'Other')}"></span>${esc(r.cat || 'Other')}</span></div><div class="fin-upcoming-date">Due ${esc(fmtD(r.due))} · day ${r.dom} each month${r.note ? ' · ' + esc(r.note) : ''}</div></div><div class="fin-upcoming-amount">${fmtMoney(r.amount)}</div>${can('exp.edit') ? `<button type="button" class="fin-icon-btn" title="Edit" aria-label="Edit recurring ${esc(r.label)}" onclick="A.recModal('${r.id}')">✎</button><button type="button" class="fin-icon-btn" title="Delete" aria-label="Delete recurring ${esc(r.label)}" onclick="A.recDel('${r.id}')">✕</button>` : ''}</div>`).join('')}</div>` : '<div class="fin-empty">No recurring costs yet. Add rent, salary or a bill that repeats every month.</div>';
+  const upcoming = (EXP.comingUp || []).length ? `<div class="fin-upcoming">${EXP.comingUp.map(r => `<div class="fin-upcoming-row" data-rec="${r.id}"><div style="flex:1;min-width:0"><div class="fin-upcoming-label">${esc(r.label)} <span class="fin-badge" style="background:${expColor(r.cat || 'Other')}1F"><span class="dot" style="background:${expColor(r.cat || 'Other')}"></span>${esc(r.cat || 'Other')}</span></div><div class="fin-upcoming-date">Due ${esc(fmtD(r.due))} · day ${r.dom} each month${r.note ? ' · ' + esc(r.note) : ''}</div></div><div class="fin-upcoming-amount">${fmtMoney(r.amount)}</div>${can('exp.edit') ? `<button type="button" class="fin-icon-btn" title="Edit" aria-label="Edit recurring ${esc(r.label)}" onclick="A.recModal('${r.id}')">✎</button><button type="button" class="fin-icon-btn" title="Delete" aria-label="Delete recurring ${esc(r.label)}" onclick="A.recDel('${r.id}')">✕</button>` : ''}</div>`).join('')}</div>` : '<div class="fin-empty">No recurring costs yet. Add rent, salary or a bill that repeats every month.</div>';
   return shell('Expenses', ADMIN_TABS, `<div class="fin-page">
     ${finHead('Expenses', 'Spending, category trends and upcoming recurring costs', '<button type="button" class="fin-btn" onclick="A.catSettings(\'expense\')">Categories</button><button type="button" class="fin-btn primary" onclick="A.expModal()">＋ Add expense</button>')}
     <div class="fin-toolbar">${finRanges(EXPR.range, 'expRange')}${period}</div>
@@ -1254,13 +1254,13 @@ function kotGroups(o, station) {
     if (comps) {
       const inSt = comps.filter(c => (c.station || 'kitchen') === station);
       if (!inSt.length) {
-        selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, ...meta(i) }));
+        selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, price: x.d || 0, ...meta(i) }));
         return;
       }
-      out.push({ qty: i.qty, name: i.name, children: inSt.map(c => ({ qty: c.qty || 1, name: c.name })), sel: selHere, note: i.note, ...meta(i) });
+      out.push({ qty: i.qty, name: i.name, children: inSt.map(c => ({ qty: c.qty || 1, name: c.name })), sel: selHere, note: i.note, price: i.price, ...meta(i) });
     } else {
-      if ((i.station || 'kitchen') === station) out.push({ qty: i.qty, name: i.name, children: [], sel: selHere, note: i.note, ...meta(i) });
-      else selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, ...meta(i) }));
+      if ((i.station || 'kitchen') === station) out.push({ qty: i.qty, name: i.name, children: [], sel: selHere, note: i.note, price: i.price, ...meta(i) });
+      else selHere.forEach(x => out.push({ qty: i.qty, name: `${x.g}: ${x.l}`, children: [], sel: [], note: null, price: x.d || 0, ...meta(i) }));
     }
   });
   return out;
@@ -1271,7 +1271,7 @@ function kotGroupsAll(o) {
   const out = [];
   (o.items || []).filter(i => i.sentAt).forEach(i => {
     const comps = (i.components || []).length ? i.components : [];
-    out.push({ qty: i.qty, name: i.name, bt: i.batchNo || i.batch || i.sentAt, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
+    out.push({ qty: i.qty, name: i.name, bt: i.batchNo || i.batch || i.sentAt, children: comps.map(c => ({ qty: c.qty || 1, name: c.name, cafe: c.station === 'barista' })), sel: i.sel || [], note: i.note, price: i.price, cafe: (i.station || 'kitchen') === 'barista' || comps.some(c => c.station === 'barista') });
   });
   return out;
 }
@@ -1338,9 +1338,10 @@ function kotTicketHTML(o, items, kind) {
   const dstr = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short' }).toUpperCase();
   const tstr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
   const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
+  /* items carry the same two-line prices as the bill: name … amount, then "qty x unit" */
   const row = i => style1
-    ? `<div class="r-it kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`
-    : `<div class="kot-row"><span class="kot-qty">${i.qty}×</span><span><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</span></div>`;
+    ? `<div class="r-bl kot-row"><div class="r-bl1"><span class="nm"><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="r-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</div>`
+    : `<div class="rc-bl kot-row"><div class="rc-bl1"><span class="nm"><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</div>`;
   const body = bts.map(bt => `<div class="kot-batch-label">Ticket ${ticketNo(bt)}</div>${items.filter(i => btOf(i) === bt).map(row).join('')}`).join('');
   const meta = `<div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
     ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(tname)}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}<div>${noOf(o)} · ${wline}</div>`}`;
@@ -1972,6 +1973,23 @@ const A = {
   bellClose() { BELL_OPEN = false; },
   bellRead(id) { BELL_READ.add(id); bellSaveRead(); BELL_LAST = bellUnread().length; render(); },
   bellReadAll() { bellUnread().forEach(r => BELL_READ.add(r.id)); bellSaveRead(); BELL_LAST = 0; render(); },
+  /* pressing a notification opens what it is about: a booking reminder opens that booking,
+     a due or recurring reminder opens Expenses and points at the exact row */
+  bellOpen(id) {
+    this.bellClose(); this.bellRead(id);
+    const r = ((ST && ST.reminders) || []).find(x => x.id === id) || BELL_LOG.find(x => x.id === id);
+    const kind = r ? r.kind : /^due:/.test(id) ? 'due' : /^rec:/.test(id) ? 'rec' : 'booking';
+    const parts = id.split(':');
+    if (kind === 'booking') { A.go('/b/' + parts[parts.length - 1]); return; }
+    A.go('/admin/expenses');
+    const sel = kind === 'due' ? `[data-exp="${parts[1]}"]` : `[data-rec="${parts[1]}"]`;
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = document.querySelector(sel);
+      if (el) { clearInterval(t); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('ntf-flash'); setTimeout(() => el.classList.remove('ntf-flash'), 2600); }
+      else if (++tries > 24) clearInterval(t);
+    }, 150);
+  },
   cashModal(dir) {
     const date = ACCR.range === 'day' ? (ACCR.date || (ACC && ACC.start) || dayNow()) : dayNow();
     modal(`<h3>${dir === 'in' ? 'Cash in — add to hand' : 'Cash out — paid from hand'}</h3>
