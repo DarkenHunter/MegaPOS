@@ -1,7 +1,7 @@
 /* MegaPOS — core logic: constants, helpers, seed data, dashboard math. Pure functions only. */
 const roles = require('./roles'), RL = require('./public/rules');
 const TZ = 'Asia/Dhaka';
-const VERSION = 'v0.2.2-a'; // shown in Settings
+const VERSION = 'v0.2.3-a'; // shown in Settings
 
 /* ---------- time helpers (all "days" are Asia/Dhaka days) ---------- */
 let _fmtDay = null, _fmtHM = null;
@@ -498,7 +498,7 @@ function migrateKotBatchNumbers(db) {
 /* Uncategorized is always the last category, in both lists, whatever was added or put back */
 const uncLast = l => { const i = l.findIndex(c => String(c[0]).toLowerCase() === 'uncategorized'); if (i >= 0 && i < l.length - 1) l.push(l.splice(i, 1)[0]); return l; };
 const ensureUnc = db => { [db.cats, db.expCats].forEach(l => { if (Array.isArray(l) && !l.some(c => String(c[0]).toLowerCase() === 'uncategorized')) l.push([UNCATEGORIZED, UNC_COLOR]); }); };
-const DB_VERSION = 19;
+const DB_VERSION = 20;
 function migrateMenu(db) {
   if (db.menuVer >= DB_VERSION) return;
   migrateTo14(db);
@@ -527,6 +527,8 @@ function migrateMenu(db) {
     if (!Number.isFinite(r.amount)) r.amount = 0;
   });
   if (typeof s.notifs.recOn !== 'boolean') s.notifs.recOn = true;
+  /* v20 — KOT "Show money" toggle: prices print like the bill unless switched off */
+  if (typeof s.kotMoney !== 'boolean') s.kotMoney = true;
   db.menuVer = DB_VERSION;
 }
 function migrateTo14(db) {

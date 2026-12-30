@@ -329,7 +329,7 @@ async function uiTest() {
     await page.fill('#ask-in', 'wrong'); const still = await page.isDisabled('#ask-yes'); await page.fill('#ask-in', s.settings.name);
     ok(still && await page.isEnabled('#ask-yes'), 'the wrong name keeps it locked, the right one opens it'); await page.click('#ask-no');
     await go('/admin/settings');
-    ok(/v0\.2\.1-a/.test(await page.locator('#s-data').textContent()), 'Settings shows the version v0.2.1-a');
+    ok(new RegExp(core.VERSION.replace(/\./g, '\\.')).test(await page.locator('#s-data').textContent()), 'Settings shows the version ' + core.VERSION);
 
     console.log('A double tap on Pay');
     s = await state(); const t3 = s.tables.find(t => !s.orders.some(o => o.tableId === t.id && o.status !== 'paid')), d = await mk(t3.id, 1, true);

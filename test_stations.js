@@ -313,6 +313,22 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.locator('#s-kot-seg button', { hasText: 'SPLIT' }).click();
     await page.waitForFunction(() => ST.settings.kotMode === 'split', undefined, { timeout: 8000 });
     ok(true, 'SPLIT mode restored');
+    /* ---- 7b. Show money toggle: off = old price-less KOT, on = bill prices ---- */
+    await page.waitForSelector('#s-kot-money');
+    ok(await page.evaluate(() => ST.settings.kotMoney === true && document.querySelector('#s-kot-money').classList.contains('on')), 'Show money defaults ON');
+    await page.locator('#s-kot-money').click();
+    await page.waitForFunction(() => ST.settings.kotMoney === false, undefined, { timeout: 8000 });
+    ok(true, 'Show money OFF saved instantly');
+    await page.evaluate(id => A.reprintKOT(id), oid);
+    await page.waitForTimeout(400);
+    const noMoney = await page.evaluate(() => document.getElementById('print-root').innerHTML);
+    ok(!noMoney.includes('৳') && !noMoney.includes('r-bl2') && /class="r-it kot-row"/.test(noMoney) && noMoney.includes('kot-qty'), 'money OFF: KOT prints the old price-less rows (qty× column, no amounts)');
+    await page.waitForSelector('#s-kot-money');
+    await page.locator('#s-kot-money').click();
+    await page.waitForFunction(() => ST.settings.kotMoney === true, undefined, { timeout: 8000 });
+    await page.evaluate(id => A.reprintKOT(id), oid);
+    await page.waitForTimeout(400);
+    ok(await page.evaluate(() => { const h = document.getElementById('print-root').innerHTML; return h.includes('৳') && h.includes('r-bl2'); }), 'money ON: KOT prices return');
     /* ---- 7c. print roll size 57/80 ---- */
     await page.waitForSelector('#s-roll-seg');
     ok(await page.evaluate(() => (ST.settings.rollSize || '57') === '57'), 'default roll size 57');
@@ -378,6 +394,14 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
     await page.waitForTimeout(300);
     ok(await page.evaluate(() => !!document.querySelector('#print-root .rcpt.kot') && !document.querySelector('#print-root .rcpt1')), 'KOT style 2 renders previous design');
     ok(await page.evaluate(() => { const e = document.querySelector('#print-root .rcpt.kot .rc-bl2'); return !!e && /^\d+ x [\d,]+$/.test(e.textContent.trim()); }), 'KOT style 2 carries "qty x unit" prices like the bill');
+    /* Show money off in style 2 -> old price-less rows, then back on */
+    await page.locator('#s-kot-money').click();
+    await page.waitForFunction(() => ST.settings.kotMoney === false, undefined, { timeout: 8000 });
+    await page.evaluate(id => A.reprintAll(id), oid);
+    await page.waitForTimeout(300);
+    ok(await page.evaluate(() => { const r = document.getElementById('print-root'); return !r.innerHTML.includes('৳') && !r.querySelector('.rc-bl2') && !!r.querySelector('.rcpt.kot .kot-row .kot-qty'); }), 'KOT style 2 money OFF: old price-less rows');
+    await page.locator('#s-kot-money').click();
+    await page.waitForFunction(() => ST.settings.kotMoney === true, undefined, { timeout: 8000 });
     /* back to style 1 (default) */
     await page.locator('#s-bstyle-seg button', { hasText: 'Style 1' }).click();
     await page.waitForFunction(() => ST.settings.billStyle === '1', undefined, { timeout: 8000 });
@@ -504,7 +528,7 @@ const ok = (c, m) => { if (c) { P++; console.log('  \u2713 ' + m); } else { F++;
       const st = await (await fetch('/api/state')).json();
       for (const o of st.orders.filter(o => o.customerName === 'Barista probe' && o.status !== 'paid')) await fetch('/api/orders/' + o.id + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
       if (OID && st.orders.find(o => o.id === OID && o.status !== 'paid')) await fetch('/api/orders/' + OID + '?force=1', { method: 'DELETE', headers: { 'X-Confirm': '1' } });
-      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', addr: '', phone: '' }) });
+      await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kotMode: 'split', billStyle: '1', kotStyle: '1', kotMoney: true, addr: '', phone: '' }) });
     }, oid);
     ok(await page.evaluate(async () => (await (await fetch('/api/state')).json()).settings.kotMode) === 'split', 'kotMode restored to split');
 

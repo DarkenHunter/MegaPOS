@@ -305,6 +305,7 @@ async function serve(req, res, url, p, m) {
         if ('rollSize' in body) db.settings.rollSize = body.rollSize === '80' ? '80' : '57';
         if ('billStyle' in body) db.settings.billStyle = body.billStyle === '2' ? '2' : '1';
         if ('kotStyle' in body) db.settings.kotStyle = body.kotStyle === '2' ? '2' : '1';
+        if ('kotMoney' in body) db.settings.kotMoney = !!body.kotMoney;
         if ('addr' in body) db.settings.addr = String(body.addr || '').trim().slice(0, 120);
         if ('phone' in body) db.settings.phone = String(body.phone || '').trim().slice(0, 30);
         if ('openingBalance' in body) { const v = Math.max(-1000000000, Math.min(1000000000, Math.round(+body.openingBalance || 0))); const o = db.settings.openingByMethod || { Cash: 0, bKash: 0, Nagad: 0, Card: 0, Bank: 0 }; o.Cash = v; db.settings.openingByMethod = o; db.settings.openingBalance = core.METHODS.reduce((t, k) => t + (+o[k] || 0), 0); }

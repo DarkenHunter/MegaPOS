@@ -818,6 +818,11 @@ function vSettings() {
           <button type="button" class="${(ST.settings.kotSend || 'latest') === 'latest' ? 'on' : ''}" onclick="A.kotSendSet('latest')">LATEST KOT ONLY</button>
         </div>
         <div class="muted" style="font-size:10.5px;line-height:16px;margin-top:8px"><b>LATEST KOT ONLY</b> prints only the items sent now, labelled TICKET 1, TICKET 2, TICKET 3… by send. <b>FULL KOT</b> reprints the affected station’s complete history with every earlier ticket on the same page. Manual reprints and pay-first always print the full order.</div></div>
+      <div class="field" style="margin-top:14px"><label>Show money on KOT</label>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
+          <button type="button" class="sw ${ST.settings.kotMoney !== false ? 'on' : ''}" id="s-kot-money" title="Show money on KOT" onclick="A.kotMoneySet(${ST.settings.kotMoney !== false ? 'false' : 'true'})"><i></i></button>
+          <span class="muted" style="font-size:10.5px;line-height:16px">${ST.settings.kotMoney !== false ? 'On — every item prints its amount and “qty x unit”, same as the bill.' : 'Off — no prices on the KOT: items and quantities only, like the old kitchen ticket.'}</span>
+        </div></div>
     </div>
     <div class="card" style="padding:16px">
       <div class="ch">Print roll size</div>
@@ -1338,10 +1343,16 @@ function kotTicketHTML(o, items, kind) {
   const dstr = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short' }).toUpperCase();
   const tstr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
   const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
-  /* items carry the same two-line prices as the bill: name … amount, then "qty x unit" */
-  const row = i => style1
-    ? `<div class="r-bl kot-row"><div class="r-bl1"><span class="nm"><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="r-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid r-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</div>`
-    : `<div class="rc-bl kot-row"><div class="rc-bl1"><span class="nm"><b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${(i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : ''}</div>`;
+  /* Show money on: items carry the same two-line prices as the bill (name … amount, then "qty x unit").
+     Show money off: the old price-less kitchen row — leading qty× column, no amounts. */
+  const money = ST.settings.kotMoney !== false;
+  const inner = i => `<b>${esc(i.name)}</b>${kind === 'all' && i.cafe ? CUPMARK : ''}${(i.sel || []).map(x => ` <span class="${style1 ? 'r-chip' : 'selchip'}">${esc(x.l)}</span>`).join('')}${i.note ? `<span class="note">· ${esc(i.note)}</span>` : ''}`;
+  const kids = i => (i.children || []).length ? `<div class="kot-kids">${i.children.map(k => `<div class="kot-kid${style1 ? ' r-kid' : ''}"><span class="kot-qty">${k.qty || 1}×</span>${esc(k.name)}${kind === 'all' && k.cafe ? CUPMARK : ''}</div>`).join('')}</div>` : '';
+  const row = i => !money
+    ? `<div class="${style1 ? 'r-it ' : ''}kot-row"><span class="kot-qty">${i.qty}×</span><span>${inner(i)}${kids(i)}</span></div>`
+    : style1
+    ? `<div class="r-bl kot-row"><div class="r-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="r-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`
+    : `<div class="rc-bl kot-row"><div class="rc-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`;
   const body = bts.map(bt => `<div class="kot-batch-label">Ticket ${ticketNo(bt)}</div>${items.filter(i => btOf(i) === bt).map(row).join('')}`).join('');
   const meta = `<div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
     ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(tname)}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}<div>${noOf(o)} · ${wline}</div>`}`;
@@ -2179,6 +2190,7 @@ const A = {
   async rollSet(r) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ rollSize: r }) }); await refresh(); toast('Roll size: ' + r + ' mm'); } catch (e) { toast('⚠ ' + e.message); } },
   async billStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ billStyle: v }) }); await refresh(); toast('Bill print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotStyleSet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotStyle: v }) }); await refresh(); toast('KOT print style ' + v + ' ✓'); } catch (e) { toast('⚠ ' + e.message); } },
+  async kotMoneySet(v) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMoney: v }) }); await refresh(); toast(v ? 'KOT prices on ✓' : 'KOT prices off ✓'); } catch (e) { toast('⚠ ' + e.message); } },
   async kotSendSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotSend: m }) }); await refresh(); toast('On send: ' + (m === 'latest' ? 'LATEST KOT ONLY' : 'FULL KOT')); } catch (e) { toast('⚠ ' + e.message); } },
   async kotModeSet(m) { try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ kotMode: m }) }); await refresh(); toast('KOT print: ' + m.toUpperCase()); } catch (e) { toast('⚠ ' + e.message); } },
   async saveSettings() {
