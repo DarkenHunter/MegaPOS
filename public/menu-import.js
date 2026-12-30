@@ -220,7 +220,7 @@ function miChoices() {
     const done = MI.attached[s.id];
     return `<div class="mi-sugg"><div style="flex:1;min-width:220px"><div class="nm">${esc(s.name)}</div><div class="det">→ base “${esc(s.base)}” · group <b>${esc(s.group)}</b></div>
       <div class="mi-choices">${s.choices.map(c => `<span class="mi-cchip">${esc(c)}</span>`).join('')}</div></div>
-      <div class="mi-row">${done ? '<span class="mi-pill g">✓ attached</span>' : `<button class="btn mini" onclick="A.miAttach('${s.id}')">Attach</button><button class="btn light mini" onclick="A.miEditSugg('${s.id}')">Edit</button><button class="btn light mini" onclick="A.miSkip('${s.id}')">Skip</button>`}</div></div>`;
+      <div class="mi-row">${done ? '<span class="mi-pill g">✓ attached</span>' : `<button class="btn purple mini" onclick="A.miAttach('${s.id}')">Attach</button><button class="btn light mini" onclick="A.miEditSugg('${s.id}')">Edit</button><button class="btn light mini" onclick="A.miSkip('${s.id}')">Skip</button>`}</div></div>`;
   }).join('');
   const subs = [...new Set(MI.items.map(i => i.cat + ' › ' + (i.sub || '—')))];
   const tpl = MI_TEMPLATES.map((t, i) => `<div class="mi-tpl ${MI.tplSel[i] ? 'on' : ''}" onclick="A.miTpl(${i})"><b>${esc(t.g)}</b><span>${t.c.map(c => c.split(' | ')[0]).join(' / ')}</span><div class="muted small" style="margin-top:3px">${esc(t.hint)}</div></div>`).join('');
