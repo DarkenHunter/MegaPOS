@@ -576,6 +576,8 @@ const RULES = [
       return out;
     } }],
   ['DELETE', /^\/api\/menu\/([\w-]+)$/, 'menu.delete'],
+  ['POST', /^\/api\/menu\/import$/, { p: c => { const r = need(c, 'menu.edit'); if (r !== true) return r; return c.body.op === 'commit' ? need(c, 'menu.cats') : true; },
+    note: (c, b) => c.body.op === 'commit' ? { kind: 'menu', text: `Imported ${b.added} menu item${b.added === 1 ? '' : 's'} from a spreadsheet` } : null }],
 
   ['POST', /^\/api\/settings$/, { p: settingsRule, snap: c => ({ ...c.db.settings }), out: viewSettings,
     note: c => Object.keys(SETTING).filter(k => k in c.body && String(c.was[k] ?? '') !== String(c.db.settings[k] ?? '')).map(k => { const v = x => k === 'logo' ? (x ? 'a logo' : 'none') : x === true ? 'on' : x === false ? 'off' : String(x ?? ''); return { kind: 'settings', text: `Changed ${SETTING[k]}`, from: v(c.was[k]) || 'empty', to: v(c.db.settings[k]) || 'empty' }; }) }],

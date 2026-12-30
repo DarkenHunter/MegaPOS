@@ -5,6 +5,7 @@ const store = require('./store');
 const access = require('./access');
 const team = store.CLOUD ? require('./team') : null, org = store.CLOUD ? require('./org') : null; // the MegaPOS console, and organisations at /o/<id>
 const roles = require('./roles'), BK = require('./bookings'), RL = require('./public/rules');
+const MI = require('./menu-import');
 const cloud = store.CLOUD ? require('./sync-cloud') : null, sync = store.CLOUD ? null : require('./sync'); // the two sides of a restaurant that also works without internet
 
 /* online, long answers go out compressed: what the program sends is counted in the free plan of Vercel */
@@ -285,6 +286,58 @@ async function serve(req, res, url, p, m) {
         if ('opts' in body) mi.opts = core.saneOpts(body.opts);
         return { code: 200, body: mi };
       });
+    }
+    /* ---------- menu import: parse a spreadsheet, then commit the reviewed items ---------- */
+    if (p === '/api/menu/import' && m === 'POST') {
+      if (body.op === 'parse') {
+        const data = String(body.data || '');
+        if (!data) return json(res, 400, { error: 'No file received' });
+        let buf; try { buf = Buffer.from(data, 'base64'); } catch { return json(res, 400, { error: 'The file could not be read' }); }
+        if (buf.length > 3.5e6) return json(res, 413, { error: 'That file is too large (max about 3.5 MB)' });
+        let parsed; try { parsed = MI.parse(buf, String(body.filename || '')); } catch (e) { return json(res, 400, { error: e.message || 'Could not read this file' }); }
+        return json(res, 200, parsed);
+      }
+      if (body.op === 'commit') {
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (!items.length) return json(res, 400, { error: 'Nothing to import' });
+        if (items.length > 3000) return json(res, 400, { error: 'Too many items in one import (max 3000)' });
+        const dupMode = body.dupMode === 'update' ? 'update' : 'skip';
+        const PALETTE = ['#FF4B24', '#FF9F1C', '#FFC53D', '#7CB342', '#12B76A', '#0E9AA7', '#06AED4', '#2E90FA', '#3538CD', '#744CFF', '#9E77ED', '#EE46BC', '#E31B54', '#B0413E', '#D97706', '#667085'];
+        return run(db => {
+          const list = core.catList(db, 'menu'), newCats = [];
+          const ensureCat = raw => {
+            let name = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+            if (!name || name.toLowerCase() === 'all') name = core.UNCATEGORIZED;
+            if (!core.catHas(db, 'menu', name)) {
+              const used = list.map(c => String(c[1]).toUpperCase());
+              const color = PALETTE.find(c => !used.includes(c)) || PALETTE[0];
+              list.push([name, color]); core.uncLast(list); newCats.push({ name, color });
+            }
+            return name;
+          };
+          let added = 0, skipped = 0, updated = 0, withChoices = 0;
+          for (const it of items) {
+            const name = String(it.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+            if (!name) continue;
+            const price = Math.max(0, Math.round(+it.price || 0));
+            const cat = ensureCat(it.cat), sub = String(it.sub || '').trim().slice(0, 60);
+            const opts = core.saneOpts(it.opts), desc = String(it.desc || '').slice(0, 600), bn = String(it.bn || '').slice(0, 120);
+            const station = it.station === 'barista' ? 'barista' : 'kitchen';
+            const parcelFee = Math.max(0, Math.round(+it.parcelFee || 0));
+            if (opts.length) withChoices++;
+            const dup = db.menu.find(m => m.name.toLowerCase() === name.toLowerCase() && m.cat === cat);
+            if (dup) {
+              if (dupMode === 'skip') { skipped++; continue; }
+              dup.price = price; dup.opts = opts; dup.desc = desc; dup.sub = sub; dup.station = station; dup.parcelFee = parcelFee; updated++;
+              continue;
+            }
+            db.menu.push({ id: core.uid('m_'), cat, sub, name, bn, price, desc, opts, available: true, parcelFee, station, components: saneComps(it.components) });
+            added++;
+          }
+          return { code: 200, body: { added, skipped, updated, withChoices, categories: newCats } };
+        }, body.backup === false ? {} : { backup: 'import' });
+      }
+      return json(res, 400, { error: 'Unknown op' });
     }
     if (p === '/api/settings' && m === 'POST') {
       return run(db => {
