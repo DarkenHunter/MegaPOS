@@ -305,6 +305,7 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
   #app,#modal-root,#toast,#offline,#resting{display:none!important}
   body{background:#fff}
   #print-root{display:block!important}
+  #print-root,#print-root *{color:#000!important}
   @page{size:57mm auto;margin:2mm}
   #print-root.roll80 .rcpt{width:76mm;font-size:11px}
   #print-root.roll80 .rc-name{font-size:15px}
@@ -312,18 +313,18 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
   .cupmark{width:9px;height:9px;margin-left:3px;vertical-align:-1px}
   .rcpt{display:block;width:53mm;margin:0;font-size:9.5px;line-height:1.45;color:#000;font-family:'Inter','Noto Sans Bengali',sans-serif}
   .rc-name{font-size:13px;font-weight:700;text-align:center;margin-bottom:1px;letter-spacing:-.2px}
-  .rc-sub{font-size:8.5px;text-align:center;color:#222;margin-bottom:1px}
+  .rc-sub{font-size:8.5px;text-align:center;color:#000;margin-bottom:1px}
   .rc-tk{font-size:11px;font-weight:700;text-align:center;text-transform:uppercase;letter-spacing:.8px;margin:2px 0}
   .rcpt table{width:100%;border-collapse:collapse;margin:4px 0;border-top:1px dashed #999;border-bottom:1px dashed #999}
   .rcpt td{padding:2px 0;vertical-align:top;font-size:11.5px;text-transform:uppercase}
-  .rcpt td.q{width:7mm;color:#333;white-space:nowrap}
+  .rcpt td.q{width:7mm;color:#000;white-space:nowrap}
   .rcpt td.a{text-align:right;white-space:nowrap}
-  .rc-sel{font-size:8px;color:#444}
-  .rc-note{font-size:8px;color:#B3261E}
+  .rc-sel{font-size:10px;color:#000;font-weight:600}
+  .rc-note{font-size:10px;color:#000;font-weight:600}
   .rc-t{display:flex;justify-content:space-between;font-size:9.5px;padding:1px 0}
   .rc-g{font-size:12.5px;font-weight:700;border-top:1px dashed #999;margin-top:3px;padding-top:3px}
   .rc-thanks{text-align:center;font-size:9px;margin-top:8px}
-  .rc-foot{text-align:center;font-size:7.5px;color:#666;margin-top:3px}
+  .rc-foot{text-align:center;font-size:7.5px;color:#000;margin-top:3px}
 }
 
 /* ---------- takeaway / parcel channel ---------- */
@@ -437,11 +438,11 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 .seg3 button{border:0;background:transparent;border-radius:9999px;padding:9px 0;font-size:12.5px;font-weight:600;color:var(--muted);cursor:pointer}
 .seg3 button.on{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(10,12,20,.12)}
 .seg3-lbl{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:6px;font-size:10px;color:var(--muted);text-align:center;line-height:1.5;letter-spacing:.3px}
-.kot-meta{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;color:#3A3D46;margin-top:7px}
+.kot-meta{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;color:#000;margin-top:7px}
 .kot-dash{border-top:2px dashed #C9CCD4;margin:8px 0 10px}
 .kot-row > span:last-child > b{font-weight:650}
 .kot-kids{margin-top:4px}
-.kot-kid{font-weight:450;color:#22242B;padding-left:18px;margin-top:2px}
+.kot-kid{font-weight:450;color:#000;padding-left:18px;margin-top:2px}
 .kot-kid .kot-qty{display:inline-block;width:16px}
 .kotrow .btn.aa{grid-column:1;grid-row:1;font-weight:700;letter-spacing:.5px}
 .kotrow .btn.kk{grid-column:3;grid-row:1}
@@ -459,7 +460,7 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 #print-root .rcpt1 .r-addr{font-size:9.5px;text-align:center;line-height:1.5;letter-spacing:.4px}
 #print-root .rcpt1 .r-title{font-size:11.5px;font-weight:700;text-align:center;margin:9px 0 2px;letter-spacing:.6px}
 #print-root .rcpt1 .r-dash{border-top:1.5px dashed #999;margin:7px 0;position:relative}
-#print-root .rcpt1 .r-dash span{position:absolute;right:0;top:-7px;background:#fff;padding:0 6px;font-size:8.5px;font-weight:700;letter-spacing:.8px;color:#B07800}
+#print-root .rcpt1 .r-dash span{position:absolute;right:0;top:-7px;background:#fff;padding:0 6px;font-size:8.5px;font-weight:700;letter-spacing:.8px;color:#000}
 #print-root .rcpt1 .r-meta{font-size:10px;line-height:1.8;letter-spacing:.2px}
 #print-root .rcpt1 .r-tk{text-align:center;font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.8px;margin:2px 0}
 #print-root .rcpt1 .r-no{text-align:center;font-weight:700;font-size:11px;letter-spacing:.6px;margin-top:1px}
@@ -471,8 +472,9 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 #print-root .rcpt1 .r-it .nm{flex:1;min-width:0}
 #print-root .rcpt1 .r-it .pr{white-space:nowrap}
 #print-root .rcpt1 .r-sub{flex-basis:100%;font-size:10.5px;font-weight:400;padding-left:10px;color:#000;text-transform:uppercase}
-#print-root .rcpt1 .r-note{font-weight:400;font-size:11px;text-transform:uppercase}
-#print-root .rcpt1 .r-chip{font-size:10.5px;font-weight:500;border:1px solid #999;border-radius:6px;padding:0 3px;vertical-align:1px;text-transform:uppercase}
+#print-root .rcpt1 .r-note{font-weight:500;font-size:11.5px;color:#000;text-transform:uppercase}
+#print-root .rcpt1 .r-chip,#print-root .rcpt .selchip{font-size:12px;font-weight:700;color:#000;background:#fff;border:1.25px solid #000;border-radius:5px;padding:1px 5px;vertical-align:0;text-transform:uppercase;display:inline-block;line-height:1.25}
+#print-root.roll80 .rcpt1 .r-chip,#print-root.roll80 .rcpt .selchip{font-size:13.5px;padding:1px 6px}
 #print-root .rcpt1 .r-kid{font-size:11.5px;font-weight:400;padding-left:12px;line-height:1.5;padding-top:3.1px;padding-bottom:3.1px;text-transform:uppercase}
 #print-root .rcpt1 .r-it.kot-row{justify-content:flex-start}
 #print-root .rcpt1 .kot-qty{flex:0 0 auto;margin-right:3.6px}
@@ -700,17 +702,17 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 @media(max-width:640px){.netp{padding:0 10px}.lk-num{font-size:21px;letter-spacing:1px}.lk{min-height:50vh}.lk h1{font-size:24px}}
 @media(max-width:420px){.netp:not(.off){width:32px;padding:0;justify-content:center}.netp:not(.off) span{display:none}.icons:has(.netp.off) .circ[title=Settings]{display:none}}
 
-/* v0.3 receipts: unit-price column and given-back in red (bold + minus on thermal mono) */
-#print-root .rcpt1 .r-head{display:flex;justify-content:space-between;gap:2px 6px;font-size:9px;font-weight:700;color:#555;letter-spacing:.4px;padding:2px 0;text-transform:uppercase}
+/* receipts: unit-price column and given-back in bold black (no color dithering on thermal printers) */
+#print-root .rcpt1 .r-head{display:flex;justify-content:space-between;gap:2px 6px;font-size:9px;font-weight:700;color:#000;letter-spacing:.4px;padding:2px 0;text-transform:uppercase}
 #print-root .rcpt1 .r-head .q{flex:0 0 auto;margin-right:6px}
 #print-root .rcpt1 .r-head .nm{flex:1;min-width:0}
-#print-root .rcpt1 .r-it .r-unit,#print-root .rcpt1 .r-head .r-unit{flex:0 0 auto;white-space:nowrap;color:#333;font-weight:400;margin-right:6px;min-width:13mm;text-align:right}
-#print-root .rcpt1 .r-red{color:#C8341A;font-weight:800}
+#print-root .rcpt1 .r-it .r-unit,#print-root .rcpt1 .r-head .r-unit{flex:0 0 auto;white-space:nowrap;color:#000;font-weight:400;margin-right:6px;min-width:13mm;text-align:right}
+#print-root .rcpt1 .r-red{color:#000;font-weight:800}
 @media print{
-  .rcpt thead th{font-size:8.5px;color:#555;text-transform:uppercase;text-align:left;padding:2px 0;border-bottom:1px solid #999;font-weight:700}
+  .rcpt thead th{font-size:8.5px;color:#000;text-transform:uppercase;text-align:left;padding:2px 0;border-bottom:1px solid #999;font-weight:700}
   .rcpt thead th.a,.rcpt thead th.u{text-align:right}
-  .rcpt td.u,.rcpt th.u{text-align:right;color:#333;white-space:nowrap;font-size:10px}
-  .rcpt .rc-red{color:#C8341A;font-weight:800}
+  .rcpt td.u,.rcpt th.u{text-align:right;color:#000;white-space:nowrap;font-size:10px}
+  .rcpt .rc-red{color:#000;font-weight:800}
 }
 
 /* v0.3 notification bell + dropdown */
@@ -754,7 +756,7 @@ td small{display:block;color:var(--muted);font-size:9.5px;margin-top:2px}
 #print-root .rcpt .rc-bl1{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:11.5px;font-weight:600}
 #print-root .rcpt .rc-bl1 .nm{flex:1;min-width:0;overflow-wrap:anywhere}
 #print-root .rcpt .rc-bl1 .pr{white-space:nowrap}
-#print-root .rcpt .rc-bl2{font-size:9px;color:#333;margin-top:1px}
+#print-root .rcpt .rc-bl2{font-size:9px;color:#000;margin-top:1px}
 
 /* v0.3: notification-interval rows, matching the approved mockup */
 .irow{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}

@@ -10,7 +10,7 @@ function when(t) {
 }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1), many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'console', LOGQ = '', LOGWHO = '', LOGRID = '', SETUP = null, BUSY = false, DKIND = 'orders', DFILTER = 'all', DQ = '';
+let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'console', LOGQ = '', LOGWHO = '', LOGRID = '', RLOGPART = 'console', RLOGQ = '', RLOGWHO = '', RLOGKIND = '', SETUP = null, BUSY = false, DKIND = 'orders', DFILTER = 'all', DQ = '';
 const admin = () => ME && ME.role === 'admin';
 
 /* ---------- talking to the server ---------- */
@@ -90,7 +90,7 @@ const addrOf = r => location.origin + '/r/' + r.id;
 const copyLine = text => `<div class="copy"><span>${esc(text)}</span><button type="button" class="btn light sm" onclick="C.copy(${esc(JSON.stringify(text))})">Copy</button></div>`;
 
 /* ---------- one restaurant ---------- */
-const TABS = [['', 'Overview'], ['features', 'Features'], ['history', 'Settings history'], ['backups', 'Backups'], ['data', 'Data'], ['computer', 'Main computer']];
+const TABS = [['', 'Overview'], ['features', 'Features'], ['history', 'Settings history'], ['backups', 'Backups'], ['data', 'Data'], ['log', 'Log'], ['computer', 'Main computer']];
 const WHY = { daily: 'Automatic', upgrade: 'Before an update', restore: 'Before a restore', golive: 'Before starting with real data', demo: 'Before reloading sample data', manual: 'Made by hand', support: 'Before changes by MegaPOS', org: 'Before changes by the organisation', link: 'Before connecting a main computer', sync: 'Before many records changed at once' };
 const kb = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 function subText(r) {
@@ -103,9 +103,9 @@ function vOne(id, tab) {
   const top = head(esc(r.name), `${tag(r)} ${esc([r.area, r.owner_name, r.phone].filter(Boolean).join(' · '))}`, `<a class="btn light" href="#/">All restaurants</a>${r.deleted_at ? '' : '<button class="btn" onclick="C.open()">Open restaurant</button>'}`);
   if (r.deleted_at) return page('', top + `<div class="note r"><b>Deleted ${esc(when(r.deleted_at))}.</b> Nobody can sign in, but all its data is kept.${admin() ? `<div class="acts" style="margin-top:10px"><button class="btn sm" onclick="C.restore()">Restore restaurant</button>${!r.main ? '<button class="btn light sm red" onclick="C.purge()">Delete permanently</button>' : ''}</div>` : ''}</div>${logCard(r)}`);
   const tabs = TABS.filter(([k]) => k !== 'data' || admin());
-  page('', top + (r.trouble ? `<div class="note r"><b>The data of this restaurant cannot be read:</b> ${esc(r.trouble)}</div>` : '') + `<nav class="tabs" aria-label="Pages of this restaurant">${tabs.map(([k, l]) => `<a href="#/r/${r.id}${k ? '/' + k : ''}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` + ({ features: tFeatures, history: tHistory, backups: tBackups, data: tData, computer: tComputer }[tab] || tOverview)(r));
+  page('', top + (r.trouble ? `<div class="note r"><b>The data of this restaurant cannot be read:</b> ${esc(r.trouble)}</div>` : '') + `<nav class="tabs" aria-label="Pages of this restaurant">${tabs.map(([k, l]) => `<a href="#/r/${r.id}${k ? '/' + k : ''}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` + ({ features: tFeatures, history: tHistory, backups: tBackups, data: tData, log: tLog, computer: tComputer }[tab] || tOverview)(r));
 }
-const logCard = r => `<section class="card"><div class="head" style="margin:0 0 4px"><h2>What the team did here</h2>${r.id ? `<a class="btn light sm" href="#/log/r/${r.id}">View all</a>` : ''}</div>${r.log.map(l => `<div class="row"><div><b>${esc(l.text)}</b><small>${esc(l.who)} · ${esc(when(l.at))}</small></div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</section>`;
+const logCard = r => `<section class="card"><div class="head" style="margin:0 0 4px"><h2>What the team did here</h2>${r.id ? `<a class="btn light sm" href="#/${r.deleted_at ? 'log/r/' + r.id : 'r/' + r.id + '/log'}">View all</a>` : ''}</div>${r.log.map(l => `<div class="row"><div><b>${esc(l.text)}</b><small>${esc(l.who)} · ${esc(when(l.at))}</small></div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</section>`;
 function tOverview(r) {
   const c = r.counts || {}, live = r.payments.filter(p => !p.undone_at), last = live[0];
   return `<div class="two"><div>
@@ -184,6 +184,31 @@ function tData(r) {
     ${d.total > 200 ? `<p class="muted" style="margin-bottom:8px">Showing newest 200 of ${d.total} matching records.</p>` : ''}
     <div id="d-rows">${listHtml}</div>
   </section>`;
+}
+
+const ACT_KIND = { order: 'Orders & bills', money: 'Money & expenses', menu: 'Menu', booking: 'Bookings', settings: 'Settings', staff: 'Staff & pay', people: 'Users & roles', sign: 'Sign-ins', clock: 'Clock', deleted: 'Deleted', data: 'Data & backups' };
+const rLogQs = (extra = {}) => {
+  const p = new URLSearchParams({ part: RLOGPART });
+  if (RLOGQ.trim()) p.set('q', RLOGQ.trim());
+  if (RLOGWHO) p.set('who', RLOGWHO);
+  if (RLOGPART === 'activity' && RLOGKIND) p.set('kind', RLOGKIND);
+  Object.entries(extra).forEach(([k, v]) => { if (v) p.set(k, v); });
+  return p.toString();
+};
+const rLogRowHtml = v => {
+  if (RLOGPART === 'console') return `<div class="row"><div><b>${esc(v.text)}</b><small>${esc(v.who)} · ${esc(when(v.at))}</small></div></div>`;
+  if (RLOGPART === 'activity') return `<div class="row w"><div><b>${esc(v.text)}</b><small>${v.from != null ? `${esc(v.from)} → ${esc(v.to)} · ` : ''}${esc(v.who)} · ${esc(when(v.at))}</small></div>${v.kind ? `<span class="tag">${esc(ACT_KIND[v.kind] || cap(v.kind))}</span>` : ''}</div>`;
+  return `<div class="row w"><div><b>${esc(v.who)}</b><small>${esc(cap(when(v.at)))} · ${mins(v)}${v.changes ? '' : ' · looked only'}</small></div>${v.changes ? `<button class="btn light sm" onclick="C.visit('${v.id}')">${many(v.changes, 'change')}</button>` : ''}</div>`;
+};
+function tLog(r) {
+  const d = D.rlog, people = (d && d.people) || [], kinds = (d && d.kinds) || [];
+  const exportBtn = admin() ? `<a class="btn light sm" href="/api/console/restaurants/${esc(r.id)}/log/export?${rLogQs()}" download>Export CSV</a>` : '';
+  const headHtml = `<section class="card"><div class="head" style="margin:0 0 10px"><div><h2>Log — ${esc(r.name)}</h2><p>Team changes are permanent (append-only). Restaurant activity shows staff, owner, and system actions inside ${esc(r.name)}.</p></div>${exportBtn}</div>`
+    + `<div class="acts" style="margin-bottom:10px">${[['console', 'Team changes'], ['activity', 'Restaurant activity'], ['visits', 'Visits']].map(([k, l]) => `<button type="button" class="pill ${RLOGPART === k ? 'on' : ''}" aria-pressed="${RLOGPART === k}" onclick="C.rLogPart('${k}')">${l}</button>`).join('')}</div>`
+    + `<div class="data-tools" style="margin:0"><input class="search" id="rl-q" type="search" placeholder="${RLOGPART === 'activity' ? 'Search action, person, value…' : 'Search action or person…'}" aria-label="Search restaurant log" value="${esc(RLOGQ)}" oninput="C.rLogSearch(this.value)"><select class="sel" id="rl-who" aria-label="Filter by person" onchange="C.rLogWho(this.value)"><option value="">Everyone</option>${people.map(w => `<option value="${esc(w)}" ${w === RLOGWHO ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select>${RLOGPART === 'activity' ? `<select class="sel" id="rl-kind" aria-label="Filter by type" onchange="C.rLogKind(this.value)"><option value="">All types</option>${kinds.map(k => `<option value="${esc(k)}" ${k === RLOGKIND ? 'selected' : ''}>${esc(ACT_KIND[k] || cap(k))}</option>`).join('')}</select>` : ''}</div></section>`;
+  if (!d) return headHtml + wait;
+  if (d.trouble) return headHtml + `<div class="note r">${esc(d.trouble)}</div>`;
+  return headHtml + `<section class="card" id="rl-rows">${d.rows.map(rLogRowHtml).join('') || `<div class="empty">${RLOGQ || RLOGWHO || RLOGKIND ? 'No matching log entries.' : 'Nothing yet.'}</div>`}${d.more ? '<div class="acts"><button class="btn light sm" onclick="C.rLogMore()">Show older</button></div>' : ''}</section>`;
 }
 
 function tComputer(r) {
@@ -309,6 +334,7 @@ async function load() {
     if (!one.deleted_at && tab === 'history') D.history = await api(`/restaurants/${id}/history`);
     if (!one.deleted_at && tab === 'backups') D.backups = await api(`/restaurants/${id}/backups`);
     if (!one.deleted_at && tab === 'data' && admin()) D.data = await api(`/restaurants/${id}/data?kind=${encodeURIComponent(DKIND)}&filter=${encodeURIComponent(DFILTER)}&q=${encodeURIComponent(DQ)}`);
+    if (!one.deleted_at && tab === 'log') D.rlog = await api(`/restaurants/${id}/log?${rLogQs()}`);
   }
   else if (a === 'o' && id) D.org = await api('/organisations/' + id); else if (a === 'orgs') D.orgs = await api('/organisations');
   else if (a === 'features') D.features = await api('/features');
@@ -321,7 +347,7 @@ async function load() {
 let AT = '';
 async function route() {
   if (!ME) return; closeAll(); const here = location.hash, [a, id] = parts();
-  if (!(a === 'r' && D.one && D.one.id === id)) D.one = null; if (!(a === 'o' && D.org && D.org.id === id)) D.org = null; D.history = D.backups = D.data = D.log = null; D.histAll = false; if (AT !== here) scrollTo(0, 0); AT = here; draw();
+  if (!(a === 'r' && D.one && D.one.id === id)) { D.one = null; RLOGQ = ''; RLOGWHO = ''; RLOGKIND = ''; RLOGPART = 'console'; } if (!(a === 'o' && D.org && D.org.id === id)) D.org = null; D.history = D.backups = D.data = D.log = D.rlog = null; D.histAll = false; if (AT !== here) scrollTo(0, 0); AT = here; draw();
   try { await load(); if (location.hash === here) draw(); } catch (e) { if (ME && location.hash === here) $('.main').innerHTML = `<div class="note r">${esc(e.message)}</div><a class="btn light" href="#/">All restaurants</a>`; }
 }
 window.addEventListener('hashchange', route);
@@ -504,7 +530,22 @@ window.C = {
     }, 180);
   },
   logMore() { once(async () => { const l = D.log.rows[D.log.rows.length - 1], d = await api('/log?' + logQs({ before: LOGPART === 'console' ? l.id : new Date(l.at).getTime() })); D.log = { ...D.log, rows: [...D.log.rows, ...d.rows], more: d.more }; draw(); }); },
-  visit(id) { once(async () => { const v = D.log.rows.find(x => x.id === id), d = await api('/visits/' + id); sheet(`<h2 id="sh-t">${esc(v.who)} in ${esc(v.name)}</h2>${d.rows.map(a => `<div class="row"><div><b>${esc(a.text)}</b><small>${a.from != null ? `${esc(a.from)} → ${esc(a.to)} · ` : ''}${esc(when(a.at))}</small></div></div>`).join('') || '<p>These changes are older than 120 days.</p>'}<div class="acts"><button class="btn" onclick="C.close()">Close</button></div>`); }); },
+  async rLogPart(k) { RLOGPART = k; RLOGWHO = ''; RLOGKIND = ''; D.rlog = null; draw(); try { await load(); } catch (e) { toast(e.message); } draw(); },
+  async rLogWho(w) { const id = D.one && D.one.id; if (!id) return; RLOGWHO = w; D.rlog = null; draw(); try { D.rlog = await api(`/restaurants/${id}/log?${rLogQs()}`); } catch (e) { toast(e.message); } draw(); },
+  async rLogKind(k) { const id = D.one && D.one.id; if (!id) return; RLOGKIND = k; D.rlog = null; draw(); try { D.rlog = await api(`/restaurants/${id}/log?${rLogQs()}`); } catch (e) { toast(e.message); } draw(); },
+  rLogSearch(q) {
+    const id = D.one && D.one.id; if (!id) return;
+    RLOGQ = q; clearTimeout(C._rlqT);
+    C._rlqT = setTimeout(() => {
+      api(`/restaurants/${id}/log?${rLogQs()}`).then(d => {
+        D.rlog = d; const el = $('#rl-rows'), exp = $(`a[download][href^="/api/console/restaurants/${id}/log/export"]`);
+        if (exp) exp.href = `/api/console/restaurants/${id}/log/export?${rLogQs()}`;
+        if (el) el.innerHTML = d.rows.map(rLogRowHtml).join('') + (d.more ? '<div class="acts"><button class="btn light sm" onclick="C.rLogMore()">Show older</button></div>' : '') || `<div class="empty">${RLOGQ || RLOGWHO || RLOGKIND ? 'No matching log entries.' : 'Nothing yet.'}</div>`;
+      }).catch(e => toast(e.message));
+    }, 180);
+  },
+  rLogMore() { once(async () => { const id = D.one && D.one.id; if (!id) return; const l = D.rlog.rows[D.rlog.rows.length - 1], d = await api(`/restaurants/${id}/log?${rLogQs({ before: RLOGPART === 'console' ? l.id : new Date(l.at).getTime() })}`); D.rlog = { ...D.rlog, rows: [...D.rlog.rows, ...d.rows], more: d.more }; draw(); }); },
+  visit(id) { once(async () => { const all = [...((D.log && D.log.rows) || []), ...((D.rlog && D.rlog.rows) || [])], v = all.find(x => x.id === id) || { who: 'Team member', name: (D.one && D.one.name) || '' }, d = await api('/visits/' + id); sheet(`<h2 id="sh-t">${esc(v.who)} in ${esc(v.name || (D.one && D.one.name) || '')}</h2>${d.rows.map(a => `<div class="row"><div><b>${esc(a.text)}</b><small>${a.from != null ? `${esc(a.from)} → ${esc(a.to)} · ` : ''}${esc(when(a.at))}</small></div></div>`).join('') || '<p>These changes are older than 120 days.</p>'}<div class="acts"><button class="btn" onclick="C.close()">Close</button></div>`); }); },
   /* team */
   inviteForm() { sheet(form('C.invite()', 'Add person') + field('t-name', 'Name', 'maxlength="40" autocomplete="off" autofocus') + field('t-mail', 'Email', 'type="email" autocomplete="off" autocapitalize="none"') + pick('t-role', 'Role', [['support', 'Support: no payments, no team, no deleting'], ['admin', 'Admin: everything']], 'support') + formEnd('Add person')); },
   invite() { once(async () => { const r = await api('/team', 'POST', { name: val('t-name'), email: val('t-mail'), role: val('t-role') }); await load(); draw(); C.teamCode(r); }, sheetErr); },

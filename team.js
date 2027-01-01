@@ -592,6 +592,47 @@ const DO = {
     const db = await openOne(await restaurant(v.restaurant_id)).peek();
     return { rows: db.activity.filter(a => a.visit === id).map(({ at, text, from, to }) => ({ at, text, from, to })) };
   },
+  /* ---------- per-restaurant log (team changes + restaurant activity + visits; append-only) ---------- */
+  async rLog({ id, query }) {
+    const r = await restaurant(id);
+    const part = ['console', 'activity', 'visits'].includes(query.get('part')) ? query.get('part') : 'console';
+    const before = +query.get('before') || 0, needle = line(query.get('q'), 100), who = line(query.get('who'), 80), kind = line(query.get('kind'), 40);
+    if (part === 'activity') {
+      if (r.deleted_at) return { rows: [], more: false, people: [], kinds: [], trouble: 'Restore this restaurant to view its internal activity log.' };
+      try { return await activityLog(r, { before, needle, who, kind, limit: 100 }); }
+      catch (e) { return { rows: [], more: false, people: [], kinds: [], trouble: e.message }; }
+    }
+    const { sql, params } = logQuery(part, { before, needle, who, rid: id, limit: 101 });
+    const rows = await q(sql, params);
+    const out = { rows: rows.slice(0, 100), more: rows.length > 100 };
+    if (!before) {
+      const tbl = part === 'console' ? 'mp_team_log' : 'mp_visits';
+      out.people = (await q(`SELECT DISTINCT who FROM ${tbl} WHERE restaurant_id = $1 ORDER BY who LIMIT 200`, [id])).map(x => x.who);
+    }
+    return out;
+  },
+  async rLogExport({ me, id, query, ip }) {
+    const r = await restaurant(id);
+    const part = ['console', 'activity', 'visits'].includes(query.get('part')) ? query.get('part') : 'console';
+    const needle = line(query.get('q'), 100), who = line(query.get('who'), 80), kind = line(query.get('kind'), 40);
+    if (part === 'activity') {
+      openOne(r);
+      const res = await activityLog(r, { before: 0, needle, who, kind, limit: 10000 });
+      await log({ query: q }, me.name, id, `Exported ${res.rows.length} activity log rows for ${r.name} (CSV)`, ip);
+      const lines = [
+        ['ID', 'Time', 'Who', 'Kind', 'Action', 'From', 'To', 'Visit ID'].map(csvCell).join(','),
+        ...res.rows.map(a => [a.id, a.at ? new Date(a.at).toISOString() : '', a.who, a.kind, a.text, a.from ?? '', a.to ?? '', a.visit || ''].map(csvCell).join(',')),
+      ];
+      return { file: `megapos-${id}-activity-log-${core.dayKey()}.csv`, type: 'text/csv; charset=utf-8', data: lines.join('\r\n') };
+    }
+    const { sql, params } = logQuery(part, { before: 0, needle, who, rid: id, limit: 10000 });
+    const rows = await q(sql, params);
+    await log({ query: q }, me.name, id, `Exported ${rows.length} ${part} log rows for ${r.name} (CSV)`, ip);
+    const lines = part === 'console'
+      ? [['ID', 'Time', 'Who', 'Restaurant', 'Restaurant ID', 'Action'].map(csvCell).join(','), ...rows.map(x => [x.id, new Date(x.at).toISOString(), x.who, x.restaurant_name || r.name, x.restaurant_id || id, x.text].map(csvCell).join(','))]
+      : [['Visit ID', 'Time', 'Who', 'Restaurant', 'Restaurant ID', 'Changes', 'Ended At'].map(csvCell).join(','), ...rows.map(x => [x.id, new Date(x.at).toISOString(), x.who, x.name || r.name, x.restaurant_id || id, x.changes || 0, x.ended_at ? new Date(x.ended_at).toISOString() : ''].map(csvCell).join(','))];
+    return { file: `megapos-${id}-${part}-log-${core.dayKey()}.csv`, type: 'text/csv; charset=utf-8', data: lines.join('\r\n') };
+  },
 
   /* ---------- the MegaPOS team ---------- */
   async team() { return { rows: (await q('SELECT id, name, email, role, active, pw IS NOT NULL AS ready, last_at FROM mp_team WHERE deleted_at IS NULL ORDER BY created_at')) }; },
@@ -694,6 +735,31 @@ function rowView(kind, x) {
   return { id: x.id || '', label: String(x.name || x.label || x.id || '') };
 }
 
+async function activityLog(r, { before = 0, needle = '', who = '', kind = '', limit = 100 }) {
+  const db = await openOne(r).peek();
+  const all = Array.isArray(db.activity) ? db.activity : [];
+  const people = [...new Set(all.map(a => a && a.who).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b))).slice(0, 200);
+  const kinds = [...new Set(all.map(a => a && a.kind).filter(Boolean))].sort();
+  const qLower = needle.toLowerCase();
+  const sorted = all.slice().sort((a, b) => ((b && b.at) || 0) - ((a && a.at) || 0));
+  const filtered = sorted.filter(a => {
+    if (!a) return false;
+    if (before > 0 && (a.at || 0) >= before) return false;
+    if (who && a.who !== who) return false;
+    if (kind && a.kind !== kind) return false;
+    if (qLower) {
+      const hay = [a.text, a.who, a.kind, a.from, a.to, a.id].filter(v => v != null).join(' ').toLowerCase();
+      if (!hay.includes(qLower)) return false;
+    }
+    return true;
+  });
+  const rows = filtered.slice(0, limit).map(a => ({
+    id: a.id || '', at: a.at || 0, who: a.who || 'System', kind: a.kind || '',
+    text: a.text || '', from: a.from ?? null, to: a.to ?? null, visit: a.visit || '',
+  }));
+  return { rows, more: filtered.length > limit, people, kinds };
+}
+
 function logQuery(part, { before = 0, needle = '', who = '', rid = '', limit = 101 }) {
   const conds = [], params = [];
   const add = (expr, val) => { params.push(val); conds.push(expr.replace(/\?/g, '$' + params.length)); };
@@ -720,6 +786,7 @@ const ROUTES = [
   ['POST', at(`/restaurants/${ID}/open`), 'open'], ['POST', at(`/restaurants/${ID}/owner-code`), 'ownerCode'], ['POST', at(`/restaurants/${ID}/feature`), 'feature'], ['POST', at(`/restaurants/${ID}/payments`), 'pay', true], ['DELETE', at('/payments/' + KEY), 'unpay', true],
   ['GET', at(`/restaurants/${ID}/history`), 'history'], ['POST', at(`/restaurants/${ID}/history`), 'putBack'], ['GET', at(`/restaurants/${ID}/backups`), 'backups'], ['POST', at(`/restaurants/${ID}/backups`), 'backupNow'], ['GET', at(`/restaurants/${ID}/backups/${KEY}`), 'backupFile'], ['POST', at(`/restaurants/${ID}/backups/${KEY}`), 'backupRestore', false, true], ['DELETE', at(`/restaurants/${ID}/backups/${KEY}`), 'backupDelete', true, true],
   ['GET', at(`/restaurants/${ID}/data`), 'data', true], ['POST', at(`/restaurants/${ID}/data/clear`), 'dataClear', true, true], ['DELETE', at(`/restaurants/${ID}/data/${KEY}/${KEY}`), 'dataDelete', true, true],
+  ['GET', at(`/restaurants/${ID}/log`), 'rLog'], ['GET', at(`/restaurants/${ID}/log/export`), 'rLogExport', true],
   ['POST', at(`/restaurants/${ID}/link`), 'linkCode'], ['DELETE', at(`/restaurants/${ID}/link`), 'unlink'], ['POST', at(`/restaurants/${ID}/unlock`), 'unlock'], ['GET', at('/emergency'), 'emergencies', true], ['POST', at('/emergency'), 'emergency', true, true],
   ['GET', at('/organisations'), 'orgs'], ['POST', at('/organisations'), 'orgAdd'], ['GET', at('/organisations/' + ID), 'org'], ['PATCH', at('/organisations/' + ID), 'orgEdit'], ['DELETE', at('/organisations/' + ID), 'orgRemove', true], ['POST', at(`/organisations/${ID}/restore`), 'orgRestore', true], ['POST', at(`/organisations/${ID}/open`), 'orgOpen'],
   ['POST', at(`/organisations/${ID}/restaurants`), 'orgJoin'], ['DELETE', at(`/organisations/${ID}/restaurants/${ID}`), 'orgLeave'], ['POST', at(`/organisations/${ID}/people`), 'orgOwnerAdd'], ['POST', at(`/organisations/${ID}/people/${KEY}/code`), 'orgCode'], ['DELETE', at(`/organisations/${ID}/people/${KEY}`), 'orgDrop'],

@@ -265,7 +265,7 @@ function vOrder() {
     </div>
     ${!o.takeaway ? `<div class="wbox"><div class="wb-h">Handled by</div>
       <div class="wb-chips">${wAll.length ? wAll.map((w, i) => `<span class="wb-chip">${esc(w)}<button title="Remove" aria-label="Remove ${esc(w)}" onclick="A.waiterRm('${o.id}',${i})">✕</button></span>`).join('') : (WADD ? '' : `<span class="wb-none">No waiter yet</span>`)}
-        ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" placeholder="Name — suggestions from Staff call names" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button><button class="wb-x" title="Cancel" onclick="A.waiterAddClose()">✕</button></span>`
+        ${WADD ? `<span class="wb-add wwrap"><input id="wb-new" class="waiter-input" data-oid="${esc(o.id)}" data-add="1" placeholder="Name — suggestions from Staff call names" oninput="A.waiterSuggest(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.waiterAdd('${o.id}')}"><div class="wdd"></div><button class="mini" onclick="A.waiterAdd('${o.id}')">Add</button><button class="wb-x" title="Cancel" onclick="A.waiterAddClose()">✕</button></span>`
           : `<button class="wb-plus" onclick="A.waiterAddOpen()">＋ Add waiter</button>`}
       </div></div>` : ''}
     </div>
@@ -1337,7 +1337,7 @@ function kotTicketHTML(o, items, kind) {
   };
   const style1 = ST.settings.kotStyle !== '2';
   const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token : ''}` : placeLine(o);
-  const waiters = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+  const waiters = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))];
   const wline = `Waiter: ${esc(waiters.length ? waiters.join(', ') : '—')}`;
   const now = new Date();
   const dstr = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short' }).toUpperCase();
@@ -1561,7 +1561,7 @@ const A = {
       const dt = new Date(o.paidAt || o.earlyPayAt || Date.now());
       const dstr = dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short' }).toUpperCase();
       const tstr = dt.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
-      const wl1 = [o.waiter, ...(o.waiters || [])].filter(Boolean);
+      const wl1 = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))];
       const rows1 = o.items.map(i => {
         const amt = lineAmt(i).toLocaleString('en-IN');
         const subs = (i.sel || []).map(x => esc(x.l)).concat(i.note ? ['Note: ' + esc(i.note)] : []);
@@ -1604,7 +1604,7 @@ const A = {
       ${o.takeaway && o.customerName ? `<div class="rc-sub">CUSTOMER: ${esc(o.customerName)}</div>` : ''}
       ${o.takeaway && o.pickupAt ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
       ${o.takeaway ? '' : `<div class="rc-tk">${esc(placeLine(o))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div class="rc-sub">BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}`}
-      <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + (() => { const wl = [o.waiter, ...(o.waiters || [])].filter(Boolean); return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
+      <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + (() => { const wl = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))]; return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
       <div class="rc-items">${rows || '<div class="rc-bl"><div class="rc-bl1"><span class="nm">No items</span></div></div>'}</div>
       ${lines.map(l => `<div class="rc-t"><span>${esc(l.name)}</span><span>${taka(l.amount)}</span></div>`).join('')}
       <div class="rc-t rc-g"><span>TOTAL</span><span>${taka(b.total)}</span></div>
@@ -1712,6 +1712,7 @@ const A = {
     el.value = item.dataset.v;
     dd.classList.remove('open'); dd.innerHTML = '';
     el.focus();
+    if (el.dataset.add && el.dataset.oid) return A.waiterAdd(el.dataset.oid);
     if (el.dataset.oid) A.waiterSave(el.dataset.oid, el);
   },
   async waiterSave(oid, el) {
@@ -1724,7 +1725,7 @@ const A = {
     const el = $('#wb-new'); const v = ((el || {}).value || '').trim();
     if (!v) return toast('⚠ Type a name first');
     const o = ST.orders.find(x => x.id === oid);
-    if (!o || [o.waiter, ...(o.waiters || [])].some(w => w.toLowerCase() === v.toLowerCase())) { WADD = false; return render(); }
+    if (!o || [o.waiter, ...(o.waiters || [])].filter(Boolean).some(w => String(w).toLowerCase() === v.toLowerCase())) { WADD = false; return render(); }
     WADD = false;
     try { await api(`/api/orders/${oid}`, { method: 'PATCH', body: JSON.stringify({ waiters: [...(o.waiters || []), v.slice(0, 40)] }) }); await refresh(); toast('Waiter added ✓'); }
     catch (e) { toast('⚠ ' + e.message); }
