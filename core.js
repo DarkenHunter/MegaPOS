@@ -1,7 +1,7 @@
 /* MegaPOS — core logic: constants, helpers, seed data, dashboard math. Pure functions only. */
 const roles = require('./roles'), RL = require('./public/rules');
 const TZ = 'Asia/Dhaka';
-const VERSION = 'v0.2.4-a'; // shown in Settings
+const VERSION = 'v0.2.41-a'; // shown in Settings
 
 /* ---------- time helpers (all "days" are Asia/Dhaka days) ---------- */
 let _fmtDay = null, _fmtHM = null;
@@ -948,7 +948,7 @@ function reminders(db, now = Date.now()) {
   });
   return out.sort((a, b) => b.at - a.at).slice(0, 60);
 }
-module.exports = { TZ, VERSION, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS, UNCATEGORIZED,
+module.exports = { TZ, VERSION, dayKey, monthKey, dhakaTs, hm, rnd, pick, uid, nextMonth, CATS, EXP_CATS, UNCATEGORIZED, UNC_COLOR,
   pickSel, mkItem, totals, takings, besides, keptIn, mkOrder, saneOpts, validateSel, seed, summary, state, catList, catHas, catMove, uncLast, catUsage, prune, migrateMenu, DB_VERSION, TRASH_DAYS, goLive, toTrash, restoreTrash, orderLabel, lineAmount, account, sales, figures,
   calcShiftHours, calcPayroll, slRecalcPayroll, slEnsurePayroll, slAudit, SL_RULES_DEF,
   pots, METHODS, storedLeft, storedView, matrix, discounts, couponCheck, CHANNELS, reminders, recDue };

@@ -10,7 +10,7 @@ function when(t) {
 }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1), many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'visits', SETUP = null, BUSY = false;
+let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'visits', SETUP = null, BUSY = false, DKIND = 'orders', DFILTER = 'all', DQ = '';
 const admin = () => ME && ME.role === 'admin';
 
 /* ---------- talking to the server ---------- */
@@ -90,7 +90,7 @@ const addrOf = r => location.origin + '/r/' + r.id;
 const copyLine = text => `<div class="copy"><span>${esc(text)}</span><button type="button" class="btn light sm" onclick="C.copy(${esc(JSON.stringify(text))})">Copy</button></div>`;
 
 /* ---------- one restaurant ---------- */
-const TABS = [['', 'Overview'], ['features', 'Features'], ['history', 'Settings history'], ['backups', 'Backups'], ['computer', 'Main computer']];
+const TABS = [['', 'Overview'], ['features', 'Features'], ['history', 'Settings history'], ['backups', 'Backups'], ['data', 'Data'], ['computer', 'Main computer']];
 const WHY = { daily: 'Automatic', upgrade: 'Before an update', restore: 'Before a restore', golive: 'Before starting with real data', demo: 'Before reloading sample data', manual: 'Made by hand', support: 'Before changes by MegaPOS', org: 'Before changes by the organisation', link: 'Before connecting a main computer', sync: 'Before many records changed at once' };
 const kb = b => b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
 function subText(r) {
@@ -101,8 +101,9 @@ function subText(r) {
 function vOne(id, tab) {
   const r = D.one && D.one.id === id ? D.one : null; if (!r) return page('', wait);
   const top = head(esc(r.name), `${tag(r)} ${esc([r.area, r.owner_name, r.phone].filter(Boolean).join(' · '))}`, `<a class="btn light" href="#/">All restaurants</a>${r.deleted_at ? '' : '<button class="btn" onclick="C.open()">Open restaurant</button>'}`);
-  if (r.deleted_at) return page('', top + `<div class="note r"><b>Deleted ${esc(when(r.deleted_at))}.</b> Nobody can sign in, but all its data is kept.${admin() ? '<div class="acts" style="margin-top:10px"><button class="btn sm" onclick="C.restore()">Restore restaurant</button></div>' : ''}</div>${logCard(r)}`);
-  page('', top + (r.trouble ? `<div class="note r"><b>The data of this restaurant cannot be read:</b> ${esc(r.trouble)}</div>` : '') + `<nav class="tabs" aria-label="Pages of this restaurant">${TABS.map(([k, l]) => `<a href="#/r/${r.id}${k ? '/' + k : ''}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` + ({ features: tFeatures, history: tHistory, backups: tBackups, computer: tComputer }[tab] || tOverview)(r));
+  if (r.deleted_at) return page('', top + `<div class="note r"><b>Deleted ${esc(when(r.deleted_at))}.</b> Nobody can sign in, but all its data is kept.${admin() ? `<div class="acts" style="margin-top:10px"><button class="btn sm" onclick="C.restore()">Restore restaurant</button>${!r.main ? '<button class="btn light sm red" onclick="C.purge()">Delete permanently</button>' : ''}</div>` : ''}</div>${logCard(r)}`);
+  const tabs = TABS.filter(([k]) => k !== 'data' || admin());
+  page('', top + (r.trouble ? `<div class="note r"><b>The data of this restaurant cannot be read:</b> ${esc(r.trouble)}</div>` : '') + `<nav class="tabs" aria-label="Pages of this restaurant">${tabs.map(([k, l]) => `<a href="#/r/${r.id}${k ? '/' + k : ''}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` + ({ features: tFeatures, history: tHistory, backups: tBackups, data: tData, computer: tComputer }[tab] || tOverview)(r));
 }
 const logCard = r => `<section class="card"><h2>What the team did here</h2>${r.log.map(l => `<div class="row"><div><b>${esc(l.text)}</b><small>${esc(l.who)} · ${esc(when(l.at))}</small></div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</section>`;
 function tOverview(r) {
@@ -130,7 +131,59 @@ function tHistory() {
 }
 function tBackups(r) {
   if (!D.backups) return wait;
-  return `<section class="card"><div class="head" style="margin:0"><h2>Backups</h2><button class="btn light sm" onclick="C.backupNow()">Back up now</button></div><p>Made on the first change of every day. Restoring affects ${esc(r.name)} only, and a new backup is made first, so it can be undone.</p>${D.backups.rows.map(b => `<div class="row w"><div><b>${esc(cap(when(b.at)))}</b><small>${WHY[b.reason] || ''} · ${kb(b.size)}</small></div><div class="acts"><a class="btn light sm" href="/api/console/restaurants/${r.id}/backups/${b.id}" download>Download</a><button class="btn light sm" onclick="C.backupRestore('${b.id}')">Restore</button></div></div>`).join('') || '<div class="empty">No backups yet. The first one is made with the first change.</div>'}</section>`;
+  return `<section class="card"><div class="head" style="margin:0"><h2>Backups</h2><button class="btn light sm" onclick="C.backupNow()">Back up now</button></div><p>Made on the first change of every day. Restoring affects ${esc(r.name)} only, and a new backup is made first, so it can be undone.</p>${D.backups.rows.map(b => `<div class="row w"><div><b>${esc(cap(when(b.at)))}</b><small>${WHY[b.reason] || ''} · ${kb(b.size)}</small></div><div class="acts"><a class="btn light sm" href="/api/console/restaurants/${r.id}/backups/${b.id}" download>Download</a><button class="btn light sm" onclick="C.backupRestore('${b.id}')">Restore</button>${admin() ? `<button class="btn light sm red" onclick="C.backupDelete('${b.id}')">Delete</button>` : ''}</div></div>`).join('') || '<div class="empty">No backups yet. The first one is made with the first change.</div>'}</section>`;
+}
+
+const DATA_ITEMS = [
+  ['orders', 'All bills & orders', 'orders', 'Paid, open, and takeaway orders'],
+  ['ordersPaid', 'Paid bills only', 'ordersPaid', 'Only settled bills; open orders stay'],
+  ['ordersOpen', 'Open orders only', 'ordersOpen', 'Only unpaid/active orders; paid bills stay'],
+  ['expenses', 'Expenses', 'expenses', 'All expense entries'],
+  ['cashEntries', 'Cash entries', 'cashEntries', 'Cash-in / cash-out drawer entries'],
+  ['bookings', 'Bookings', 'bookings', 'Reservations and event bookings'],
+  ['recurring', 'Recurring expenses', 'recurring', 'Monthly repeating bills'],
+  ['trash', 'Recovery / trash', 'trash', 'Previously deleted items kept for 120 days'],
+  ['menu', 'Menu items', 'menu', 'Dishes, drinks, prices, and add-ons'],
+  ['cats', 'Menu categories', 'cats', 'Keeps Uncategorized'],
+  ['expCats', 'Expense categories', 'expCats', 'Keeps Uncategorized'],
+  ['tables', 'Tables & floors', 'tables', 'Tables, lounges, and floor plan'],
+  ['staffNames', 'Waiter call names', 'staffNames', 'Handled by quick-pick names'],
+  ['staff', 'Staff records', 'staff', 'Employees, shifts, attendance, leave, payroll'],
+  ['activity', 'Activity log', 'activity', 'History of edits inside the restaurant'],
+];
+const BROWSE_KINDS = [
+  ['orders', 'Bills & orders'], ['expenses', 'Expenses'], ['cashEntries', 'Cash entries'],
+  ['bookings', 'Bookings'], ['recurring', 'Recurring expenses'], ['menu', 'Menu items'],
+  ['tables', 'Tables'], ['trash', 'Recovery / trash'], ['slEmployees', 'Employees'], ['activity', 'Activity log'],
+];
+function tData(r) {
+  if (!admin()) return '<div class="note r">Only a MegaPOS admin can manage or delete restaurant data.</div>';
+  if (!D.data) return wait;
+  const d = D.data, c = d.counts || {};
+  const listHtml = (d.rows || []).map(x => `<div class="row w"><div><b>${esc(x.label)}</b><small>${esc([x.sub, x.at ? when(x.at) : ''].filter(Boolean).join(' · '))}</small></div><div class="acts">${x.amount ? `<span class="num muted">${taka(x.amount)}</span>` : ''}<button class="btn light sm red" data-kind="${esc(DKIND)}" data-key="${esc(x.id)}" data-label="${esc(x.label)}" onclick="C.dataDelete(this)">Delete</button></div></div>`).join('')
+    || `<div class="empty">${DQ ? 'No matching records.' : 'Nothing here.'}</div>`;
+  return `<section class="card">
+    <div class="head" style="margin:0"><div><h2>Clear data — ${esc(r.name)}</h2><p>Works even in <b>Real data</b> mode. A backup is made automatically before anything is deleted.</p></div><span class="tag ${d.live ? 'r' : 'p'}">${d.live ? 'Real data' : 'Sample data'}</span></div>
+    <div class="acts" style="margin:12px 0 6px"><button type="button" class="pill" onclick="C.dataPreset('bills')">Bills only</button><button type="button" class="pill" onclick="C.dataPreset('tx')">All transactions</button><button type="button" class="pill" onclick="C.dataPreset('none')">Clear selection</button></div>
+    <div class="data-grid" id="d-parts">${DATA_ITEMS.map(([k, l, ck, sub]) => `<label class="chk-row"><input type="checkbox" name="d-part" value="${k}" onchange="C.dataPartToggle(this)"><span><b>${l}</b> <span class="num muted">(${c[ck] || 0})</span><small>${sub}</small></span></label>`).join('')}</div>
+    <div class="data-opts">
+      <label class="chk-inline"><input type="checkbox" id="d-reset-seq" checked><span>Reset bill numbering to <b>#1001</b> when clearing orders (now next: #${(d.seq || 1000) + 1})</span></label>
+      <label class="chk-inline"><input type="checkbox" id="d-reset-bk"><span>Reset booking numbering when clearing bookings</span></label>
+      ${d.live ? '<label class="chk-inline"><input type="checkbox" id="d-to-sample"><span>Switch back to <b>Sample data</b> mode</span></label>' : ''}
+    </div>
+    <div class="acts" style="margin-top:14px"><button class="btn danger sm" onclick="C.dataClear()">Clear selected data</button><span class="muted" style="font-size:12.5px">Owner &amp; staff sign-in accounts (${c.people || 0}) and roles (${c.roles || 0}) stay untouched.</span></div>
+  </section>
+  <section class="card">
+    <h2>Delete individual records</h2>
+    <p>Search and remove any single bill (including paid bills), expense, cash entry, booking, menu item, table, or log row. A backup is made before each delete.</p>
+    <div class="data-tools">
+      <select class="sel" id="d-kind" aria-label="Record type" onchange="C.dataKind(this.value)">${BROWSE_KINDS.map(([k, l]) => `<option value="${k}" ${k === DKIND ? 'selected' : ''}>${l} (${c[k] || 0})</option>`).join('')}</select>
+      <input class="search" id="d-q" type="search" placeholder="Search id, name, amount…" value="${esc(DQ)}" oninput="C.dataSearch(this.value)">
+      ${DKIND === 'orders' ? [['all', 'All'], ['paid', 'Paid'], ['open', 'Open'], ['takeaway', 'Takeaway']].map(([k, l]) => `<button type="button" class="pill ${DFILTER === k ? 'on' : ''}" onclick="C.dataFilter('${k}')">${l}</button>`).join('') : ''}
+    </div>
+    ${d.total > 200 ? `<p class="muted" style="margin-bottom:8px">Showing newest 200 of ${d.total} matching records.</p>` : ''}
+    <div id="d-rows">${listHtml}</div>
+  </section>`;
 }
 
 function tComputer(r) {
@@ -213,7 +266,7 @@ function vTeam() {
   page('team', head('Team', 'Everyone here can open every restaurant.', admin() ? '<button class="btn" onclick="C.inviteForm()">Add person</button>' : '') + `<section class="card">${D.team.rows.map(m => { const self = m.id === ME.id, lock = self || !admin(); return `<div class="row w"><div><b>${esc(m.name)}</b>${self ? ' <span class="tag">You</span>' : ''}<small>${esc(m.email)} · ${!m.active ? 'turned off' : !m.ready ? 'has not signed in yet' : 'last sign-in ' + esc(when(m.last_at))}</small></div>
       <div class="acts">${lock ? `<span class="tag">${m.role === 'admin' ? 'Admin' : 'Support'}</span>` : `<select class="sel" aria-label="Role of ${esc(m.name)}" onchange="C.role('${m.id}',this)"><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option><option value="support" ${m.role === 'support' ? 'selected' : ''}>Support</option></select>${sw(m.active, `C.active('${m.id}')`, m.name + ' can sign in')}`}
       ${self ? '<button class="btn light sm" onclick="C.selfForm()">New password or phone</button>' : admin() ? `<button class="btn light sm" onclick="C.memberCode('${m.id}')">New code</button><button class="btn light sm red" onclick="C.dropMember('${m.id}')">Delete</button>` : ''}</div></div>`; }).join('')}</section>
-    <p class="muted">Admin: everything. Support: everything except payments, subscription dates, features for everyone, the team and deleting restaurants.</p>`);
+    <p class="muted">Admin: everything, including deleting restaurant data. Support: everything except payments, subscription dates, features for everyone, the team and deleting restaurants or data.</p>`);
 }
 const codeSheet = (title, text, code, message) => sheet(`<h2 id="sh-t">${esc(title)}</h2><p>${text}</p><div class="code">${esc(code)}</div><div class="acts"><button class="btn light" onclick="C.copy(${esc(JSON.stringify(message))})">Copy message</button><button class="btn" onclick="C.close()">Done</button></div>`);
 
@@ -236,14 +289,19 @@ const parts = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean
 function draw() { const [a, id, tab] = parts(), top = scrollY; a === 'r' && id ? vOne(id, tab || '') : a === 'o' && id ? vOrg(id) : a === 'orgs' ? vOrgs() : a === 'features' ? vFeatures() : a === 'log' ? vLog() : a === 'team' ? vTeam() : a === 'emergency' ? vEmergency() : a === 'database' ? vDatabase() : vList(); const on = $('.tabs .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); scrollTo(0, top); }
 async function load() {
   const [a, id, tab] = parts();
-  if (a === 'r' && id) { const one = await api('/restaurants/' + id); D.one = one; if (!one.deleted_at && tab === 'history') D.history = await api(`/restaurants/${id}/history`); if (!one.deleted_at && tab === 'backups') D.backups = await api(`/restaurants/${id}/backups`); }
+  if (a === 'r' && id) {
+    const one = await api('/restaurants/' + id); D.one = one;
+    if (!one.deleted_at && tab === 'history') D.history = await api(`/restaurants/${id}/history`);
+    if (!one.deleted_at && tab === 'backups') D.backups = await api(`/restaurants/${id}/backups`);
+    if (!one.deleted_at && tab === 'data' && admin()) D.data = await api(`/restaurants/${id}/data?kind=${encodeURIComponent(DKIND)}&filter=${encodeURIComponent(DFILTER)}&q=${encodeURIComponent(DQ)}`);
+  }
   else if (a === 'o' && id) D.org = await api('/organisations/' + id); else if (a === 'orgs') D.orgs = await api('/organisations');
   else if (a === 'features') D.features = await api('/features'); else if (a === 'log') D.log = await api('/log?part=' + LOGPART); else if (a === 'team') D.team = await api('/team'); else if (a === 'emergency') D.emergency = await api('/emergency'); else if (a === 'database') D.database = await api('/database'); else D.list = await api('/restaurants');
 }
 let AT = '';
 async function route() {
   if (!ME) return; closeAll(); const here = location.hash, [a, id] = parts();
-  if (!(a === 'r' && D.one && D.one.id === id)) D.one = null; if (!(a === 'o' && D.org && D.org.id === id)) D.org = null; D.history = D.backups = D.log = null; D.histAll = false; if (AT !== here) scrollTo(0, 0); AT = here; draw();
+  if (!(a === 'r' && D.one && D.one.id === id)) D.one = null; if (!(a === 'o' && D.org && D.org.id === id)) D.org = null; D.history = D.backups = D.data = D.log = null; D.histAll = false; if (AT !== here) scrollTo(0, 0); AT = here; draw();
   try { await load(); if (location.hash === here) draw(); } catch (e) { if (ME && location.hash === here) $('.main').innerHTML = `<div class="note r">${esc(e.message)}</div><a class="btn light" href="#/">All restaurants</a>`; }
 }
 window.addEventListener('hashchange', route);
@@ -299,12 +357,62 @@ window.C = {
   unpay(id) { const p = D.one.payments.find(x => x.id === id); ask({ t: `Remove the payment of ${taka(p.amount)}?`, p: `${D.one.paid_until === p.until_after ? `The subscription goes back from ${day(p.until_after)} to ${day(p.until_before)}.` : 'The date was changed by hand since, so it stays as it is now.'} The payment stays in the list, crossed out.`, y: 'Yes, remove', fn: async () => { const r = await api('/payments/' + id, 'DELETE', null, true); closeAll(); toast('Payment removed'); await load(); draw(); return r; } }); },
   open() { once(async () => { const r = await api(url('/open'), 'POST'); location.href = r.url; }); },
   remove() { const r = D.one; ask({ t: `Delete ${r.name}?`, p: 'Everyone there is stopped at once, also in the middle of an order. The data is kept and you can restore the restaurant.', type: r.name, y: 'Yes, delete it', fn: async () => { await api(url(''), 'DELETE', { name: r.name }, true); closeAll(); toast(r.name + ' deleted'); location.hash = '#/'; } }); },
+  purge() { const r = D.one; ask({ t: `Permanently delete ${r.name}?`, p: '<b>This cannot be undone.</b> All orders, menu items, expenses, staff records, backups, visits, and payment records for this restaurant will be wiped from the database.', type: r.name, y: 'Yes, wipe forever', fn: async () => { await api(url('/purge'), 'DELETE', { name: r.name }, true); closeAll(); toast(r.name + ' permanently deleted'); location.hash = '#/'; } }); },
   restore() { act(() => api(url('/restore'), 'POST'), D.one.name + ' is back', e => toast(e.message)); },
   feature(id, on) { act(() => api(url('/feature'), 'POST', { id, on }), null, e => toast(e.message)); },
   histAll() { D.histAll = true; draw(); },
   putBack(i) { const h = D.history.rows[i]; ask({ t: `Put back ${h.what}${h.item ? ' of ' + h.item : ''}?`, p: `It is <b>${esc(h.now)}</b> now and becomes <b>${esc(h.from)}</b> at once. The restaurant sees this in its Activity list.`, y: 'Yes, put back', n: 'Cancel', calm: true, fn: async () => { await api(url('/history'), 'POST', { rev: h.rev, n: h.n, field: h.field }); closeAll(); toast('Put back'); await load(); draw(); } }); },
   backupNow() { act(() => api(url('/backups'), 'POST'), 'Backup made', e => toast(e.message)); },
   backupRestore(id) { const b = D.backups.rows.find(x => x.id === id), r = D.one; ask({ t: `Go back to ${when(b.at)}?`, p: `Orders, menu, expenses and settings of <b>${esc(r.name)}</b> made after that moment disappear. People and roles stay. A new backup is made first, so this can be undone.`, type: r.name, y: 'Yes, go back', fn: async () => { await api(url('/backups/' + id), 'POST', { name: r.name }, true); closeAll(); toast('Restored'); await load(); draw(); } }); },
+  backupDelete(id) { const b = D.backups.rows.find(x => x.id === id); ask({ t: 'Delete this backup?', p: `The backup from <b>${esc(when(b.at))}</b> (${kb(b.size)}) will be permanently removed.`, y: 'Yes, delete', fn: async () => { await api(url('/backups/' + id), 'DELETE', null, true); closeAll(); toast('Backup deleted'); await load(); draw(); } }); },
+  /* admin data management */
+  dataPartToggle(el) {
+    if (!el.checked) return;
+    const v = el.value;
+    if (v === 'orders') $$('[name=d-part]').forEach(x => { if (x.value === 'ordersPaid' || x.value === 'ordersOpen') x.checked = false; });
+    else if (v === 'ordersPaid' || v === 'ordersOpen') { const all = $('[name=d-part][value=orders]'); if (all) all.checked = false; }
+  },
+  dataPreset(kind) {
+    const map = { bills: ['orders'], tx: ['orders', 'expenses', 'cashEntries', 'bookings', 'recurring', 'trash'], none: [] };
+    const set = new Set(map[kind] || []);
+    $$('[name=d-part]').forEach(x => { x.checked = set.has(x.value); });
+  },
+  async dataReload() {
+    if (!D.one) return;
+    try { D.data = await api(url(`/data?kind=${encodeURIComponent(DKIND)}&filter=${encodeURIComponent(DFILTER)}&q=${encodeURIComponent(DQ)}`)); draw(); } catch (e) { toast(e.message); }
+  },
+  dataKind(k) { DKIND = k; DFILTER = 'all'; C.dataReload(); },
+  dataFilter(f) { DFILTER = f; C.dataReload(); },
+  dataSearch(q) {
+    DQ = q; clearTimeout(C._dqT);
+    C._dqT = setTimeout(() => {
+      if (!D.one) return;
+      api(url(`/data?kind=${encodeURIComponent(DKIND)}&filter=${encodeURIComponent(DFILTER)}&q=${encodeURIComponent(DQ)}`)).then(d => {
+        D.data = d; const el = $('#d-rows');
+        if (el) el.innerHTML = (d.rows || []).map(x => `<div class="row w"><div><b>${esc(x.label)}</b><small>${esc([x.sub, x.at ? when(x.at) : ''].filter(Boolean).join(' · '))}</small></div><div class="acts">${x.amount ? `<span class="num muted">${taka(x.amount)}</span>` : ''}<button class="btn light sm red" data-kind="${esc(DKIND)}" data-key="${esc(x.id)}" data-label="${esc(x.label)}" onclick="C.dataDelete(this)">Delete</button></div></div>`).join('') || `<div class="empty">${DQ ? 'No matching records.' : 'Nothing here.'}</div>`;
+      }).catch(e => toast(e.message));
+    }, 180);
+  },
+  dataClear() {
+    const r = D.one, parts = $$('[name=d-part]:checked').map(x => x.value);
+    const resetSeq = !!($('#d-reset-seq') && $('#d-reset-seq').checked);
+    const resetBkSeq = !!($('#d-reset-bk') && $('#d-reset-bk').checked);
+    const toSample = !!($('#d-to-sample') && $('#d-to-sample').checked);
+    if (!parts.length && !toSample) return toast('Select at least one data type');
+    const names = parts.map(k => (DATA_ITEMS.find(x => x[0] === k) || [k, k])[1]);
+    if (toSample) names.push('Switch back to Sample data');
+    ask({ t: `Clear data from ${r.name}?`, p: `This will remove: <b>${esc(names.join(', '))}</b>.${resetSeq && parts.some(p => p.startsWith('orders')) ? ' Bill numbers will reset to <b>#1001</b>.' : ''} A backup is made automatically first.`, type: r.name, y: 'Yes, clear it', fn: async () => {
+      const res = await api(url('/data/clear'), 'POST', { name: r.name, parts, resetSeq, resetBkSeq, toSample }, true);
+      closeAll(); toast('Cleared: ' + res.summary); await load(); draw();
+    } });
+  },
+  dataDelete(btn) {
+    const { kind, key, label } = btn.dataset;
+    ask({ t: 'Delete this record?', p: `<b>${esc(label)}</b> will be removed from <b>${esc(D.one.name)}</b> (even if it is a paid bill or in Real data mode). A backup is made automatically first.`, y: 'Yes, delete', fn: async () => {
+      await api(url(`/data/${encodeURIComponent(kind)}/${encodeURIComponent(key)}`), 'DELETE', null, true);
+      closeAll(); toast('Deleted'); await load(); draw();
+    } });
+  },
   /* the main computer */
   linkCode() {
     const r = D.one, go = async () => {

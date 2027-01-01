@@ -89,3 +89,15 @@ td{padding:12px 20px;border-bottom:1px solid #ECEEF2;vertical-align:middle;overf
 .pwrap .in{padding-right:40px}
 .pwrap .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:0;background:transparent;border-radius:8px;display:grid;place-items:center;color:#8A8D96;cursor:pointer;font-size:15px;line-height:1}
 .pwrap .eye:hover{background:#F1F2F5}
+
+/* admin data tab */
+.data-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:8px}
+.chk-row{display:flex;gap:10px;align-items:flex-start;border:1px solid #CFD2DA;border-radius:11px;padding:10px 12px;cursor:pointer;background:#fff;transition:border-color .12s,background .12s}
+.chk-row:has(input:checked){border-color:var(--red);background:#FEF5F3;box-shadow:inset 0 0 0 1px var(--red)}
+.chk-row input{margin-top:3px;accent-color:var(--red);flex:none}
+.chk-row b{font-weight:550}
+.chk-row small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:1px}
+.data-opts{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid #ECEEF2}
+.chk-inline{display:flex;gap:8px;align-items:center;font-size:13px;color:#3C414C;cursor:pointer}
+.chk-inline input{accent-color:var(--ink)}
+.data-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 8px}

@@ -343,6 +343,151 @@ const DO = {
     await q('INSERT INTO mp_team_log (who, restaurant_id, text) VALUES ($1, $2, $3)', [me.name, id, 'Downloaded a backup of ' + r.name]);
     return { file: `megapos-${id}-${id2}.json`, data: JSON.stringify(roles.strip(b)) };
   },
+  async backupDelete({ me, id, id2 }) {
+    const r = await restaurant(id), ok = await openOne(r).deleteBackup(id2);
+    if (!ok) throw fail(404, 'No such backup');
+    await log({ query: q }, me.name, id, `Deleted backup ${id2} of ${r.name}`);
+    return { ok: 1 };
+  },
+
+  /* ---------- admin data management (works even in Real data mode; always takes a backup first) ---------- */
+  async data({ id, query }) {
+    const r = await restaurant(id), db = await openOne(r).peek();
+    const out = { id: r.id, name: r.name, live: !!db.settings.live, seq: db.settings.seq || 1000, bkSeq: db.settings.bkSeq || 100, counts: dataCounts(db) };
+    const kind = query.get('kind');
+    if (kind) {
+      if (!DATA_KINDS.has(kind)) throw fail(400, 'Unknown data kind');
+      const filter = query.get('filter') || 'all', needle = line(query.get('q'), 100).toLowerCase();
+      let list = Array.isArray(db[kind]) ? [...db[kind]] : [];
+      if (kind === 'orders') {
+        if (filter === 'paid') list = list.filter(x => x.status === 'paid');
+        else if (filter === 'open') list = list.filter(x => x.status !== 'paid');
+        else if (filter === 'takeaway') list = list.filter(x => x.takeaway);
+      }
+      if (['orders', 'expenses', 'cashEntries', 'bookings', 'trash', 'activity'].includes(kind)) {
+        list.sort((a, b) => (rowTime(b) - rowTime(a)) || ((b.no || 0) - (a.no || 0)));
+      }
+      let rows = list.map(x => rowView(kind, x)).filter(x => x.id);
+      if (needle) rows = rows.filter(x => `${x.id} ${x.label} ${x.sub} ${x.amount ?? ''}`.toLowerCase().includes(needle));
+      out.kind = kind; out.total = rows.length; out.rows = rows.slice(0, 200);
+    }
+    return out;
+  },
+  async dataClear({ me, id, body }) {
+    const r = await restaurant(id); openOne(r);
+    if (line(body.name, 200) !== line(r.name, 200)) throw fail(400, 'Type the restaurant name exactly: ' + r.name);
+    const wanted = new Set(Array.isArray(body.parts) ? body.parts.filter(p => DATA_PARTS.has(p)) : []);
+    const toSample = body.toSample === true;
+    if (!wanted.size && !toSample) throw fail(400, 'Choose at least one data type to clear');
+    const resetSeq = !!body.resetSeq, resetBkSeq = !!body.resetBkSeq;
+    const { result } = await openOne(r).mutate(db => {
+      const removed = {}, noteParts = [];
+      const dropList = (key, label) => {
+        const n = Array.isArray(db[key]) ? db[key].length : 0;
+        if (n) { db[key] = []; removed[key] = n; noteParts.push(`${n} ${label}`); }
+      };
+      if (wanted.has('orders')) {
+        dropList('orders', 'bills/orders');
+      } else {
+        if (wanted.has('ordersPaid')) {
+          const before = (db.orders || []).length;
+          db.orders = (db.orders || []).filter(o => o.status !== 'paid');
+          const n = before - db.orders.length;
+          if (n) { removed.ordersPaid = n; noteParts.push(`${n} paid bills`); }
+        }
+        if (wanted.has('ordersOpen')) {
+          const before = (db.orders || []).length;
+          db.orders = (db.orders || []).filter(o => o.status === 'paid');
+          const n = before - db.orders.length;
+          if (n) { removed.ordersOpen = n; noteParts.push(`${n} open orders`); }
+        }
+      }
+      if (resetSeq && (wanted.has('orders') || wanted.has('ordersPaid') || wanted.has('ordersOpen'))) {
+        db.settings.seq = 1000; noteParts.push('bill counter reset to #1001');
+      }
+      if (wanted.has('expenses')) dropList('expenses', 'expenses');
+      if (wanted.has('cashEntries')) dropList('cashEntries', 'cash entries');
+      if (wanted.has('bookings')) {
+        dropList('bookings', 'bookings');
+        if (resetBkSeq) { db.settings.bkSeq = 100; noteParts.push('booking counter reset'); }
+      }
+      if (wanted.has('recurring')) dropList('recurring', 'recurring expenses');
+      if (wanted.has('trash')) dropList('trash', 'recovery items');
+      if (wanted.has('menu')) dropList('menu', 'menu items');
+      if (wanted.has('cats')) {
+        const n = (db.cats || []).filter(c => c[0] !== core.UNCATEGORIZED).length;
+        db.cats = [[core.UNCATEGORIZED, core.UNC_COLOR]];
+        (db.menu || []).forEach(m => { m.cat = core.UNCATEGORIZED; m.sub = ''; });
+        if (n) { removed.cats = n; noteParts.push(`${n} menu categories`); }
+      }
+      if (wanted.has('expCats')) {
+        const n = (db.expCats || []).filter(c => c[0] !== core.UNCATEGORIZED).length;
+        db.expCats = [[core.UNCATEGORIZED, core.UNC_COLOR]];
+        (db.expenses || []).forEach(e => { e.cat = core.UNCATEGORIZED; });
+        if (n) { removed.expCats = n; noteParts.push(`${n} expense categories`); }
+      }
+      if (wanted.has('tables')) {
+        const nt = (db.tables || []).length, nl = (db.lounges || []).length;
+        db.tables = []; db.lounges = [];
+        if (db.bk && db.bk.floors) db.bk.floors = {};
+        if (nt || nl) { removed.tables = nt; removed.lounges = nl; noteParts.push(`${nt} tables`); }
+      }
+      if (wanted.has('staffNames')) {
+        const n = (db.settings.staff || []).length;
+        db.settings.staff = [];
+        if (n) { removed.staffNames = n; noteParts.push(`${n} waiter names`); }
+      }
+      if (wanted.has('staff')) {
+        let total = 0;
+        STAFF_KEYS.forEach(k => { const n = Array.isArray(db[k]) ? db[k].length : 0; total += n; db[k] = []; });
+        if (total) { removed.staff = total; noteParts.push(`${total} staff records`); }
+      }
+      if (wanted.has('activity')) dropList('activity', 'activity rows');
+      if (toSample && db.settings.live) { db.settings.live = false; noteParts.push('switched back to Sample data'); }
+      const summary = noteParts.length ? noteParts.join(', ') : 'nothing to clear';
+      if (!wanted.has('activity') && noteParts.length) {
+        access.note(db, asSupport(me), { kind: 'data', text: 'MegaPOS admin cleared: ' + summary });
+      }
+      return { code: 200, body: { ok: 1, removed, summary, live: !!db.settings.live } };
+    }, { backup: 'support', action: 'admin clear data', ...mark(me) });
+    await log({ query: q }, me.name, id, `Cleared data in ${r.name}: ${result.body.summary}`);
+    return result.body;
+  },
+  async dataDelete({ me, id, id2: kind, id3: key }) {
+    const r = await restaurant(id); openOne(r);
+    if (!DATA_KINDS.has(kind)) throw fail(400, 'Unknown data kind');
+    const { result } = await openOne(r).mutate(db => {
+      const list = db[kind];
+      if (!Array.isArray(list)) return { code: 404, body: { error: 'Not found' } };
+      const idx = list.findIndex(x => x && x.id === key);
+      if (idx < 0) return { code: 404, body: { error: 'This record was already deleted' } };
+      const row = list[idx], info = rowView(kind, row);
+      list.splice(idx, 1);
+      if (kind !== 'activity') {
+        access.note(db, asSupport(me), { kind: 'data', text: `MegaPOS admin deleted ${kind}: ${info.label}` });
+      }
+      return { code: 200, body: { ok: 1, label: info.label } };
+    }, { backup: 'support', action: `admin delete ${kind}`, ...mark(me) });
+    if (result.code !== 200) throw fail(result.code, result.body.error);
+    await log({ query: q }, me.name, id, `Deleted ${kind} (${result.body.label}) in ${r.name}`);
+    return result.body;
+  },
+  async purge({ me, id, body }) {
+    await tx(async c => {
+      const r = await restaurant(id, c);
+      if (line(body.name, 200) !== line(r.name, 200)) throw fail(400, 'Type the restaurant name exactly: ' + r.name);
+      if (r.main) throw fail(409, `${r.name} is the restaurant at your main address, so it cannot be permanently deleted`);
+      if (!r.deleted_at) throw fail(409, `Delete ${r.name} first before removing it permanently`);
+      for (const tbl of ['mp_org_visits', 'mp_org_restaurants', 'mp_link_codes', 'mp_links', 'mp_visits', 'mp_payments', 'mp_packs', 'mp_backups', 'mp_changes', 'mp_records']) {
+        await c.query(`DELETE FROM ${tbl} WHERE restaurant_id = $1`, [id]);
+      }
+      await c.query('UPDATE mp_team_log SET restaurant_id = NULL WHERE restaurant_id = $1', [id]);
+      await c.query('DELETE FROM mp_restaurants WHERE id = $1', [id]);
+      await log(c, me.name, null, `Permanently deleted restaurant ${r.name} (${id})`);
+    });
+    if (pg.forget) pg.forget(id);
+    return { ok: 1 };
+  },
 
   /* ---------- features for everyone ---------- */
   async features() {
@@ -434,12 +579,67 @@ async function edits(id, st) {
   return out;
 }
 
-/* ---------- requests: [method, route, what, admin only] ---------- */
+/* ---------- admin data helpers ---------- */
+const STAFF_KEYS = ['slEmployees', 'slShifts', 'slAttendance', 'slLeave', 'slPayroll', 'slAdjustments', 'slAudit'];
+const DATA_PARTS = new Set(['orders', 'ordersPaid', 'ordersOpen', 'expenses', 'cashEntries', 'bookings', 'recurring', 'trash', 'menu', 'cats', 'expCats', 'tables', 'staffNames', 'staff', 'activity']);
+const DATA_KINDS = new Set(['orders', 'expenses', 'cashEntries', 'bookings', 'recurring', 'menu', 'tables', 'trash', 'slEmployees', 'activity']);
+const len = v => Array.isArray(v) ? v.length : 0;
+function dataCounts(db) {
+  const orders = Array.isArray(db.orders) ? db.orders : [];
+  return {
+    orders: orders.length,
+    ordersPaid: orders.filter(o => o.status === 'paid').length,
+    ordersOpen: orders.filter(o => o.status !== 'paid').length,
+    ordersTakeaway: orders.filter(o => o.takeaway).length,
+    expenses: len(db.expenses),
+    cashEntries: len(db.cashEntries),
+    bookings: len(db.bookings),
+    recurring: len(db.recurring),
+    trash: len(db.trash),
+    menu: len(db.menu),
+    cats: (db.cats || []).filter(c => c[0] !== core.UNCATEGORIZED).length,
+    expCats: (db.expCats || []).filter(c => c[0] !== core.UNCATEGORIZED).length,
+    tables: len(db.tables),
+    lounges: len(db.lounges),
+    staffNames: len(db.settings && db.settings.staff),
+    slEmployees: len(db.slEmployees),
+    staff: STAFF_KEYS.reduce((s, k) => s + len(db[k]), 0),
+    activity: len(db.activity),
+    people: len(db.people),
+    roles: len(db.roles),
+  };
+}
+function rowTime(x) {
+  if (!x) return 0;
+  const v = x.paidAt || x.createdAt || x.at || (x.date ? Date.parse(x.date + 'T12:00:00Z') : 0);
+  return typeof v === 'number' ? v : (Date.parse(v) || 0);
+}
+function rowView(kind, x) {
+  if (!x) return { id: '' };
+  if (kind === 'orders') {
+    const label = core.orderLabel(x);
+    const sub = [x.status === 'paid' ? 'Paid' : (x.status || 'Open'), x.method, x.customerName, x.customerPhone, `${len(x.items)} item${len(x.items) === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
+    return { id: x.id, label, sub, amount: Math.round(+x.total || 0), at: x.paidAt || x.createdAt || null, status: x.status || 'open', takeaway: !!x.takeaway };
+  }
+  if (kind === 'expenses') return { id: x.id, label: x.details || x.cat || 'Expense', sub: [x.date, x.cat, x.paidBy].filter(Boolean).join(' · '), amount: Math.round(+x.amount || 0), at: x.date || null };
+  if (kind === 'cashEntries') return { id: x.id, label: x.note || x.details || x.type || 'Cash entry', sub: [x.date, x.type, x.method].filter(Boolean).join(' · '), amount: Math.round(+x.amount || 0), at: x.date || x.at || null };
+  if (kind === 'bookings') return { id: x.id, label: x.name || ('Booking ' + (x.no || x.id)), sub: [x.date, x.time, x.phone, x.status].filter(Boolean).join(' · '), amount: Math.round(+x.adv || 0), at: x.createdAt || x.date || null, status: x.status || '' };
+  if (kind === 'recurring') return { id: x.id, label: x.label || 'Recurring cost', sub: [x.cat, x.dom ? 'Day ' + x.dom : ''].filter(Boolean).join(' · '), amount: Math.round(+x.amount || 0) };
+  if (kind === 'menu') return { id: x.id, label: x.name || 'Item', sub: [x.cat, x.sub, x.available === false ? 'sold out' : ''].filter(Boolean).join(' · '), amount: Math.round(+x.price || 0) };
+  if (kind === 'tables') return { id: x.id, label: x.name || 'Table', sub: [x.floor, x.cap ? x.cap + ' seats' : ''].filter(Boolean).join(' · ') };
+  if (kind === 'trash') return { id: x.id, label: x.name || x.kind || 'Deleted item', sub: x.kind || '', amount: Math.round(+x.amount || 0), at: x.at || null };
+  if (kind === 'slEmployees') return { id: x.id, label: x.fullName || x.callName || 'Employee', sub: [x.roleTitle, x.department, x.phone, x.status].filter(Boolean).join(' · '), amount: Math.round(+x.baseRate || 0) };
+  if (kind === 'activity') return { id: x.id, label: x.text || 'Activity', sub: [x.who, x.role, x.from != null ? `${x.from} → ${x.to}` : ''].filter(Boolean).join(' · '), at: x.at || null };
+  return { id: x.id || '', label: String(x.name || x.label || x.id || '') };
+}
+
+/* ---------- requests: [method, route, what, admin only, confirm] ---------- */
 const ID = '([a-z0-9][a-z0-9-]{0,39})', KEY = '([\\w-]+)', at = p => new RegExp('^/api/console' + p + '$');
 const ROUTES = [
-  ['GET', at('/restaurants'), 'list'], ['POST', at('/restaurants'), 'add'], ['GET', at('/restaurants/' + ID), 'one'], ['PATCH', at('/restaurants/' + ID), 'edit'], ['DELETE', at('/restaurants/' + ID), 'remove', true], ['POST', at(`/restaurants/${ID}/restore`), 'restore', true],
+  ['GET', at('/restaurants'), 'list'], ['POST', at('/restaurants'), 'add'], ['GET', at('/restaurants/' + ID), 'one'], ['PATCH', at('/restaurants/' + ID), 'edit'], ['DELETE', at('/restaurants/' + ID), 'remove', true], ['POST', at(`/restaurants/${ID}/restore`), 'restore', true], ['DELETE', at(`/restaurants/${ID}/purge`), 'purge', true, true],
   ['POST', at(`/restaurants/${ID}/open`), 'open'], ['POST', at(`/restaurants/${ID}/owner-code`), 'ownerCode'], ['POST', at(`/restaurants/${ID}/feature`), 'feature'], ['POST', at(`/restaurants/${ID}/payments`), 'pay', true], ['DELETE', at('/payments/' + KEY), 'unpay', true],
-  ['GET', at(`/restaurants/${ID}/history`), 'history'], ['POST', at(`/restaurants/${ID}/history`), 'putBack'], ['GET', at(`/restaurants/${ID}/backups`), 'backups'], ['POST', at(`/restaurants/${ID}/backups`), 'backupNow'], ['GET', at(`/restaurants/${ID}/backups/${KEY}`), 'backupFile'], ['POST', at(`/restaurants/${ID}/backups/${KEY}`), 'backupRestore', false, true],
+  ['GET', at(`/restaurants/${ID}/history`), 'history'], ['POST', at(`/restaurants/${ID}/history`), 'putBack'], ['GET', at(`/restaurants/${ID}/backups`), 'backups'], ['POST', at(`/restaurants/${ID}/backups`), 'backupNow'], ['GET', at(`/restaurants/${ID}/backups/${KEY}`), 'backupFile'], ['POST', at(`/restaurants/${ID}/backups/${KEY}`), 'backupRestore', false, true], ['DELETE', at(`/restaurants/${ID}/backups/${KEY}`), 'backupDelete', true, true],
+  ['GET', at(`/restaurants/${ID}/data`), 'data', true], ['POST', at(`/restaurants/${ID}/data/clear`), 'dataClear', true, true], ['DELETE', at(`/restaurants/${ID}/data/${KEY}/${KEY}`), 'dataDelete', true, true],
   ['POST', at(`/restaurants/${ID}/link`), 'linkCode'], ['DELETE', at(`/restaurants/${ID}/link`), 'unlink'], ['POST', at(`/restaurants/${ID}/unlock`), 'unlock'], ['GET', at('/emergency'), 'emergencies', true], ['POST', at('/emergency'), 'emergency', true, true],
   ['GET', at('/organisations'), 'orgs'], ['POST', at('/organisations'), 'orgAdd'], ['GET', at('/organisations/' + ID), 'org'], ['PATCH', at('/organisations/' + ID), 'orgEdit'], ['DELETE', at('/organisations/' + ID), 'orgRemove', true], ['POST', at(`/organisations/${ID}/restore`), 'orgRestore', true], ['POST', at(`/organisations/${ID}/open`), 'orgOpen'],
   ['POST', at(`/organisations/${ID}/restaurants`), 'orgJoin'], ['DELETE', at(`/organisations/${ID}/restaurants/${ID}`), 'orgLeave'], ['POST', at(`/organisations/${ID}/people`), 'orgOwnerAdd'], ['POST', at(`/organisations/${ID}/people/${KEY}/code`), 'orgCode'], ['DELETE', at(`/organisations/${ID}/people/${KEY}`), 'orgDrop'],
@@ -464,7 +664,7 @@ async function answer(req, res, url, readBody) {
     const mt = method === m && p.match(re); if (!mt) continue;
     if (admin && me.role !== 'admin') throw fail(403, 'Only a MegaPOS admin can do this');
     if ((m === 'DELETE' || confirm) && req.headers['x-confirm'] !== '1') return json(res, 428, { error: 'Please confirm it first', needsConfirm: 1 });
-    const { set, file, data, stream, after, ...out } = await DO[what]({ req, me, body, id: mt[1], id2: mt[2], query: url.searchParams });
+    const { set, file, data, stream, after, ...out } = await DO[what]({ req, me, body, id: mt[1], id2: mt[2], id3: mt[3], query: url.searchParams });
     if (stream) { res.writeHead(200, { 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${file}"` }); try { await outside.pipe(stream, res); } catch (e) { if (e.code === 'ERR_STREAM_PREMATURE_CLOSE') return; throw e; } return after(); }
     if (file) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${file}"` }); return res.end(data); }
     return json(res, 200, out, set);

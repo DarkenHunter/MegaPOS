@@ -371,11 +371,16 @@ function open(rid) {
     if (!r) throw fail(404, 'No such backup');
     try { return parseDb(zlib.gunzipSync(r.data)); } catch { throw fail(422, 'This backup cannot be read. Choose another one.'); }
   }
+  async function deleteBackup(id) {
+    await setup();
+    if (!BACKUP_ID.test(id)) throw fail(400, 'Bad backup id');
+    return tx(rid, true, async c => (await c.query('DELETE FROM mp_backups WHERE restaurant_id = $1 AND id = $2', [rid, id])).rowCount > 0);
+  }
   /* newest first */
   const history = async (limit = 50) => { await setup(); return tx(rid, false, async c => (await c.query('SELECT rev, at, actor, action, kind, key, op, delta FROM mp_changes WHERE restaurant_id = $1 ORDER BY rev DESC, n LIMIT $2', [rid, limit])).rows); };
   /* changes of settings and menu items that can be put back one by one */
   const edits = (limit = 300) => tx(rid, false, async c => (await c.query("SELECT rev::int, n, at, actor, action, kind, key, delta FROM mp_changes WHERE restaurant_id = $1 AND kind IN ('settings', 'menu') AND op = 'edit' ORDER BY rev DESC, n LIMIT $2", [rid, limit])).rows);
-  return { id: rid, read, peek, mutate, listBackups, readBackup, history, edits, meta: () => info && { ...info, pace: pace() }, known, // known: sync-cloud.js
+  return { id: rid, read, peek, mutate, listBackups, readBackup, deleteBackup, history, edits, meta: () => info && { ...info, pace: pace() }, known, // known: sync-cloud.js
     ...backupActions({ read, mutate, readBackup }), status: () => ({ backupError }) };
 }
 
@@ -457,6 +462,7 @@ async function list() {
   return { restaurants: await q("SELECT r.id, r.name, r.status, r.main, r.deleted_at, r.rev::int AS changes, r.created_at, coalesce((SELECT array_agg(org_id ORDER BY org_id) FROM mp_org_restaurants o WHERE o.restaurant_id = r.id), '{}') AS organisations FROM mp_restaurants r ORDER BY r.created_at"),
     organisations: await q('SELECT id, name, kind, created_at, deleted_at FROM mp_organisations ORDER BY created_at') };
 }
+const forget = rid => { cache.delete(rid); stores.delete(rid); };
 const close = async () => { const p = pool; pool = null; ready = null; chosen = null; cache.clear(); stores.clear(); beaten = planUntil = 0; plan = null; if (p) await p.end(); };
 
 /* the tables of the MegaPOS team, reached with the database login itself: only team.js, org.js and manage.js use this */
@@ -465,4 +471,4 @@ const office = { q: async (sql, p) => { await setup(); return (await getPool().q
 /* what sync-cloud.js needs to take in the rows of a main computer */
 const inner = { tx, META, oneRow, writeRows, asRestaurant };
 
-module.exports = { SCHEMA, inner, pace, setPace, rid: async () => (await which()).id, open: store, within, office, current, setup, createRestaurant, createOrganisation, join, link, list, close, _test: { tx, inTx, getPool, flatten, build, diff, place, delta, cache } };
+module.exports = { SCHEMA, inner, pace, setPace, rid: async () => (await which()).id, open: store, forget, within, office, current, setup, createRestaurant, createOrganisation, join, link, list, close, _test: { tx, inTx, getPool, flatten, build, diff, place, delta, cache } };
