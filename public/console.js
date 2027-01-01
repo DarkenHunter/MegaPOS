@@ -10,7 +10,7 @@ function when(t) {
 }
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1), many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'visits', SETUP = null, BUSY = false, DKIND = 'orders', DFILTER = 'all', DQ = '';
+let ME = null, INFO = {}, D = {}, FILTER = 'all', Q = '', LOGPART = 'console', LOGQ = '', LOGWHO = '', LOGRID = '', SETUP = null, BUSY = false, DKIND = 'orders', DFILTER = 'all', DQ = '';
 const admin = () => ME && ME.role === 'admin';
 
 /* ---------- talking to the server ---------- */
@@ -105,7 +105,7 @@ function vOne(id, tab) {
   const tabs = TABS.filter(([k]) => k !== 'data' || admin());
   page('', top + (r.trouble ? `<div class="note r"><b>The data of this restaurant cannot be read:</b> ${esc(r.trouble)}</div>` : '') + `<nav class="tabs" aria-label="Pages of this restaurant">${tabs.map(([k, l]) => `<a href="#/r/${r.id}${k ? '/' + k : ''}" class="${k === tab ? 'on' : ''}" ${k === tab ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>` + ({ features: tFeatures, history: tHistory, backups: tBackups, data: tData, computer: tComputer }[tab] || tOverview)(r));
 }
-const logCard = r => `<section class="card"><h2>What the team did here</h2>${r.log.map(l => `<div class="row"><div><b>${esc(l.text)}</b><small>${esc(l.who)} · ${esc(when(l.at))}</small></div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</section>`;
+const logCard = r => `<section class="card"><div class="head" style="margin:0 0 4px"><h2>What the team did here</h2>${r.id ? `<a class="btn light sm" href="#/log/r/${r.id}">View all</a>` : ''}</div>${r.log.map(l => `<div class="row"><div><b>${esc(l.text)}</b><small>${esc(l.who)} · ${esc(when(l.at))}</small></div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</section>`;
 function tOverview(r) {
   const c = r.counts || {}, live = r.payments.filter(p => !p.undone_at), last = live[0];
   return `<div class="two"><div>
@@ -253,11 +253,26 @@ function vDatabase() {
 
 /* ---------- access log ---------- */
 const mins = v => { const n = Math.round((new Date(v.ended_at || v.seen_at) - new Date(v.at)) / 60000); return n < 1 ? 'less than a minute' : n < 60 ? n + ' min' : `${Math.floor(n / 60)} h ${n % 60} min`; };
+const logQs = (extra = {}) => {
+  const p = new URLSearchParams({ part: LOGPART });
+  if (LOGQ.trim()) p.set('q', LOGQ.trim());
+  if (LOGWHO) p.set('who', LOGWHO);
+  if (LOGRID) p.set('rid', LOGRID);
+  Object.entries(extra).forEach(([k, v]) => { if (v) p.set(k, v); });
+  return p.toString();
+};
+const logRowHtml = v => LOGPART === 'console'
+  ? `<div class="row"><div><b>${esc(v.text)}</b><small>${esc(v.who)}${v.restaurant_id ? ` · <a class="lnk" href="#/r/${esc(v.restaurant_id)}">${esc(v.restaurant_name || v.restaurant_id)}</a>` : ''} · ${esc(when(v.at))}</small></div></div>`
+  : `<div class="row w"><div><b>${esc(v.who)} in <a class="lnk" href="#/r/${esc(v.restaurant_id)}">${esc(v.name)}</a></b><small>${esc(cap(when(v.at)))} · ${mins(v)}${v.changes ? '' : ' · looked only'}</small></div>${v.changes ? `<button class="btn light sm" onclick="C.visit('${v.id}')">${many(v.changes, 'change')}</button>` : ''}</div>`;
 function vLog() {
-  const top = head('Access log', 'Saved by itself. Restaurants see what you changed, not the visits where you only looked.') + `<div class="acts" style="margin-bottom:14px">${[['visits', 'Visits'], ['console', 'Changes in this console']].map(([k, l]) => `<button class="pill ${LOGPART === k ? 'on' : ''}" aria-pressed="${LOGPART === k}" onclick="C.logPart('${k}')">${l}</button>`).join('')}</div>`;
+  const people = (D.log && D.log.people) || [];
+  const rLabel = (D.log && D.log.restaurant && D.log.restaurant.name) || LOGRID;
+  const exportBtn = admin() ? `<a class="btn light sm" href="/api/console/log/export?${logQs()}" download>Export CSV</a>` : '';
+  const top = head('Access log', 'Every action and change in this console is logged permanently (append-only). Restaurants see what you changed during visits, not visits where you only looked.', exportBtn)
+    + `<div class="acts" style="margin-bottom:10px">${[['console', 'Changes in this console'], ['visits', 'Visits']].map(([k, l]) => `<button class="pill ${LOGPART === k ? 'on' : ''}" aria-pressed="${LOGPART === k}" onclick="C.logPart('${k}')">${l}</button>`).join('')}${LOGRID ? `<button class="pill on" onclick="C.logClearRid()" title="Show all restaurants">${esc(rLabel)} ✕</button>` : ''}</div>`
+    + `<div class="data-tools" style="margin:0 0 14px"><input class="search" id="l-q" type="search" placeholder="Search action, person, or restaurant…" aria-label="Search access log" value="${esc(LOGQ)}" oninput="C.logSearch(this.value)"><select class="sel" id="l-who" aria-label="Filter by person" onchange="C.logWho(this.value)"><option value="">Everyone</option>${people.map(w => `<option value="${esc(w)}" ${w === LOGWHO ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></div>`;
   if (!D.log) return page('log', top + wait);
-  page('log', top + `<section class="card">${D.log.rows.map(v => LOGPART === 'console' ? `<div class="row"><div><b>${esc(v.text)}</b><small>${esc(v.who)} · ${esc(when(v.at))}</small></div></div>`
-    : `<div class="row w"><div><b>${esc(v.who)} in <a class="lnk" href="#/r/${v.restaurant_id}">${esc(v.name)}</a></b><small>${esc(cap(when(v.at)))} · ${mins(v)}${v.changes ? '' : ' · looked only'}</small></div>${v.changes ? `<button class="btn light sm" onclick="C.visit('${v.id}')">${many(v.changes, 'change')}</button>` : ''}</div>`).join('') || '<div class="empty">Nothing yet.</div>'}${D.log.more ? '<div class="acts"><button class="btn light sm" onclick="C.logMore()">Show older</button></div>' : ''}</section>`);
+  page('log', top + `<section class="card" id="l-rows">${D.log.rows.map(logRowHtml).join('') || `<div class="empty">${LOGQ || LOGWHO || LOGRID ? 'No matching log entries.' : 'Nothing yet.'}</div>`}${D.log.more ? '<div class="acts"><button class="btn light sm" onclick="C.logMore()">Show older</button></div>' : ''}</section>`);
 }
 
 /* ---------- team ---------- */
@@ -296,7 +311,12 @@ async function load() {
     if (!one.deleted_at && tab === 'data' && admin()) D.data = await api(`/restaurants/${id}/data?kind=${encodeURIComponent(DKIND)}&filter=${encodeURIComponent(DFILTER)}&q=${encodeURIComponent(DQ)}`);
   }
   else if (a === 'o' && id) D.org = await api('/organisations/' + id); else if (a === 'orgs') D.orgs = await api('/organisations');
-  else if (a === 'features') D.features = await api('/features'); else if (a === 'log') D.log = await api('/log?part=' + LOGPART); else if (a === 'team') D.team = await api('/team'); else if (a === 'emergency') D.emergency = await api('/emergency'); else if (a === 'database') D.database = await api('/database'); else D.list = await api('/restaurants');
+  else if (a === 'features') D.features = await api('/features');
+  else if (a === 'log') {
+    if (id === 'r' && tab) { LOGRID = tab; LOGPART = 'console'; }
+    D.log = await api('/log?' + logQs());
+  }
+  else if (a === 'team') D.team = await api('/team'); else if (a === 'emergency') D.emergency = await api('/emergency'); else if (a === 'database') D.database = await api('/database'); else D.list = await api('/restaurants');
 }
 let AT = '';
 async function route() {
@@ -470,8 +490,20 @@ window.C = {
     const f = D.features.rows.find(x => x.id === id), to = el.value, send = async () => { await api('/features/' + id, 'PATCH', { stage: to }); closeAll(); toast(`${f.name}: ${STAGE[to]}`); await load(); draw(); };
     el.value = f.stage; if (to === f.stage) return; ask({ t: `${f.name}: ${STAGE[to]}?`, p: to === 'off' ? `It disappears from all ${D.features.total} restaurants at once, also where it was chosen separately. Data is kept.` : to === 'everyone' ? 'Every restaurant gets it at once, except where you switched it off separately.' : `Now on for ${f.on} of ${D.features.total}. Only ${to === 'test' ? 'internal' : 'chosen'} restaurants keep it.`, y: 'Yes, change', n: 'Cancel', calm: to === 'everyone', fn: send });
   },
-  async logPart(k) { LOGPART = k; D.log = null; draw(); try { await load(); } catch (e) { toast(e.message); } draw(); },
-  logMore() { once(async () => { const l = D.log.rows[D.log.rows.length - 1], d = await api(`/log?part=${LOGPART}&before=${LOGPART === 'console' ? l.id : new Date(l.at).getTime()}`); D.log = { rows: [...D.log.rows, ...d.rows], more: d.more }; draw(); }); },
+  async logPart(k) { LOGPART = k; LOGWHO = ''; D.log = null; draw(); try { await load(); } catch (e) { toast(e.message); } draw(); },
+  async logWho(w) { LOGWHO = w; D.log = null; draw(); try { D.log = await api('/log?' + logQs()); } catch (e) { toast(e.message); } draw(); },
+  logClearRid() { LOGRID = ''; if (parts()[1] === 'r') { location.hash = '#/log'; return; } D.log = null; draw(); load().then(draw, e => toast(e.message)); },
+  logSearch(q) {
+    LOGQ = q; clearTimeout(C._lqT);
+    C._lqT = setTimeout(() => {
+      api('/log?' + logQs()).then(d => {
+        D.log = d; const el = $('#l-rows'), exp = $('a[download][href^="/api/console/log/export"]');
+        if (exp) exp.href = '/api/console/log/export?' + logQs();
+        if (el) el.innerHTML = d.rows.map(logRowHtml).join('') + (d.more ? '<div class="acts"><button class="btn light sm" onclick="C.logMore()">Show older</button></div>' : '') || `<div class="empty">${LOGQ || LOGWHO || LOGRID ? 'No matching log entries.' : 'Nothing yet.'}</div>`;
+      }).catch(e => toast(e.message));
+    }, 180);
+  },
+  logMore() { once(async () => { const l = D.log.rows[D.log.rows.length - 1], d = await api('/log?' + logQs({ before: LOGPART === 'console' ? l.id : new Date(l.at).getTime() })); D.log = { ...D.log, rows: [...D.log.rows, ...d.rows], more: d.more }; draw(); }); },
   visit(id) { once(async () => { const v = D.log.rows.find(x => x.id === id), d = await api('/visits/' + id); sheet(`<h2 id="sh-t">${esc(v.who)} in ${esc(v.name)}</h2>${d.rows.map(a => `<div class="row"><div><b>${esc(a.text)}</b><small>${a.from != null ? `${esc(a.from)} → ${esc(a.to)} · ` : ''}${esc(when(a.at))}</small></div></div>`).join('') || '<p>These changes are older than 120 days.</p>'}<div class="acts"><button class="btn" onclick="C.close()">Close</button></div>`); }); },
   /* team */
   inviteForm() { sheet(form('C.invite()', 'Add person') + field('t-name', 'Name', 'maxlength="40" autocomplete="off" autofocus') + field('t-mail', 'Email', 'type="email" autocomplete="off" autocapitalize="none"') + pick('t-role', 'Role', [['support', 'Support: no payments, no team, no deleting'], ['admin', 'Admin: everything']], 'support') + formEnd('Add person')); },

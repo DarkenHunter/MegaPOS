@@ -26,7 +26,14 @@ const isEmail = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 120;
 const email = v => String(v || '').trim().toLowerCase();
 const line = (v, max = 120) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 const whole = v => Math.round(+v || 0);
-const log = (c, who, rid, text) => c.query('INSERT INTO mp_team_log (who, restaurant_id, text) VALUES ($1, $2, $3)', [who, rid || null, String(text).slice(0, 400)]);
+const safeIp = ip => { const s = String(ip || '').replace(/[^\w.:-]/g, '').slice(0, 64); return s && s !== 'unknown' ? s : ''; };
+const log = (c, who, rid, text, ip) => {
+  const s = safeIp(ip), body = String(text) + (s ? ` · IP ${s}` : '');
+  return c.query('INSERT INTO mp_team_log (who, restaurant_id, text) VALUES ($1, $2, $3)', [String(who || 'System').slice(0, 80), rid || null, body.slice(0, 1000)]);
+};
+const logQuiet = (who, rid, text, ip) => log({ query: q }, who, rid, text, ip).catch(e => console.error('Console log write failed:', e.message));
+const fmtVal = (k, v) => v == null || v === '' ? 'empty' : k === 'status' ? (plan.STATUS[v] || String(v)) : k === 'paid_until' ? day(v) : k === 'price' ? access.taka(v) : k === 'note' ? (String(v).length > 80 ? String(v).slice(0, 80) + '…' : String(v)) : String(v);
+const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
 
 /* ---------- 6-digit codes (TOTP, the standard every authenticator app uses) ---------- */
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -69,7 +76,11 @@ async function visitOf(req) {
   return v || null;
 }
 const changed = v => q('UPDATE mp_visits SET changes = changes + 1, seen_at = now() WHERE id = $1', [v.id]);
-async function leave(req) { await q('UPDATE mp_visits SET ended_at = now() WHERE id = $1', [req.visit.id]); return cookie(req, 'v', '', 0); }
+async function leave(req) {
+  await q('UPDATE mp_visits SET ended_at = now() WHERE id = $1', [req.visit.id]);
+  await logQuiet(req.visit.name, req.rid, 'Left the restaurant visit', ipOf(req));
+  return cookie(req, 'v', '', 0);
+}
 
 /* ---------- one-time codes: the first admin, an invitation, a new phone ---------- */
 async function makeCode(member) {
@@ -87,29 +98,38 @@ async function findCode(typed) {
 
 const AUTH = {
   async login({ req, body, ip }) {
-    const wrong = 'The email, password or 6-digit code is not right', r = await tx(async c => {
-      const m = await one(c, 'SELECT * FROM mp_team WHERE email = $1 AND deleted_at IS NULL FOR UPDATE', [email(body.email)]), good = await verify(String(body.password || '').slice(0, 200), m && m.pw);
-      if (!m || !m.active || !m.pw) return { bad: wrong };
-      const wait = m.wait_until ? Math.ceil((m.wait_until - Date.now()) / 1000) : 0; if (wait > 0) return { code: 429, bad: `Too many wrong tries. Wait ${waitText(wait)} and try again` };
+    const wrong = 'The email, password or 6-digit code is not right', typed = email(body.email), r = await tx(async c => {
+      const m = await one(c, 'SELECT * FROM mp_team WHERE email = $1 AND deleted_at IS NULL FOR UPDATE', [typed]), good = await verify(String(body.password || '').slice(0, 200), m && m.pw);
+      if (!m || !m.active || !m.pw) {
+        await log(c, typed || 'Unknown', null, `Failed console sign-in (${!m ? 'unknown email' : !m.active ? 'account turned off' : 'not set up yet'})`, ip);
+        return { bad: wrong };
+      }
+      const wait = m.wait_until ? Math.ceil((m.wait_until - Date.now()) / 1000) : 0;
+      if (wait > 0) {
+        await log(c, m.name, null, `Blocked console sign-in attempt (waiting ${waitText(wait)})`, ip);
+        return { code: 429, bad: `Too many wrong tries. Wait ${waitText(wait)} and try again` };
+      }
       const step = good && codeStep(m.totp, body.code, +m.totp_step);
       if (!step) {
         const n = m.tries + 1, pause = n >= 5 ? WAIT[Math.min(n - 5, WAIT.length - 1)] : 0;
         await c.query("UPDATE mp_team SET tries = $2, wait_until = now() + $3 * interval '1 second' WHERE id = $1", [m.id, n, pause]);
+        await log(c, m.name, null, `Failed console sign-in (${good ? 'wrong 6-digit code' : 'wrong password'}, try ${n}${pause ? `, paused ${waitText(pause)}` : ''})`, ip);
         return { bad: wrong + (pause ? `. Wait ${waitText(pause)} before the next try` : '') };
       }
       await c.query('UPDATE mp_team SET totp_step = $2 WHERE id = $1', [m.id, step]);
+      await log(c, m.name, null, `Signed in to console (${m.role})`, ip);
       return { set: await signIn(c, req, m) };
     });
     if (r.bad) { missed(ip); throw fail(r.code || 401, r.bad); }
     return r;
   },
   async code({ body, ip }) {
-    const row = await findCode(body.code); if (!row) { missed(ip); throw fail(403, 'This code is not right, or it is older than 24 hours'); }
+    const row = await findCode(body.code); if (!row) { missed(ip); await logQuiet('Unknown', null, 'Failed console setup code attempt', ip); throw fail(403, 'This code is not right, or it is older than 24 hours'); }
     return { name: row.name || '', email: row.email || '', known: !!row.id };
   },
   /* password first, then the phone: the account is only made when the phone shows the right code */
   async start({ body, ip }) {
-    const row = await findCode(body.code); if (!row) { missed(ip); throw fail(403, 'This code is not right, or it is older than 24 hours'); }
+    const row = await findCode(body.code); if (!row) { missed(ip); await logQuiet('Unknown', null, 'Failed console setup start attempt', ip); throw fail(403, 'This code is not right, or it is older than 24 hours'); }
     const nm = row.id ? row.name : cleanName(body.name), mail = row.id ? row.email : email(body.email), bad = badPassword(body.password);
     if (!nm) throw fail(400, 'Type your name'); if (!isEmail(mail)) throw fail(400, 'Type an email address'); if (bad) throw fail(400, bad);
     const secret = newSecret(), draft = JSON.stringify({ name: nm, email: mail, pw: await hash(body.password), totp: secret });
@@ -117,15 +137,15 @@ const AUTH = {
     return { secret: secret.replace(/(.{4})(?=.)/g, '$1 '), qr: qr.svg(`otpauth://totp/MegaPOS:${encodeURIComponent(mail)}?secret=${secret}&issuer=MegaPOS`) };
   },
   async finish({ req, body, ip }) {
-    const row = await findCode(body.code); if (!row || !row.draft) { missed(ip); throw fail(403, 'Start again with a new code'); }
-    const d = row.draft, step = codeStep(d.totp, body.otp, 0); if (!step) { missed(ip); throw fail(401, 'That is not the code on your phone now. Check that the clock of your phone is set automatically'); }
+    const row = await findCode(body.code); if (!row || !row.draft) { missed(ip); await logQuiet('Unknown', null, 'Failed console setup finish attempt', ip); throw fail(403, 'Start again with a new code'); }
+    const d = row.draft, step = codeStep(d.totp, body.otp, 0); if (!step) { missed(ip); await logQuiet(d.name || d.email || 'Unknown', null, 'Failed 6-digit phone setup check', ip); throw fail(401, 'That is not the code on your phone now. Check that the clock of your phone is set automatically'); }
     return tx(async c => {
       if (!(await c.query('DELETE FROM mp_team_codes WHERE h = $1', [row.h])).rowCount) throw fail(403, 'This code was already used');
       /* a code from the command line, typed with the email of an existing person, gives that person a new password and phone */
       const old = await one(c, 'SELECT id, name FROM mp_team WHERE deleted_at IS NULL AND (id = $1 OR email = $2)', [row.id || '', d.email]), m = old || { id: core.uid('m_'), name: d.name };
       if (old) { await endSessions(c, old.id); await c.query(`UPDATE mp_team SET pw = $2, totp = $3, totp_step = $4${row.id ? '' : ", role = 'admin', active = true"} WHERE id = $1`, [old.id, d.pw, d.totp, step]); }
       else await c.query("INSERT INTO mp_team (id, name, email, role, pw, totp, totp_step) VALUES ($1, $2, $3, 'admin', $4, $5, $6)", [m.id, d.name, d.email, d.pw, d.totp, step]);
-      await log(c, m.name, null, old ? 'Set a new password and phone' : 'Joined the MegaPOS team as admin');
+      await log(c, m.name, null, old ? 'Set a new password and phone' : 'Joined the MegaPOS team as admin', ip);
       return { set: await signIn(c, req, m) };
     });
   },
@@ -221,7 +241,7 @@ const DO = {
   async one({ id }) {
     const r = await restaurant(id), pays = await q('SELECT id, at, who, amount, method, months, note, until_before::text, until_after::text, undone_at, undone_by FROM mp_payments WHERE restaurant_id = $1 ORDER BY at DESC', [id]);
     const out = { ...brief(r), payments: pays, features: plan.FEATURES.map(f => ({ id: f.id, name: f.name, about: f.about, stage: plan.stageOf(f, r.stages), own: (r.features || {})[f.id] ?? null, on: plan.on(f, r) })), today: core.dayKey(), next: plan.nextUntil(r.paid_until, 1) };
-    out.log = await q('SELECT at, who, text FROM mp_team_log WHERE restaurant_id = $1 ORDER BY id DESC LIMIT 12', [id]);
+    out.log = await q('SELECT at, who, text FROM mp_team_log WHERE restaurant_id = $1 ORDER BY id DESC LIMIT 25', [id]);
     if (r.deleted_at) return out;
     try {
       const db = await pg.open(id).peek(), from = Date.now() - 30 * 86400000;
@@ -230,36 +250,42 @@ const DO = {
     } catch (e) { out.trouble = e.message; }
     return out;
   },
-  async edit({ me, id, body }) {
+  async edit({ me, id, body, ip }) {
     const nm = 'name' in body ? line(body.name, 60) : null; if (nm === '') throw fail(400, 'Type the name of the restaurant');
     const before = await tx(async c => {
       const r = await restaurant(id, c), set = details(body, me, r), said = Object.keys(set).filter(k => FIELD[k]);
       if (r.deleted_at) throw fail(410, r.name + ' is deleted. Restore it first');
       await saveFields(c, id, set);
-      if (said.length) await log(c, me.name, id, `Changed ${names(said.map(k => FIELD[k]))} of ${r.name}` + (set.status ? `: now ${plan.STATUS[set.status]}` : '') + ('paid_until' in set ? `: ${day(r.paid_until)} to ${day(set.paid_until)}` : ''));
+      if (said.length) {
+        const diffText = said.map(k => `${FIELD[k]}: ${fmtVal(k, r[k])} → ${fmtVal(k, set[k])}`).join('; ');
+        await log(c, me.name, id, `Changed ${r.name}: ${diffText}`, ip);
+      }
       return r;
     });
     if (nm && nm !== before.name) {
       await pg.open(id).mutate(db => { access.note(db, asSupport(me), { kind: 'settings', text: 'Changed Restaurant name', from: db.settings.name, to: nm }); db.settings.name = nm; return { code: 200 }; }, { action: 'rename', ...mark(me) });
-      await log({ query: q }, me.name, id, `Renamed ${before.name} to ${nm}`);
+      await log({ query: q }, me.name, id, `Renamed ${before.name} → ${nm}`, ip);
     }
     return { ok: 1 };
   },
-  async feature({ me, id, body }) {
+  async feature({ me, id, body, ip }) {
     const f = plan.FEATURES.find(x => x.id === body.id); if (!f || ![true, false, null].includes(body.on)) throw fail(400, 'Unknown feature');
     await tx(async c => {
-      const r = await restaurant(id, c), own = { ...r.features }; if (body.on === null) delete own[f.id]; else own[f.id] = body.on;
+      const r = await restaurant(id, c), own = { ...r.features }, prev = own[f.id] ?? null;
+      if (body.on === null) delete own[f.id]; else own[f.id] = body.on;
+      const lbl = v => v === null ? 'general' : v ? 'on' : 'off';
       await c.query('UPDATE mp_restaurants SET features = $2 WHERE id = $1', [id, JSON.stringify(own)]);
-      await log(c, me.name, id, `${f.name} for ${r.name}: ${body.on === null ? 'follows the general setting' : body.on ? 'on' : 'off'}`);
+      await log(c, me.name, id, `${f.name} for ${r.name}: ${lbl(prev)} → ${lbl(body.on)}`, ip);
     });
     return { ok: 1 };
   },
-  async ownerCode({ me, id }) { const r = await restaurant(id); openOne(r); const x = await newOwnerCode(id, me); await q('INSERT INTO mp_team_log (who, restaurant_id, text) VALUES ($1, $2, $3)', [me.name, id, 'Made an owner code for ' + r.name]); return { ...x, name: r.name }; },
-  async open({ me, id, req }) {
+  async ownerCode({ me, id, ip }) { const r = await restaurant(id); openOne(r); const x = await newOwnerCode(id, me); await log({ query: q }, me.name, id, 'Made an owner code for ' + r.name, ip); return { ...x, name: r.name }; },
+  async open({ me, id, req, ip }) {
     const r = await restaurant(id); openOne(r); const t = token();
     await tx(async c => {
       await c.query('UPDATE mp_visits SET ended_at = seen_at WHERE session = $1 AND restaurant_id = $2 AND ended_at IS NULL', [me.session, id]);
       await c.query('INSERT INTO mp_visits (id, h, session, member_id, who, restaurant_id) VALUES ($1, $2, $3, $4, $5, $6)', [core.uid('v_'), sha(t), me.session, me.id, me.name, id]);
+      await log(c, me.name, id, `Opened ${r.name}`, ip);
     });
     const at = { headers: req.headers, socket: req.socket, rid: id }; return { set: [cookie(at, 'v', t, HOURS / 24), cookie(at, 'w', '', 0)], url: '/r/' + id }; // w: a visit from an organisation (org.js)
   },
@@ -330,7 +356,7 @@ const DO = {
 
   /* ---------- backups ---------- */
   async backups({ id }) { return { rows: await openOne(await restaurant(id)).listBackups() }; },
-  async backupNow({ me, id }) { await openOne(await restaurant(id)).backupNow(undefined, mark(me)); return { ok: 1 }; },
+  async backupNow({ me, id, ip }) { const r = await restaurant(id); await openOne(r).backupNow(undefined, mark(me)); await log({ query: q }, me.name, id, `Created a manual backup of ${r.name}`, ip); return { ok: 1 }; },
   async backupRestore({ me, id, id2, body }) {
     const r = await restaurant(id), when = new Date(require('./store-common').idTime(id2)).toLocaleString('en-GB', { timeZone: core.TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     const { result } = await openOne(r).restore(id2, db => line(body.name, 200) === line(db.settings.name, 200) ? null : { code: 400, body: { error: 'Type the restaurant name exactly: ' + db.settings.name } },
@@ -343,10 +369,10 @@ const DO = {
     await q('INSERT INTO mp_team_log (who, restaurant_id, text) VALUES ($1, $2, $3)', [me.name, id, 'Downloaded a backup of ' + r.name]);
     return { file: `megapos-${id}-${id2}.json`, data: JSON.stringify(roles.strip(b)) };
   },
-  async backupDelete({ me, id, id2 }) {
+  async backupDelete({ me, id, id2, ip }) {
     const r = await restaurant(id), ok = await openOne(r).deleteBackup(id2);
     if (!ok) throw fail(404, 'No such backup');
-    await log({ query: q }, me.name, id, `Deleted backup ${id2} of ${r.name}`);
+    await log({ query: q }, me.name, id, `Deleted backup ${id2} of ${r.name}`, ip);
     return { ok: 1 };
   },
 
@@ -373,7 +399,7 @@ const DO = {
     }
     return out;
   },
-  async dataClear({ me, id, body }) {
+  async dataClear({ me, id, body, ip }) {
     const r = await restaurant(id); openOne(r);
     if (line(body.name, 200) !== line(r.name, 200)) throw fail(400, 'Type the restaurant name exactly: ' + r.name);
     const wanted = new Set(Array.isArray(body.parts) ? body.parts.filter(p => DATA_PARTS.has(p)) : []);
@@ -450,10 +476,10 @@ const DO = {
       }
       return { code: 200, body: { ok: 1, removed, summary, live: !!db.settings.live } };
     }, { backup: 'support', action: 'admin clear data', ...mark(me) });
-    await log({ query: q }, me.name, id, `Cleared data in ${r.name}: ${result.body.summary}`);
+    await log({ query: q }, me.name, id, `Cleared data in ${r.name}: ${result.body.summary}`, ip);
     return result.body;
   },
-  async dataDelete({ me, id, id2: kind, id3: key }) {
+  async dataDelete({ me, id, id2: kind, id3: key, ip }) {
     const r = await restaurant(id); openOne(r);
     if (!DATA_KINDS.has(kind)) throw fail(400, 'Unknown data kind');
     const { result } = await openOne(r).mutate(db => {
@@ -466,13 +492,13 @@ const DO = {
       if (kind !== 'activity') {
         access.note(db, asSupport(me), { kind: 'data', text: `MegaPOS admin deleted ${kind}: ${info.label}` });
       }
-      return { code: 200, body: { ok: 1, label: info.label } };
+      return { code: 200, body: { ok: 1, label: info.label, amount: info.amount } };
     }, { backup: 'support', action: `admin delete ${kind}`, ...mark(me) });
     if (result.code !== 200) throw fail(result.code, result.body.error);
-    await log({ query: q }, me.name, id, `Deleted ${kind} (${result.body.label}) in ${r.name}`);
+    await log({ query: q }, me.name, id, `Deleted ${kind} ${key} (${result.body.label}${result.body.amount ? `, ${access.taka(result.body.amount)}` : ''}) in ${r.name}`, ip);
     return result.body;
   },
-  async purge({ me, id, body }) {
+  async purge({ me, id, body, ip }) {
     await tx(async c => {
       const r = await restaurant(id, c);
       if (line(body.name, 200) !== line(r.name, 200)) throw fail(400, 'Type the restaurant name exactly: ' + r.name);
@@ -483,7 +509,7 @@ const DO = {
       }
       await c.query('UPDATE mp_team_log SET restaurant_id = NULL WHERE restaurant_id = $1', [id]);
       await c.query('DELETE FROM mp_restaurants WHERE id = $1', [id]);
-      await log(c, me.name, null, `Permanently deleted restaurant ${r.name} (${id})`);
+      await log(c, me.name, null, `Permanently deleted restaurant ${r.name} (${id})`, ip);
     });
     if (pg.forget) pg.forget(id);
     return { ok: 1 };
@@ -494,9 +520,14 @@ const DO = {
     const rs = await q('SELECT r.id, r.name, r.status, r.features, (SELECT json_object_agg(id, stage) FROM mp_features) AS stages FROM mp_restaurants r WHERE deleted_at IS NULL ORDER BY lower(name)');
     return { stages: plan.STAGES, total: rs.length, rows: plan.FEATURES.map(f => ({ id: f.id, name: f.name, about: f.about, stage: rs.length ? plan.stageOf(f, rs[0].stages) : f.first, on: rs.filter(r => plan.on(f, r)).length, own: rs.filter(r => typeof (r.features || {})[f.id] === 'boolean').map(r => ({ id: r.id, name: r.name, on: r.features[f.id] })) })) };
   },
-  async stage({ me, id, body }) {
+  async stage({ me, id, body, ip }) {
     const f = plan.FEATURES.find(x => x.id === id); if (!f || !plan.STAGES[body.stage]) throw fail(400, 'Unknown feature');
-    await tx(async c => { await c.query('INSERT INTO mp_features (id, stage) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET stage = EXCLUDED.stage, at = now()', [id, body.stage]); await log(c, me.name, null, `${f.name}: ${plan.STAGES[body.stage]}`); });
+    await tx(async c => {
+      const prev = await one(c, 'SELECT stage FROM mp_features WHERE id = $1', [id]);
+      const from = prev ? plan.STAGES[prev.stage] : plan.STAGES[f.first];
+      await c.query('INSERT INTO mp_features (id, stage) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET stage = EXCLUDED.stage, at = now()', [id, body.stage]);
+      await log(c, me.name, null, `${f.name}: ${from} → ${plan.STAGES[body.stage]}`, ip);
+    });
     return { ok: 1 };
   },
 
@@ -507,23 +538,53 @@ const DO = {
     const day = 86400000, start = Date.parse(k + '-01T00:00:00Z'), end = rhythm.monthEnd(t), perDay = r.used / Math.max(1, (t - start) / day), left = rhythm.FREE_HOURS - r.used;
     return { plan: p.plan, forced: p.forced, own: p.own, every: p.every, night: p.ownNight, steps: rhythm.STEPS.filter(s => s > 1), hours: rhythm.FREE_HOURS, used: r.used, starts: end, out: r.used > 1 && perDay > 0 && t + left / perDay * day < end ? t + Math.max(0, left / perDay * day) : null, bytes: r.bytes, room: 1e9, pcs: r.pcs, total: r.total, copy: r.copy, store: !!outside.place() };
   },
-  async databaseSet({ me, body }) {
-    const p = pg.pace(), set = { plan: p.plan, every: p.own, night: p.ownNight || false };
-    if ('plan' in body) { if (!['free', 'paid'].includes(body.plan)) throw fail(400, 'Choose free or paid'); if (p.forced) throw fail(409, 'This is set by MEGAPOS_NEON on the server'); set.plan = body.plan; }
-    if ('every' in body) { const n = +body.every; if (n !== 0 && !rhythm.STEPS.includes(n)) throw fail(400, 'Choose how often'); set.every = n; }
-    if ('night' in body) { const n = body.night; if (n !== false && !(Array.isArray(n) && n.length === 2 && n.every(h => Number.isInteger(h) && h >= 0 && h < 24) && n[0] !== n[1])) throw fail(400, 'Choose the hours of the night'); set.night = n; }
-    const now = await pg.setPace(set); await log({ query: q }, me.name, null, 'plan' in body ? `Database plan: ${body.plan}` : 'every' in body ? `Main computers send ${set.every ? 'every ' + set.every + ' minutes' : 'as often as the free hours allow'}` : set.night ? `Database sleeps from ${set.night.join(':00 to ')}:00` : 'Database has no night');
+  async databaseSet({ me, body, ip }) {
+    const p = pg.pace(), set = { plan: p.plan, every: p.own, night: p.ownNight || false }, changed = [];
+    if ('plan' in body) {
+      if (!['free', 'paid'].includes(body.plan)) throw fail(400, 'Choose free or paid');
+      if (p.forced) throw fail(409, 'This is set by MEGAPOS_NEON on the server');
+      changed.push(`plan: ${p.plan} → ${body.plan}`); set.plan = body.plan;
+    }
+    if ('every' in body) {
+      const n = +body.every; if (n !== 0 && !rhythm.STEPS.includes(n)) throw fail(400, 'Choose how often');
+      changed.push(`sync interval: ${p.own ? p.own + 'm' : 'auto'} → ${n ? n + 'm' : 'auto'}`); set.every = n;
+    }
+    if ('night' in body) {
+      const n = body.night; if (n !== false && !(Array.isArray(n) && n.length === 2 && n.every(h => Number.isInteger(h) && h >= 0 && h < 24) && n[0] !== n[1])) throw fail(400, 'Choose the hours of the night');
+      const fmtN = v => Array.isArray(v) ? `${v[0]}:00–${v[1]}:00` : 'off';
+      changed.push(`night sleep: ${fmtN(p.ownNight)} → ${fmtN(n)}`); set.night = n;
+    }
+    const now = await pg.setPace(set);
+    if (changed.length) await log({ query: q }, me.name, null, `Database settings: ${changed.join('; ')}`, ip);
     return { every: now.every };
   },
-  async copyFile({ me }) { await log({ query: q }, me.name, null, 'Downloaded a copy of the whole database'); return { file: outside.name(), stream: outside.stream(), after: () => outside.remember('download', 0) }; },
-  async copyNow({ me }) { const r = await outside.send(); if (r.off) throw fail(409, 'No outside store is connected yet'); await log({ query: q }, me.name, null, 'Sent a copy of the whole database to the outside store'); return r; },
+  async copyFile({ me, ip }) { await log({ query: q }, me.name, null, 'Downloaded a copy of the whole database', ip); return { file: outside.name(), stream: outside.stream(), after: () => outside.remember('download', 0) }; },
+  async copyNow({ me, ip }) { const r = await outside.send(); if (r.off) throw fail(409, 'No outside store is connected yet'); await log({ query: q }, me.name, null, 'Sent a copy of the whole database to the outside store', ip); return r; },
 
-  /* ---------- access log ---------- */
+  /* ---------- access log (append-only; no delete/edit routes exist) ---------- */
   async log({ query }) {
-    const part = query.get('part'), before = +query.get('before') || 0;
-    if (part === 'console') { const rows = await q('SELECT l.id, l.at, l.who, l.text FROM mp_team_log l WHERE $1::float8 = 0 OR l.id < $1::float8 ORDER BY l.id DESC LIMIT 101', [before]); return { rows: rows.slice(0, 100), more: rows.length > 100 }; }
-    const rows = await q('SELECT v.id, v.who, v.at, v.seen_at, v.ended_at, v.changes, v.restaurant_id, r.name FROM mp_visits v JOIN mp_restaurants r ON r.id = v.restaurant_id WHERE $1::float8 = 0 OR v.at < to_timestamp($1::float8 / 1000) ORDER BY v.at DESC LIMIT 101', [before]);
-    return { rows: rows.slice(0, 100), more: rows.length > 100 };
+    const part = query.get('part') === 'console' ? 'console' : 'visits';
+    const before = +query.get('before') || 0, needle = line(query.get('q'), 100), who = line(query.get('who'), 80), rid = line(query.get('rid'), 40);
+    const { sql, params } = logQuery(part, { before, needle, who, rid, limit: 101 });
+    const rows = await q(sql, params);
+    const out = { rows: rows.slice(0, 100), more: rows.length > 100 };
+    if (!before) {
+      const tbl = part === 'console' ? 'mp_team_log' : 'mp_visits';
+      out.people = (await q(`SELECT DISTINCT who FROM ${tbl} ORDER BY who LIMIT 200`)).map(x => x.who);
+      if (rid) out.restaurant = (await q('SELECT id, name FROM mp_restaurants WHERE id = $1', [rid]))[0] || { id: rid, name: rid };
+    }
+    return out;
+  },
+  async logExport({ me, query, ip }) {
+    const part = query.get('part') === 'console' ? 'console' : 'visits';
+    const needle = line(query.get('q'), 100), who = line(query.get('who'), 80), rid = line(query.get('rid'), 40);
+    const { sql, params } = logQuery(part, { before: 0, needle, who, rid, limit: 10000 });
+    const rows = await q(sql, params);
+    await log({ query: q }, me.name, rid || null, `Exported ${rows.length} ${part} log rows (CSV)`, ip);
+    const lines = part === 'console'
+      ? [['ID', 'Time', 'Who', 'Restaurant', 'Restaurant ID', 'Action'].map(csvCell).join(','), ...rows.map(r => [r.id, new Date(r.at).toISOString(), r.who, r.restaurant_name || '', r.restaurant_id || '', r.text].map(csvCell).join(','))]
+      : [['Visit ID', 'Time', 'Who', 'Restaurant', 'Restaurant ID', 'Changes', 'Ended At'].map(csvCell).join(','), ...rows.map(r => [r.id, new Date(r.at).toISOString(), r.who, r.name || '', r.restaurant_id || '', r.changes || 0, r.ended_at ? new Date(r.ended_at).toISOString() : ''].map(csvCell).join(','))];
+    return { file: `megapos-${part}-log-${core.dayKey()}.csv`, type: 'text/csv; charset=utf-8', data: lines.join('\r\n') };
   },
   /* what was changed during one visit, from the restaurant's own Activity (kept 120 days) */
   async visit({ id }) {
@@ -540,12 +601,12 @@ const DO = {
     await tx(async c => { if (await one(c, 'SELECT 1 FROM mp_team WHERE email = $1 AND deleted_at IS NULL', [mail])) throw fail(409, 'Someone in the team already uses this email'); await c.query('INSERT INTO mp_team (id, name, email, role) VALUES ($1, $2, $3, $4)', [id, nm, mail, body.role]); await log(c, me.name, null, `Added ${nm} to the team as ${body.role}`); });
     return { id, name: nm, code: await makeCode(id) };
   },
-  async member({ me, id, body }) {
+  async member({ me, id, body, ip }) {
     if (id === me.id) throw fail(403, 'Someone else has to change your own access');
     await tx(async c => {
       const m = await one(c, 'SELECT * FROM mp_team WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]); if (!m) throw fail(404, 'This person was already deleted');
-      if ('role' in body) { if (!['admin', 'support'].includes(body.role)) throw fail(400, 'Choose a role'); await c.query('UPDATE mp_team SET role = $2 WHERE id = $1', [id, body.role]); await log(c, me.name, null, `${m.name} is now ${body.role}`); }
-      if ('active' in body) { await c.query('UPDATE mp_team SET active = $2 WHERE id = $1', [id, !!body.active]); if (!body.active) await endSessions(c, id); await log(c, me.name, null, `Turned ${m.name} ${body.active ? 'on' : 'off'}`); }
+      if ('role' in body) { if (!['admin', 'support'].includes(body.role)) throw fail(400, 'Choose a role'); await c.query('UPDATE mp_team SET role = $2 WHERE id = $1', [id, body.role]); await log(c, me.name, null, `Role of ${m.name}: ${m.role} → ${body.role}`, ip); }
+      if ('active' in body) { await c.query('UPDATE mp_team SET active = $2 WHERE id = $1', [id, !!body.active]); if (!body.active) await endSessions(c, id); await log(c, me.name, null, `${m.name}: ${m.active ? 'on' : 'off'} → ${body.active ? 'on' : 'off'}`, ip); }
     });
     return { ok: 1 };
   },
@@ -633,6 +694,25 @@ function rowView(kind, x) {
   return { id: x.id || '', label: String(x.name || x.label || x.id || '') };
 }
 
+function logQuery(part, { before = 0, needle = '', who = '', rid = '', limit = 101 }) {
+  const conds = [], params = [];
+  const add = (expr, val) => { params.push(val); conds.push(expr.replace(/\?/g, '$' + params.length)); };
+  if (part === 'console') {
+    if (before > 0) add('l.id < ?::float8', before);
+    if (who) add('l.who = ?', who);
+    if (rid) add('l.restaurant_id = ?', rid);
+    if (needle) add("(l.text ILIKE ? OR l.who ILIKE ? OR coalesce(r.name, '') ILIKE ? OR coalesce(l.restaurant_id, '') ILIKE ?)", '%' + needle + '%');
+    const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+    return { sql: `SELECT l.id, l.at, l.who, l.restaurant_id, r.name AS restaurant_name, l.text FROM mp_team_log l LEFT JOIN mp_restaurants r ON r.id = l.restaurant_id ${where} ORDER BY l.id DESC LIMIT ${limit}`, params };
+  }
+  if (before > 0) add('v.at < to_timestamp(?::float8 / 1000)', before);
+  if (who) add('v.who = ?', who);
+  if (rid) add('v.restaurant_id = ?', rid);
+  if (needle) add('(v.who ILIKE ? OR r.name ILIKE ? OR v.restaurant_id ILIKE ?)', '%' + needle + '%');
+  const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+  return { sql: `SELECT v.id, v.who, v.at, v.seen_at, v.ended_at, v.changes, v.restaurant_id, r.name FROM mp_visits v JOIN mp_restaurants r ON r.id = v.restaurant_id ${where} ORDER BY v.at DESC LIMIT ${limit}`, params };
+}
+
 /* ---------- requests: [method, route, what, admin only, confirm] ---------- */
 const ID = '([a-z0-9][a-z0-9-]{0,39})', KEY = '([\\w-]+)', at = p => new RegExp('^/api/console' + p + '$');
 const ROUTES = [
@@ -643,7 +723,7 @@ const ROUTES = [
   ['POST', at(`/restaurants/${ID}/link`), 'linkCode'], ['DELETE', at(`/restaurants/${ID}/link`), 'unlink'], ['POST', at(`/restaurants/${ID}/unlock`), 'unlock'], ['GET', at('/emergency'), 'emergencies', true], ['POST', at('/emergency'), 'emergency', true, true],
   ['GET', at('/organisations'), 'orgs'], ['POST', at('/organisations'), 'orgAdd'], ['GET', at('/organisations/' + ID), 'org'], ['PATCH', at('/organisations/' + ID), 'orgEdit'], ['DELETE', at('/organisations/' + ID), 'orgRemove', true], ['POST', at(`/organisations/${ID}/restore`), 'orgRestore', true], ['POST', at(`/organisations/${ID}/open`), 'orgOpen'],
   ['POST', at(`/organisations/${ID}/restaurants`), 'orgJoin'], ['DELETE', at(`/organisations/${ID}/restaurants/${ID}`), 'orgLeave'], ['POST', at(`/organisations/${ID}/people`), 'orgOwnerAdd'], ['POST', at(`/organisations/${ID}/people/${KEY}/code`), 'orgCode'], ['DELETE', at(`/organisations/${ID}/people/${KEY}`), 'orgDrop'],
-  ['GET', at('/features'), 'features'], ['PATCH', at('/features/' + KEY), 'stage', true], ['GET', at('/log'), 'log'], ['GET', at('/visits/' + KEY), 'visit'],
+  ['GET', at('/features'), 'features'], ['PATCH', at('/features/' + KEY), 'stage', true], ['GET', at('/log'), 'log'], ['GET', at('/log/export'), 'logExport', true], ['GET', at('/visits/' + KEY), 'visit'],
   ['GET', at('/database'), 'database', true], ['PATCH', at('/database'), 'databaseSet', true], ['GET', at('/database/copy'), 'copyFile', true], ['POST', at('/database/copy'), 'copyNow', true],
   ['GET', at('/team'), 'team'], ['POST', at('/team'), 'invite', true], ['PATCH', at('/team/' + KEY), 'member', true], ['DELETE', at('/team/' + KEY), 'dropMember', true], ['POST', at(`/team/${KEY}/code`), 'memberCode'],
 ];
@@ -653,7 +733,7 @@ async function handle(req, res, url, readBody) {
 async function answer(req, res, url, readBody) {
   const p = url.pathname, m = req.method, ip = ipOf(req), me = await memberOf(req), body = ['POST', 'PATCH', 'DELETE'].includes(m) ? await readBody(req) : {};
   if (p === '/api/console/auth' && m === 'GET') return json(res, 200, { me: me && { id: me.id, name: me.name, email: me.email, role: me.role }, first: !await hasAdmin(), version: core.VERSION });
-  if (p === '/api/console/auth/logout' && m === 'POST') { if (me) { await q('UPDATE mp_visits SET ended_at = now() WHERE session = $1 AND ended_at IS NULL', [me.session]); await q('DELETE FROM mp_team_sessions WHERE h = $1', [me.session]); } return json(res, 200, { ok: 1 }, teamCookie(req, '', 0)); }
+  if (p === '/api/console/auth/logout' && m === 'POST') { if (me) { await q('UPDATE mp_visits SET ended_at = now() WHERE session = $1 AND ended_at IS NULL', [me.session]); await q('DELETE FROM mp_team_sessions WHERE h = $1', [me.session]); await logQuiet(me.name, null, 'Signed out of console', ip); } return json(res, 200, { ok: 1 }, teamCookie(req, '', 0)); }
   const way = m === 'POST' && (p.match(/^\/api\/console\/auth\/(login|code|start|finish)$/) || [])[1];
   if (way) {
     if (blocked(ip)) throw fail(429, 'Too many wrong tries from this device. Wait 10 minutes and try again');
@@ -664,9 +744,9 @@ async function answer(req, res, url, readBody) {
     const mt = method === m && p.match(re); if (!mt) continue;
     if (admin && me.role !== 'admin') throw fail(403, 'Only a MegaPOS admin can do this');
     if ((m === 'DELETE' || confirm) && req.headers['x-confirm'] !== '1') return json(res, 428, { error: 'Please confirm it first', needsConfirm: 1 });
-    const { set, file, data, stream, after, ...out } = await DO[what]({ req, me, body, id: mt[1], id2: mt[2], id3: mt[3], query: url.searchParams });
+    const { set, file, type, data, stream, after, ...out } = await DO[what]({ req, me, body, ip, id: mt[1], id2: mt[2], id3: mt[3], query: url.searchParams });
     if (stream) { res.writeHead(200, { 'Content-Type': 'application/gzip', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${file}"` }); try { await outside.pipe(stream, res); } catch (e) { if (e.code === 'ERR_STREAM_PREMATURE_CLOSE') return; throw e; } return after(); }
-    if (file) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${file}"` }); return res.end(data); }
+    if (file) { res.writeHead(200, { 'Content-Type': type || 'application/json', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${file}"` }); return res.end(data); }
     return json(res, 200, out, set);
   }
   return json(res, 404, { error: 'Unknown API' });

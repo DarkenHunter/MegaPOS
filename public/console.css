@@ -29,7 +29,7 @@ svg.i{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stro
   .shade{position:fixed;inset:0;background:rgba(3,6,14,.45);z-index:30}.main{padding:18px 14px 50px}h1{font-size:23px}}
 
 /* ---------- parts ---------- */
-.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px 20px;flex-wrap:wrap;margin-bottom:18px}.head p{color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px 20px;flex-wrap:wrap;margin-bottom:18px}.head>div:first-child{flex:1 1 260px;min-width:0}.head>.acts{flex:0 0 auto}.head p{color:var(--muted);margin-top:5px;overflow-wrap:anywhere}
 .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .btn{min-height:40px;border-radius:20px;background:var(--ink);color:#fff;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:500;font-size:13px;text-decoration:none;text-align:center}
 .btn.light{background:#fff;color:var(--ink);border:1px solid #CFD2DA}.btn.danger{background:var(--red)}.btn.red{color:var(--red)}.btn.sm{min-height:36px;padding:0 14px;font-size:12.5px}.btn:disabled{opacity:.42;cursor:default}

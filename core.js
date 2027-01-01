@@ -1,7 +1,7 @@
 /* MegaPOS — core logic: constants, helpers, seed data, dashboard math. Pure functions only. */
 const roles = require('./roles'), RL = require('./public/rules');
 const TZ = 'Asia/Dhaka';
-const VERSION = 'v0.2.41-a'; // shown in Settings
+const VERSION = 'v0.2.42-a'; // shown in Settings
 
 /* ---------- time helpers (all "days" are Asia/Dhaka days) ---------- */
 let _fmtDay = null, _fmtHM = null;
