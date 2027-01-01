@@ -1338,10 +1338,10 @@ function kotTicketHTML(o, items, kind) {
   const style1 = ST.settings.kotStyle !== '2';
   const tname = o.takeaway ? `${ST.settings.tkLabel || 'Takeaway'}${o.token ? ' ' + o.token : ''}` : placeLine(o);
   const waiters = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))];
-  const wline = `Waiter: ${esc(waiters.length ? waiters.join(', ') : '—')}`;
+  const wline = `${waiters.length > 1 ? 'WAITERS' : 'WAITER'}: ${esc(waiters.length ? waiters.map(w => String(w).toUpperCase()).join(', ') : '—')}`;
   const now = new Date();
   const dstr = now.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: '2-digit', month: 'short' }).toUpperCase();
-  const tstr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
+  const tstr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
   const title = kind === 'barista' ? 'CAFE ORDER TICKET' : kind === 'all' ? 'KOT - ALL' : 'KITCHEN ORDER TICKET';
   /* Show money on: items carry the same two-line prices as the bill (name … amount, then "qty x unit").
      Show money off: the old price-less kitchen row — leading qty× column, no amounts. */
@@ -1351,11 +1351,11 @@ function kotTicketHTML(o, items, kind) {
   const row = i => !money
     ? `<div class="${style1 ? 'r-it ' : ''}kot-row"><span class="kot-qty">${i.qty}×</span><span>${inner(i)}${kids(i)}</span></div>`
     : style1
-    ? `<div class="r-bl kot-row"><div class="r-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="r-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`
-    : `<div class="rc-bl kot-row"><div class="rc-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`;
+    ? `<div class="r-bl kot-row"><div class="r-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="r-bl2">${i.qty} X ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`
+    : `<div class="rc-bl kot-row"><div class="rc-bl1"><span class="nm">${inner(i)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} X ${unitPrice(i).toLocaleString('en-IN')}</div>${kids(i)}</div>`;
   const body = bts.map(bt => `<div class="kot-batch-label">Ticket ${ticketNo(bt)}</div>${items.filter(i => btOf(i) === bt).map(row).join('')}`).join('');
   const meta = `<div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
-    ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(tname)}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}<div>${noOf(o)} · ${wline}</div>`}`;
+    ${o.takeaway ? `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(ST.settings.tkLabel || 'Takeaway').toUpperCase()}${o.token ? ' · ' + esc(o.token) : ''} · #${o.no}</div>` : `<div class="${style1 ? 'r-tk' : 'rc-tk'}">${esc(tname)}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}<div>${wline}</div>`}`;
   return style1 ? `<div class="rcpt rcpt1 kot kot-page">
     ${ST.settings.logo ? `<img class="r-logo" src="${esc(ST.settings.logo)}" alt="logo">` : ''}
     <div class="r-name">${esc(ST.settings.name).toUpperCase()}</div>
@@ -1554,18 +1554,19 @@ const A = {
     const paid = o.status === 'paid' || !!o.paidEarly;
     const tkLbl2 = ST.settings.tkLabel || 'Takeaway';
     const b = billOf(o), lines = b.lines.filter(l => l.amount || ['sub', 'vat', 'svc', 'rent'].includes(l.k)), taka = n => (n < 0 ? '−' : '') + '৳' + Math.abs(n).toLocaleString('en-IN'), num = o.takeaway && o.token ? esc(o.token) + ' #' + o.no : noOf(o);
-    const when = new Date(o.paidAt || o.earlyPayAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
-    const rows = o.items.map(i => `<div class="rc-bl"><div class="rc-bl1"><span class="nm">${esc(i.name)}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${(i.sel || []).map(x => `<div class="rc-sel">${esc(x.l)}</div>`).join('')}${i.note ? `<div class="rc-note">Note: ${esc(i.note)}</div>` : ''}</div>`).join('');
+    const when = new Date(o.paidAt || o.earlyPayAt || Date.now()).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
+    const wText = wl => `${wl.length > 1 ? 'WAITERS' : 'WAITER'}: ${esc(wl.length ? wl.map(w => String(w).toUpperCase()).join(', ') : '—')}`;
+    const rows = o.items.map(i => `<div class="rc-bl"><div class="rc-bl1"><span class="nm">${esc(i.name)}${(i.sel || []).map(x => ` <span class="selchip">${esc(x.l)}</span>`).join('')}</span><span class="pr">৳${lineAmt(i).toLocaleString('en-IN')}</span></div><div class="rc-bl2">${i.qty} X ${unitPrice(i).toLocaleString('en-IN')}</div>${i.note ? `<div class="rc-note">NOTE: ${esc(i.note)}</div>` : ''}</div>`).join('');
     if (ST.settings.billStyle !== '2') {
       /* print style 1 — new thermal-mono design (Roboto Mono, items gap +50%) */
       const dt = new Date(o.paidAt || o.earlyPayAt || Date.now());
       const dstr = dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short' }).toUpperCase();
-      const tstr = dt.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true });
+      const tstr = dt.toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
       const wl1 = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))];
       const rows1 = o.items.map(i => {
         const amt = lineAmt(i).toLocaleString('en-IN');
-        const subs = (i.sel || []).map(x => esc(x.l)).concat(i.note ? ['Note: ' + esc(i.note)] : []);
-        return `<div class="r-bl"><div class="r-bl1"><span class="nm">${esc(i.name).toUpperCase()}</span><span class="pr">৳${amt}</span></div><div class="r-bl2">${i.qty} x ${unitPrice(i).toLocaleString('en-IN')}</div>${subs.length ? `<div class="r-sub">${subs.join(' · ')}</div>` : ''}</div>`;
+        const chips = (i.sel || []).map(x => ` <span class="r-chip">${esc(x.l)}</span>`).join('');
+        return `<div class="r-bl"><div class="r-bl1"><span class="nm">${esc(i.name).toUpperCase()}${chips}</span><span class="pr">৳${amt}</span></div><div class="r-bl2">${i.qty} X ${unitPrice(i).toLocaleString('en-IN')}</div>${i.note ? `<div class="r-sub">NOTE: ${esc(i.note).toUpperCase()}</div>` : ''}</div>`;
       }).join('');
       document.getElementById('print-root').innerHTML = `<div class="rcpt rcpt1">
       ${ST.settings.logo ? `<img class="r-logo" src="${ST.settings.logo}" alt="logo">` : ''}
@@ -1578,10 +1579,10 @@ const A = {
       <div class="r-meta">
         <div class="two"><span>DATE: ${dstr}</span><span>TIME: ${tstr}</span></div>
         ${o.takeaway ? '' : `<div class="r-tk">${esc(placeLine(o))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div>BOOKING B-${o.bookNo}</div>` : ''}`}
-        ${o.takeaway ? '' : `<div>WAITERS: ${esc(wl1.length ? wl1.join(', ') : '—')}</div>`}
+        ${o.takeaway ? '' : `<div>${wText(wl1)}</div>`}
         ${o.takeaway && o.customerName ? `<div>CUSTOMER: ${esc(o.customerName).toUpperCase()}</div>` : ''}
         ${!o.takeaway && (o.customerName || o.customerPhone) ? `<div>${esc(o.customerName || '')}${o.customerPhone ? ' · ' + esc(o.customerPhone) : ''}</div>` : ''}
-        ${o.takeaway && o.pickupAt ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
+        ${o.takeaway && o.pickupAt ? `<div>PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}</div>` : ''}
       </div>
       <div class="r-dash"></div>
       <div class="r-items">${rows1 || '<div class="r-bl"><div class="r-bl1"><span class="nm">NO ITEMS</span></div></div>'}</div>
@@ -1592,9 +1593,9 @@ const A = {
       ${b.adv.length && !paid ? `<div class="r-total ${b.left < 0 ? 'r-red' : ''}"><span>${b.left < 0 ? 'TO GIVE BACK' : 'LEFT TO PAY'}</span><span>${b.left < 0 ? '−' : ''}৳${Math.abs(b.left).toLocaleString('en-IN')}</span></div>` : ''}
       ${o.paidAmt ? `<div class="r-tot"><span>CUSTOMER PAID (${esc((o.method || 'Cash').toUpperCase())})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
       ${o.change ? `<div class="r-tot r-red"><span>RETURNED</span><span>−৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
-      ${paid ? '' : '<div class="r-unpaid">Not paid yet</div>'}
-      <div class="r-thanks">Thank you — please visit again!</div>
-      <div class="r-foot">MegaPOS · bill ${noOf(o)}<br>one stop solution for restaurant management</div></div>`;
+      ${paid ? '' : '<div class="r-unpaid">NOT PAID YET</div>'}
+      <div class="r-thanks">THANK YOU — PLEASE VISIT AGAIN!</div>
+      <div class="r-foot">MEGAPOS · BILL ${noOf(o)}<br>ONE STOP SOLUTION FOR RESTAURANT MANAGEMENT</div></div>`;
     } else {
     document.getElementById('print-root').innerHTML = `<div class="rcpt">
       ${ST.settings.logo ? `<img class="rc-logo" src="${ST.settings.logo}" alt="logo">` : ''}
@@ -1602,19 +1603,19 @@ const A = {
       ${o.takeaway ? `<div class="rc-tk">${esc(tkLbl2).toUpperCase()}</div>` : ''}
       <div class="rc-sub">${paid ? 'FINAL BILL' : 'PRE-BILL'} · ${num}</div>
       ${o.takeaway && o.customerName ? `<div class="rc-sub">CUSTOMER: ${esc(o.customerName)}</div>` : ''}
-      ${o.takeaway && o.pickupAt ? `<div class="rc-sub">Pickup: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>` : ''}
+      ${o.takeaway && o.pickupAt ? `<div class="rc-sub">PICKUP: ${new Date(o.pickupAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()}</div>` : ''}
       ${o.takeaway ? '' : `<div class="rc-tk">${esc(placeLine(o))}&nbsp;&nbsp;${o.guests || 0} GUESTS</div>${o.bookingId ? `<div class="rc-sub">BOOKING B-${o.bookNo} · ${esc(o.customerName || '')}</div>` : ''}`}
-      <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + (() => { const wl = [...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))]; return wl.length ? 'Waiters: ' + esc(wl.join(', ')) : 'Waiter: —'; })()}</div>
-      <div class="rc-items">${rows || '<div class="rc-bl"><div class="rc-bl1"><span class="nm">No items</span></div></div>'}</div>
+      <div class="rc-sub">${when}${o.takeaway ? '' : ' · ' + wText([...new Set([o.waiter, ...(o.waiters || [])].filter(Boolean))])}</div>
+      <div class="rc-items">${rows || '<div class="rc-bl"><div class="rc-bl1"><span class="nm">NO ITEMS</span></div></div>'}</div>
       ${lines.map(l => `<div class="rc-t"><span>${esc(l.name)}</span><span>${taka(l.amount)}</span></div>`).join('')}
       <div class="rc-t rc-g"><span>TOTAL</span><span>${taka(b.total)}</span></div>
       ${b.adv.map(l => `<div class="rc-t"><span>${esc(l.name)}</span><span>${taka(l.amount)}</span></div>`).join('')}
       ${b.adv.length && !paid ? `<div class="rc-t rc-g ${b.left < 0 ? 'rc-red' : ''}"><span>${b.left < 0 ? 'TO GIVE BACK' : 'LEFT TO PAY'}</span><span>${b.left < 0 ? '−' : ''}৳${Math.abs(b.left).toLocaleString('en-IN')}</span></div>` : ''}
-      ${o.paidAmt ? `<div class="rc-t"><span>Customer paid (${esc(o.method || 'Cash')})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
-      ${o.change ? `<div class="rc-t rc-red"><span>Returned</span><span>−৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
-      ${paid ? '' : '<div class="rc-sub">Not paid yet</div>'}
-      <div class="rc-thanks">Thank you — please visit again!</div>
-      <div class="rc-foot">MegaPOS · bill ${noOf(o)}</div></div>`;
+      ${o.paidAmt ? `<div class="rc-t"><span>CUSTOMER PAID (${esc((o.method || 'Cash').toUpperCase())})</span><span>৳${o.paidAmt.toLocaleString('en-IN')}</span></div>` : ''}
+      ${o.change ? `<div class="rc-t rc-red"><span>RETURNED</span><span>−৳${o.change.toLocaleString('en-IN')}</span></div>` : ''}
+      ${paid ? '' : '<div class="rc-sub">NOT PAID YET</div>'}
+      <div class="rc-thanks">THANK YOU — PLEASE VISIT AGAIN!</div>
+      <div class="rc-foot">MEGAPOS · BILL ${noOf(o)}</div></div>`;
     }
     window.print();
   },
