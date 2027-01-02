@@ -26,7 +26,7 @@ const { firstShare } = require('./roles');
 const { QUIET, HUSH, flatten, build, place, delta, label, diff } = require('./rows');
 const { fail, isDb, parseDb, newId, idTime, upgradeDue, BACKUP_ID, expired, applyChange, backupActions } = require('./store-common');
 
-const SCHEMA = 5;
+const SCHEMA = 6;
 const RID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 /* ---------- connection ---------- */
@@ -173,6 +173,14 @@ CREATE POLICY own ON mp_packs TO megapos_app USING (${mine}) WITH CHECK (${mine}
 GRANT SELECT, INSERT, UPDATE ON mp_packs TO megapos_app;
 INSERT INTO mp_schema VALUES (5);`;
 
+/* version 6: trusted computers for the console (skip the 6-digit code for 30 days on the same computer) */
+const DDL6 = `
+CREATE TABLE IF NOT EXISTS mp_team_devices (h text NOT NULL, member_id text NOT NULL REFERENCES mp_team, at timestamptz NOT NULL DEFAULT now(), until timestamptz NOT NULL, last_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (h, member_id));
+CREATE INDEX IF NOT EXISTS mp_team_devices_m ON mp_team_devices (member_id);
+REVOKE ALL ON mp_team_devices FROM PUBLIC;
+ALTER TABLE mp_team_devices ENABLE ROW LEVEL SECURITY;
+INSERT INTO mp_schema VALUES (6);`;
+
 const EMPTY = 'The cloud database is connected but has no MegaPOS data in it. If this is a new restaurant, set MEGAPOS_SETUP=1 and redeploy. If you already had data, do not do that — check that DATABASE_URL points to the right database.';
 const oneRow = async (c, sql, p) => (await c.query(sql, p)).rows[0];
 /* pg_tables, not to_regclass: that one may answer from a memory older than the lock we just waited for */
@@ -221,10 +229,10 @@ async function prepare(create) {
       try { await c.query(sql); } catch (e) { throw fail(503, 'The database could not be prepared, so nothing was changed: ' + e.message + (e.code === '42501' ? '. The login in DATABASE_URL must be allowed to create roles' : '')); }
     };
     if (v === SCHEMA) return;
-    if (v) return run([DDL2, DDL3, DDL4, DDL5].slice(v - 1).join(''));
+    if (v) return run([DDL2, DDL3, DDL4, DDL5, DDL6].slice(v - 1).join(''));
     const old = await has(c, 'megapos_state') ? await oneRow(c, 'SELECT data FROM megapos_state WHERE id = 1') : null;
     if (!old && !create) throw fail(503, EMPTY);
-    await run(DDL + DDL2 + DDL3 + DDL4 + DDL5);
+    await run(DDL + DDL2 + DDL3 + DDL4 + DDL5 + DDL6);
     if (old) {
       let db; try { db = parseDb(zlib.gunzipSync(old.data)); } catch { throw fail(503, 'The existing MegaPOS data cannot be read, so nothing was changed. Ask for help'); }
       await insertRestaurant(c, db.settings.name, db, 'moved from the single-restaurant version'); // megapos_state itself stays as it was

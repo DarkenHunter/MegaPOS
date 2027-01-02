@@ -1,5 +1,5 @@
 /* MegaPOS — the console at /console, for the MegaPOS team only.
-   - Signing in needs a password and a 6-digit code from a phone, because it opens every restaurant.
+   - Signing in needs a password and a 6-digit code from a phone on a new computer or once every 30 days, because it opens every restaurant.
    - Opening a restaurant starts a visit. access.js then treats the person as "MegaPOS support" with full access,
      and everything they change is written in that restaurant's own Activity list.
    - Admin: everything. Support: everything except money (payments, dates), feature rollout, the team, and deleting a restaurant.
@@ -18,7 +18,7 @@ const orgs = require('./org');
 const { q, tx } = pg.office;
 const { sha, token, hash, verify, badPassword, cleanName, cleanLogin, ownerCode, cleanCode, WAIT, waitText, ipOf, blocked, missed, cookies, cookie, name } = access.secrets;
 
-const HOURS = 12, NEW_PHONE = 60; // a sign-in lasts 12 hours; setting up the phone may take an hour
+const HOURS = 12, TRUST_DAYS = 30, NEW_PHONE = 60; // a sign-in lasts 12 hours; a verified computer skips the 6-digit code for 30 days; setting up the phone may take an hour
 const fail = (status, msg, more) => Object.assign(new Error(msg), { status, more });
 const json = (res, code, obj, set) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(set ? { 'Set-Cookie': set } : {}) }); res.end(JSON.stringify(obj)); };
 const one = async (c, sql, p) => (await c.query(sql, p)).rows[0];
@@ -53,6 +53,29 @@ function codeStep(secret, typed, used) {
 
 /* ---------- who is asking ---------- */
 const teamCookie = (req, v, days) => cookie({ headers: req.headers, socket: req.socket }, 'team', v, days).replace('Path=/;', 'Path=/api/console;');
+const teamDeviceCookie = (req, v, days) => cookie({ headers: req.headers, socket: req.socket }, 'teamd', v, days).replace('Path=/;', 'Path=/api/console;');
+const rawDeviceToken = req => { const t = cookies(req)[name({ headers: req.headers }, 'teamd')]; return t && /^[A-Za-z0-9_-]{32,128}$/.test(t) ? t : ''; };
+async function computerTrusted(req, memberId, c) {
+  const t = rawDeviceToken(req); if (!t) return false;
+  const run = c ? (sql, p) => c.query(sql, p).then(r => r.rows) : q;
+  const rows = memberId
+    ? await run('SELECT 1 FROM mp_team_devices d JOIN mp_team m ON m.id = d.member_id WHERE d.h = $1 AND d.member_id = $2 AND d.until > now() AND m.active AND m.deleted_at IS NULL LIMIT 1', [sha(t), memberId])
+    : await run('SELECT 1 FROM mp_team_devices d JOIN mp_team m ON m.id = d.member_id WHERE d.h = $1 AND d.until > now() AND m.active AND m.deleted_at IS NULL LIMIT 1', [sha(t)]);
+  return !!rows.length;
+}
+async function trustDevice(c, req, memberId) {
+  const oldT = rawDeviceToken(req), nextT = token(), nextH = sha(nextT);
+  await c.query('DELETE FROM mp_team_devices WHERE until < now()');
+  if (oldT) {
+    const oldH = sha(oldT);
+    await c.query('DELETE FROM mp_team_devices WHERE h = $1 AND member_id = $2', [oldH, memberId]);
+    await c.query('UPDATE mp_team_devices SET h = $2 WHERE h = $1 AND until > now()', [oldH, nextH]);
+  }
+  await c.query(`INSERT INTO mp_team_devices (h, member_id, until, last_at) VALUES ($1, $2, now() + $3 * interval '1 day', now())
+    ON CONFLICT (h, member_id) DO UPDATE SET until = now() + $3 * interval '1 day', last_at = now()`, [nextH, memberId, TRUST_DAYS]);
+  return teamDeviceCookie(req, nextT, TRUST_DAYS);
+}
+const endDevices = (c, id) => c.query('DELETE FROM mp_team_devices WHERE member_id = $1', [id]);
 async function memberOf(req) {
   const t = cookies(req)[name({ headers: req.headers }, 'team')]; if (!t) return null;
   return (await q('SELECT m.id, m.name, m.email, m.role, s.h AS session FROM mp_team_sessions s JOIN mp_team m ON m.id = s.member_id WHERE s.h = $1 AND s.until > now() AND m.active AND m.deleted_at IS NULL', [sha(t)]))[0] || null;
@@ -98,18 +121,33 @@ async function findCode(typed) {
 
 const AUTH = {
   async login({ req, body, ip }) {
-    const wrong = 'The email, password or 6-digit code is not right', typed = email(body.email), r = await tx(async c => {
+    const wrong = 'The email, password or 6-digit code is not right', wrongPw = 'The email or password is not right', typed = email(body.email), typedCode = String(body.code || '').replace(/\s/g, ''), r = await tx(async c => {
       const m = await one(c, 'SELECT * FROM mp_team WHERE email = $1 AND deleted_at IS NULL FOR UPDATE', [typed]), good = await verify(String(body.password || '').slice(0, 200), m && m.pw);
       if (!m || !m.active || !m.pw) {
         await log(c, typed || 'Unknown', null, `Failed console sign-in (${!m ? 'unknown email' : !m.active ? 'account turned off' : 'not set up yet'})`, ip);
-        return { bad: wrong };
+        return { bad: typedCode ? wrong : wrongPw };
       }
       const wait = m.wait_until ? Math.ceil((m.wait_until - Date.now()) / 1000) : 0;
       if (wait > 0) {
         await log(c, m.name, null, `Blocked console sign-in attempt (waiting ${waitText(wait)})`, ip);
         return { code: 429, bad: `Too many wrong tries. Wait ${waitText(wait)} and try again` };
       }
-      const step = good && codeStep(m.totp, body.code, +m.totp_step);
+      const trusted = await computerTrusted(req, m.id, c);
+      if (!typedCode) {
+        if (!good) {
+          const n = m.tries + 1, pause = n >= 5 ? WAIT[Math.min(n - 5, WAIT.length - 1)] : 0;
+          await c.query("UPDATE mp_team SET tries = $2, wait_until = now() + $3 * interval '1 second' WHERE id = $1", [m.id, n, pause]);
+          await log(c, m.name, null, `Failed console sign-in (wrong password, try ${n}${pause ? `, paused ${waitText(pause)}` : ''})`, ip);
+          return { bad: wrongPw + (pause ? `. Wait ${waitText(pause)} before the next try` : '') };
+        }
+        if (!trusted) {
+          return { code: 401, bad: 'Enter the 6-digit code from your authenticator app to verify this computer', more: { needsCode: true } };
+        }
+        await c.query('UPDATE mp_team_devices SET last_at = now() WHERE h = $1 AND member_id = $2', [sha(rawDeviceToken(req)), m.id]);
+        await log(c, m.name, null, `Signed in to console (${m.role}, trusted computer)`, ip);
+        return { set: await signIn(c, req, m) };
+      }
+      const step = good && codeStep(m.totp, typedCode, +m.totp_step);
       if (!step) {
         const n = m.tries + 1, pause = n >= 5 ? WAIT[Math.min(n - 5, WAIT.length - 1)] : 0;
         await c.query("UPDATE mp_team SET tries = $2, wait_until = now() + $3 * interval '1 second' WHERE id = $1", [m.id, n, pause]);
@@ -117,10 +155,11 @@ const AUTH = {
         return { bad: wrong + (pause ? `. Wait ${waitText(pause)} before the next try` : '') };
       }
       await c.query('UPDATE mp_team SET totp_step = $2 WHERE id = $1', [m.id, step]);
-      await log(c, m.name, null, `Signed in to console (${m.role})`, ip);
-      return { set: await signIn(c, req, m) };
+      const devSet = await trustDevice(c, req, m.id);
+      await log(c, m.name, null, `Signed in to console (${m.role}, verified computer for ${TRUST_DAYS} days)`, ip);
+      return { set: [await signIn(c, req, m), devSet] };
     });
-    if (r.bad) { missed(ip); throw fail(r.code || 401, r.bad); }
+    if (r.bad) { if (!r.more || !r.more.needsCode) missed(ip); throw fail(r.code || 401, r.bad, r.more); }
     return r;
   },
   async code({ body, ip }) {
@@ -143,10 +182,11 @@ const AUTH = {
       if (!(await c.query('DELETE FROM mp_team_codes WHERE h = $1', [row.h])).rowCount) throw fail(403, 'This code was already used');
       /* a code from the command line, typed with the email of an existing person, gives that person a new password and phone */
       const old = await one(c, 'SELECT id, name FROM mp_team WHERE deleted_at IS NULL AND (id = $1 OR email = $2)', [row.id || '', d.email]), m = old || { id: core.uid('m_'), name: d.name };
-      if (old) { await endSessions(c, old.id); await c.query(`UPDATE mp_team SET pw = $2, totp = $3, totp_step = $4${row.id ? '' : ", role = 'admin', active = true"} WHERE id = $1`, [old.id, d.pw, d.totp, step]); }
+      if (old) { await endSessions(c, old.id); await endDevices(c, old.id); await c.query(`UPDATE mp_team SET pw = $2, totp = $3, totp_step = $4${row.id ? '' : ", role = 'admin', active = true"} WHERE id = $1`, [old.id, d.pw, d.totp, step]); }
       else await c.query("INSERT INTO mp_team (id, name, email, role, pw, totp, totp_step) VALUES ($1, $2, $3, 'admin', $4, $5, $6)", [m.id, d.name, d.email, d.pw, d.totp, step]);
+      const devSet = await trustDevice(c, req, m.id);
       await log(c, m.name, null, old ? 'Set a new password and phone' : 'Joined the MegaPOS team as admin', ip);
-      return { set: await signIn(c, req, m) };
+      return { set: [await signIn(c, req, m), devSet] };
     });
   },
 };
@@ -647,7 +687,7 @@ const DO = {
     await tx(async c => {
       const m = await one(c, 'SELECT * FROM mp_team WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]); if (!m) throw fail(404, 'This person was already deleted');
       if ('role' in body) { if (!['admin', 'support'].includes(body.role)) throw fail(400, 'Choose a role'); await c.query('UPDATE mp_team SET role = $2 WHERE id = $1', [id, body.role]); await log(c, me.name, null, `Role of ${m.name}: ${m.role} → ${body.role}`, ip); }
-      if ('active' in body) { await c.query('UPDATE mp_team SET active = $2 WHERE id = $1', [id, !!body.active]); if (!body.active) await endSessions(c, id); await log(c, me.name, null, `${m.name}: ${m.active ? 'on' : 'off'} → ${body.active ? 'on' : 'off'}`, ip); }
+      if ('active' in body) { await c.query('UPDATE mp_team SET active = $2 WHERE id = $1', [id, !!body.active]); if (!body.active) { await endSessions(c, id); await endDevices(c, id); } await log(c, me.name, null, `${m.name}: ${m.active ? 'on' : 'off'} → ${body.active ? 'on' : 'off'}`, ip); }
     });
     return { ok: 1 };
   },
@@ -661,7 +701,7 @@ const DO = {
   },
   async dropMember({ me, id }) {
     if (id === me.id) throw fail(403, 'You cannot delete yourself');
-    await tx(async c => { const m = await one(c, 'UPDATE mp_team SET deleted_at = now(), active = false, pw = NULL, totp = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING name', [id]); if (!m) throw fail(404, 'This person was already deleted'); await endSessions(c, id); await c.query('DELETE FROM mp_team_codes WHERE member_id = $1', [id]); await log(c, me.name, null, `Deleted ${m.name} from the team`); });
+    await tx(async c => { const m = await one(c, 'UPDATE mp_team SET deleted_at = now(), active = false, pw = NULL, totp = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING name', [id]); if (!m) throw fail(404, 'This person was already deleted'); await endSessions(c, id); await endDevices(c, id); await c.query('DELETE FROM mp_team_codes WHERE member_id = $1', [id]); await log(c, me.name, null, `Deleted ${m.name} from the team`); });
     return { ok: 1 };
   },
 };
@@ -799,7 +839,7 @@ async function handle(req, res, url, readBody) {
 }
 async function answer(req, res, url, readBody) {
   const p = url.pathname, m = req.method, ip = ipOf(req), me = await memberOf(req), body = ['POST', 'PATCH', 'DELETE'].includes(m) ? await readBody(req) : {};
-  if (p === '/api/console/auth' && m === 'GET') return json(res, 200, { me: me && { id: me.id, name: me.name, email: me.email, role: me.role }, first: !await hasAdmin(), version: core.VERSION });
+  if (p === '/api/console/auth' && m === 'GET') return json(res, 200, { me: me && { id: me.id, name: me.name, email: me.email, role: me.role }, first: !await hasAdmin(), version: core.VERSION, trusted: !me && await computerTrusted(req) });
   if (p === '/api/console/auth/logout' && m === 'POST') { if (me) { await q('UPDATE mp_visits SET ended_at = now() WHERE session = $1 AND ended_at IS NULL', [me.session]); await q('DELETE FROM mp_team_sessions WHERE h = $1', [me.session]); await logQuiet(me.name, null, 'Signed out of console', ip); } return json(res, 200, { ok: 1 }, teamCookie(req, '', 0)); }
   const way = m === 'POST' && (p.match(/^\/api\/console\/auth\/(login|code|start|finish)$/) || [])[1];
   if (way) {
